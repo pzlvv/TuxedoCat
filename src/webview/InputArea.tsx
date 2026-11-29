@@ -13,6 +13,7 @@ import { resolveInputDisabledReason, resolveInputPlaceholderText, resolveSession
 import { isAgentCreator, type SessionCreator } from '../shared/sessionCreator';
 import { SegmentControl, CheckboxGlyph } from './components/SegmentControl';
 import { dropdownMenuTheme, menuPanelShellStyle } from './components/dropdownMenuTheme';
+import { assertMenuSeparators } from '../shared/menuSeparators.js';
 import { t } from './i18n';
 import { formatElapsedTime, type ElapsedTimeLabels } from './elapsedTime';
 import { useUiFontOffset, uiFontSizePx } from './fontSize';
@@ -811,9 +812,11 @@ const ToggleMenu = memo(({
     return () => cancelAnimationFrame(raf);
   }, [menuOpen, inlineMode, computeInlineMode]);
 
-  // 构建菜单项（每项之间用分割线隔开）
+  // 构建菜单项（每项之间用分割线隔开）。`separator` 标记是共享守护的识别依据——antd
+  // 菜单项没有原生分隔线类型，分隔线是自绘 label（src/shared/menuSeparators.ts）。
   const makeDivider = (key: string) => ({
     key,
+    separator: true,
     label: (
       <div
         style={{
@@ -1374,7 +1377,6 @@ const ToggleMenu = memo(({
     makeDivider('divider-3b'),
     modelGroupItem,
     makeDivider('divider-4'),
-    makeDivider('divider-5'),
     // 询问模式：位于 Thinking Effort 上方
     {
       key: 'askMode',
@@ -1419,6 +1421,9 @@ const ToggleMenu = memo(({
       disabled: true,
     },
   ] : [loadingMenuItem];
+  // 分隔线守护：装配点在渲染前体检「头线 / 尾线 / 重复线」，违例即抛错、不静默补删
+  // （口径与 Electron 菜单同一份，见 src/shared/menuSeparators.ts）。
+  assertMenuSeparators(menuItems, '输入区功能菜单');
 
   return (
     <ConfigProvider theme={dropdownMenuTheme(colors, isDark, 12 + fontOffset)}>

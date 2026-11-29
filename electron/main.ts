@@ -30,7 +30,7 @@ import {
   TITLEBAR_SUBMENU_WIDTH,
   type TitlebarMenuNode,
 } from './titlebarMenuHtml.js';
-import { assertMenuSeparators } from './menuSeparators.js';
+import { assertMenuSeparators } from '../src/shared/menuSeparators.js';
 import { ElectronUIHost } from './ElectronUIHost.js';
 import { ElectronSpinDesign } from './ElectronSpinDesign.js';
 import { showStyledMessageBox } from './styledMessageBox.js';
@@ -1561,7 +1561,7 @@ function buildTrayMenu(): Electron.Menu {
       click: () => app.quit(),
     },
   ];
-  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  // 分隔线守护（口径同 setupMenu，见 src/shared/menuSeparators.ts）
   assertMenuSeparators(template, '托盘菜单');
   return Menu.buildFromTemplate(template);
 }
@@ -3161,7 +3161,7 @@ function setupMenu(): void {
     items: toTitlebarMenuNodes(section.items),
   }));
 
-  // 分隔线守护（electron/menuSeparators.ts）：原生菜单按定义渲染，自绘菜单还会丢掉没有
+  // 分隔线守护（src/shared/menuSeparators.ts）：原生菜单按定义渲染，自绘菜单还会丢掉没有
   // id 的条目，同一份定义在两条路上各自可能出「头线 / 尾线 / 重复线」——挂载前两处都
   // 体检，违例直接抛错（装配写错就在开发期炸，不静默渲染坏菜单）
   for (const section of sections) {
@@ -3431,7 +3431,7 @@ function popupWorkspaceMenu(): void {
       submenu: recentItems,
     },
   ];
-  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  // 分隔线守护（口径同 setupMenu，见 src/shared/menuSeparators.ts）
   assertMenuSeparators(template, '标题栏加号菜单');
   const menu = Menu.buildFromTemplate(template);
   menu.popup({ window: mainWindow, callback: clearTitlebarHover });
@@ -3594,7 +3594,7 @@ function popupTabContextMenu(ref: WorkspaceRef): void {
           click: () => { openRemoteTerminalFor(ref); },
         },
   ];
-  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  // 分隔线守护（口径同 setupMenu，见 src/shared/menuSeparators.ts）
   assertMenuSeparators(template, '标签页右键菜单');
   const menu = Menu.buildFromTemplate(template);
   // 右键菜单关闭后同样丢掉标签页残留的 hover 高亮（与加号菜单同一处理）

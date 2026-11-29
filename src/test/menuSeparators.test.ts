@@ -1,21 +1,22 @@
 /**
- * 单测：菜单分隔线守护（`electron/menuSeparators.ts` 的 findMenuSeparatorIssues /
+ * 单测：菜单分隔线守护（`src/shared/menuSeparators.ts` 的 findMenuSeparatorIssues /
  * assertMenuSeparators）。
  *
  * 锁住守护口径：
  * - 结构不变量三条：首条不是分隔线、末条不是分隔线、相邻两条不全是分隔线；
  * - 子菜单逐层递归——原生模板 / 菜单定义挂 `submenu`，自绘展示节点挂 `items`，
- *   两种字段名都要下探（`toTitlebarMenuNodes` 丢掉无 id 条目后留下的孤线就靠这层兜住）；
+ *   antd 菜单挂 `children`，三种字段名都要下探（`toTitlebarMenuNodes` 丢掉无 id 条目后
+ *   留下的孤线就靠这层兜住）；
  * - `submenu` 给成 `Menu` 实例（非数组）时不下探、不报错；
- * - 分隔线只认 `type === 'separator'`，radio / checkbox / header / 缺 type 的普通项
- *   都算有内容（它们落在两条分隔线之间即不违例）；
+ * - 分隔线认 `type === 'separator'` 与 webview 自绘分隔线的 `separator: true` 两种形状，
+ *   radio / checkbox / header / 缺 type 的普通项都算有内容（它们落在两条分隔线之间即不违例）；
  * - assertMenuSeparators：干净静默、违例抛错且信息带菜单名与逐条位置。
  *
  * 运行方式：npm run test:all -- menu-separators
  */
 
-import { assertMenuSeparators, findMenuSeparatorIssues } from '../../electron/menuSeparators';
-import type { MenuGuardRow } from '../../electron/menuSeparators';
+import { assertMenuSeparators, findMenuSeparatorIssues } from '../../src/shared/menuSeparators';
+import type { MenuGuardRow } from '../../src/shared/menuSeparators';
 import { createChecker, runTests } from './helpers/harness';
 
 const sep = (): MenuGuardRow => ({ type: 'separator' });
@@ -93,6 +94,28 @@ runTests('menuSeparators', () => {
   // submenu 不是数组（Menu 实例形态）：跳过、不炸
   const menuInstance: MenuGuardRow = { id: 'sub', label: 'S', submenu: { getItems() { return []; } } };
   check('submenu 为对象实例时不下探', findMenuSeparatorIssues([item('a'), sep(), menuInstance, sep(), item('b')]).length === 0);
+
+  // ---------- webview antd 菜单：separator 标记 + children 字段 ----------
+  // antd 菜单项没有原生分隔线类型，分隔线是自绘 label（InputArea.tsx 的 makeDivider），
+  // 靠 `separator: true` 标记让同一份守护认得出来（src/shared/menuSeparators.ts）。
+  const webviewSep = (key: string): MenuGuardRow => ({ key, separator: true, label: {} });
+  const webviewRows: MenuGuardRow[] = [
+    { key: 'settings', label: {} },
+    webviewSep('divider-1'),
+    { key: 'modelGroup', type: 'submenu', label: {}, children: [{ key: 'provider', label: {} }] },
+    webviewSep('divider-4'),
+    webviewSep('divider-5'),
+    { key: 'askMode', label: {} },
+  ];
+  const webviewIssues = findMenuSeparatorIssues(webviewRows, '输入区功能菜单');
+  check('separator 标记的自绘分隔线计入重复线', webviewIssues.length === 1 && webviewIssues[0].includes('相邻分隔线'));
+  check('自绘分隔线违例带序号', webviewIssues[0].includes('第 4、5 条'));
+
+  const webviewSubIssues = findMenuSeparatorIssues([
+    { key: 'mcpGroup', type: 'submenu', label: {}, children: [webviewSep('divider-x'), { key: 'm', label: {} }] },
+  ], '输入区功能菜单');
+  check('children 字段（antd 子菜单）递归下探', webviewSubIssues.length === 1 && webviewSubIssues[0].includes('首条是分隔线'));
+  check('antd 违例路径带父条目 key', webviewSubIssues[0].includes('输入区功能菜单 / #mcpGroup'));
 
   // ---------- assertMenuSeparators ----------
   let threw = false;

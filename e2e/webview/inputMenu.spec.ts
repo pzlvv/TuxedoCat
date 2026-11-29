@@ -41,6 +41,39 @@ test('US-8 功能菜单：切换询问模式 / 思考强度', async () => {
   expect(thinking.mode).toBe('max');
 });
 
+test('US-8 功能菜单不出现相邻分隔线', async () => {
+  const { page } = handle;
+  await page.locator('button[title="功能开关"]').click();
+  const menu = page.locator('ul.agent-mode-menu');
+  await expect(menu).toBeVisible();
+  // 会话配置到达前菜单只有等待项（US-8 验收 5），先等真实菜单项渲染出来再数分隔线
+  await expect(menu.getByText('询问模式')).toBeVisible();
+
+  // 分隔线行按「label 内首个子 div 的计算高度为 1px」识别：makeDivider 画的就是这样一条线。
+  // 守护口径与 src/shared/menuSeparators.ts 的「相邻两条不能都是分隔线」一致
+  // （specs/defects/webview-input-menu-duplicate-divider.md）。
+  const rows = await menu.locator(':scope > li').evaluateAll((items) =>
+    items.map((li) => {
+      const label = li.querySelector('.ant-dropdown-menu-title-content > div');
+      const style = label ? getComputedStyle(label) : null;
+      return {
+        text: (li.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        divider: !!style && style.height === '1px' && Number(style.opacity) < 1,
+      };
+    }),
+  );
+  expect(rows.length).toBeGreaterThan(0);
+
+  const duplicated: number[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].divider && rows[i - 1].divider) duplicated.push(i + 1);
+  }
+  expect(
+    duplicated,
+    `相邻分隔线出现在第 ${duplicated.join('、')} 条：${JSON.stringify(rows)}`,
+  ).toEqual([]);
+});
+
 test('US-8 模型三级子菜单切换模型（setModel 携带 provider + model）', async () => {
   const { page, host } = handle;
   await page.locator('button[title="功能开关"]').click();
