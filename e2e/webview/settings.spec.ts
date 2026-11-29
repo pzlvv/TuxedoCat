@@ -159,20 +159,28 @@ function modelSettingsPopup(page: import('@playwright/test').Page): import('@pla
     .last();
 }
 
+/** 弹层里的 context / output 输入框（输入框不带 placeholder，按 DOM 顺序取两个文本框，specs/061 FR-003） */
+function limitInputs(page: import('@playwright/test').Page): {
+  context: import('@playwright/test').Locator;
+  output: import('@playwright/test').Locator;
+} {
+  const textInputs = modelSettingsPopup(page).locator('input[type="text"]');
+  return { context: textInputs.nth(0), output: textInputs.nth(1) };
+}
+
 test('US-23 模型设置弹层：预填解析值，改值保存进 modelLimits', async () => {
   const { page, host } = handle;
   await openSettings(page);
   await openModelSettings(page);
 
   // 预填 = 面板载荷的解析值（fakeHost 与真实 settingsRead 同口径）
-  const contextInput = page.getByPlaceholder('1024000');
-  const outputInput = page.getByPlaceholder('128000');
-  await expect(contextInput).toHaveValue('1024000');
-  await expect(outputInput).toHaveValue('128000');
+  const { context, output } = limitInputs(page);
+  await expect(context).toHaveValue('1024000');
+  await expect(output).toHaveValue('128000');
 
   // 改值 + 关闭多模态，应用后弹层关闭
-  await contextInput.fill('200000');
-  await outputInput.fill('8000');
+  await context.fill('200000');
+  await output.fill('8000');
   await modelSettingsPopup(page).getByRole('checkbox', { name: '多模态' }).uncheck();
   await modelSettingsPopup(page).getByRole('button', { name: '应用', exact: true }).click();
   await expect(modelSettingsPopup(page)).toBeHidden();
@@ -184,44 +192,61 @@ test('US-23 模型设置弹层：预填解析值，改值保存进 modelLimits',
   expect(provider.modelMultimodal['mock-model']).toBe(false);
 });
 
-test('US-23 模型设置弹层：清空回落注册表，取消丢弃草稿', async () => {
+test('US-23 模型设置弹层：输入框不带 placeholder（specs/061 FR-003）', async () => {
+  const { page } = handle;
+  await openSettings(page);
+  await openModelSettings(page);
+
+  const { context, output } = limitInputs(page);
+  await expect(context).not.toHaveAttribute('placeholder', /./);
+  await expect(output).not.toHaveAttribute('placeholder', /./);
+});
+
+test('US-23 模型设置弹层：清空被就地拦下，取消丢弃草稿', async () => {
   const { page, host } = handle;
   await openSettings(page);
 
-  // 清空两项并应用：草稿变为空串
+  // 清空 context 点应用：弹层不关闭，就地提示（specs/061 FR-003）
   await openModelSettings(page);
-  await page.getByPlaceholder('1024000').fill('');
-  await page.getByPlaceholder('128000').fill('');
+  const { context, output } = limitInputs(page);
+  await context.fill('');
   await modelSettingsPopup(page).getByRole('button', { name: '应用', exact: true }).click();
+  await expect(modelSettingsPopup(page)).toBeVisible();
+  await expect(modelSettingsPopup(page).getByText(/必须是正整数，不能为空/)).toBeVisible();
 
-  // 取消丢弃：重开弹层填入草稿值后取消，再开仍是空串（草稿未被写入）
+  // 改成非空正整数后应用成功
+  await context.fill('777');
+  await modelSettingsPopup(page).getByRole('button', { name: '应用', exact: true }).click();
+  await expect(modelSettingsPopup(page)).toBeHidden();
+
+  // 取消丢弃：重开弹层改值后取消，再开仍是上次应用的值
   await openModelSettings(page);
-  await page.getByPlaceholder('1024000').fill('999');
+  await limitInputs(page).context.fill('999');
   await modelSettingsPopup(page).getByRole('button', { name: '取消', exact: true }).click();
   await expect(modelSettingsPopup(page)).toBeHidden();
   await openModelSettings(page);
-  await expect(page.getByPlaceholder('1024000')).toHaveValue('');
+  await expect(limitInputs(page).context).toHaveValue('777');
   await modelSettingsPopup(page).getByRole('button', { name: '取消', exact: true }).click();
 
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const saved = await host.waitForSent('saveLLMConfig', 15_000);
-  // 清空上送 null：宿主按注册表回落（与从未设置同态）
-  expect(saved.providers[0].modelLimits['mock-model']).toEqual({ context: null, output: null });
+  // 面板上送的是弹层里显示的实际值，不再有「清空上送 null」这条路径
+  expect(saved.providers[0].modelLimits['mock-model']).toEqual({ context: 777, output: 128000 });
 });
 
-test('US-23 模型设置弹层：非法限值保存被拦下', async () => {
+test('US-23 模型设置弹层：非法限值在应用阶段被拦下', async () => {
   const { page, host } = handle;
   await openSettings(page);
 
-  // 三种非法形态（0 / 负数 / 非数字）逐一拦下：错误提示带模型名，saveLLMConfig 不发出
+  // 三种非法形态（0 / 负数 / 非数字）逐一拦下：弹层不关闭、就地提示，
+  // 草稿不被污染，因此保存照常成功且上送的是上一次的合法值
   for (const invalid of ['0', '-5', 'abc']) {
     await openModelSettings(page);
-    await page.getByPlaceholder('1024000').fill(invalid);
+    await limitInputs(page).context.fill(invalid);
     await modelSettingsPopup(page).getByRole('button', { name: '应用', exact: true }).click();
-
-    await page.getByRole('button', { name: '保存', exact: true }).click();
-    await expect(page.getByText('模型 mock-model 的 Context / Output 必须是正整数')).toBeVisible();
-    await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
+    await expect(modelSettingsPopup(page)).toBeVisible();
+    await expect(modelSettingsPopup(page).getByText(/必须是正整数，不能为空/)).toBeVisible();
+    await modelSettingsPopup(page).getByRole('button', { name: '取消', exact: true }).click();
   }
   const saves = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig');
   expect(saves).toHaveLength(0);
@@ -501,7 +526,7 @@ test('US-25 每个空间两个按钮：清除历史 / 移除，各自弹窗确�
   expect(removed).toBeTruthy();
 });
 
-test('US-23 自动获取：两个勾选项默认勾选，context 取到即随保存上送', async () => {
+test('US-23 自动获取：两个勾选项默认勾选，探测值立刻显示在弹层并可编辑', async () => {
   const { page, host } = handle;
   await host.setFetchModelResults({
     models: ['mock-model', 'probe-model'],
@@ -522,13 +547,52 @@ test('US-23 自动获取：两个勾选项默认勾选，context 取到即随保
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeHidden();
 
-  // 阶段二回包后保存：探测值随 provider 条目上送
+  // 探测值立刻可见（specs/061 AC-1）：打开第一个模型（mock-model）的弹层，
+  // context 是探测到的 73728，output 是按窗口 0.15 派生的 11059
+  await openModelSettings(page);
+  await expect(limitInputs(page).context).toHaveValue('73728');
+  await expect(limitInputs(page).output).toHaveValue('11059');
+
+  // 可编辑（AC-6）：改成 65536 / 9000 后保存，落盘就是改后的值
+  await limitInputs(page).context.fill('65536');
+  await limitInputs(page).output.fill('9000');
+  await modelSettingsPopup(page).getByRole('button', { name: '应用', exact: true }).click();
+  await expect(modelSettingsPopup(page)).toBeHidden();
+
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const saved = await host.waitForSent('saveLLMConfig', 15_000);
-  expect(saved.providers[0].modelContexts).toEqual({ 'mock-model': 73728, 'probe-model': 32768 });
+  expect(saved.providers[0].modelLimits['mock-model']).toEqual({ context: 65536, output: 9000 });
+  // 保存载荷不再有 modelContexts：探测结果只经显式值落盘（AC-13）
+  expect(saved.providers[0].modelContexts).toBeUndefined();
 });
 
-test('US-23 自动获取：取消勾选 context 时不上送探测值', async () => {
+test('US-23 自动获取：没有探测候选时弹层显示注册表解析值', async () => {
+  const { page, host } = handle;
+  // 服务商没返回任何窗口 → 探测派生对为 null，弹层只能显示解析值
+  await host.setFetchModelResults({
+    models: ['mock-model', 'probe-model'],
+    apiTypes: { 'mock-model': 'OpenAI', 'probe-model': 'OpenAI' },
+    contexts: {},
+    limits: {
+      'mock-model': { context: 1024000, output: 128000, probed: null },
+      'probe-model': { context: 32768, output: 4096, probed: null },
+    },
+  });
+  await openSettings(page);
+
+  await page.getByRole('button', { name: '自动获取', exact: true }).click();
+  await expect(page.getByText('模型列表已更新')).toBeVisible();
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(page.getByText('模型列表已更新')).toBeHidden();
+
+  // 弹层显示宿主解析出的值，不是空框（specs/061 AC-2）
+  await openModelSettings(page);
+  await expect(limitInputs(page).context).toHaveValue('1024000');
+  await expect(limitInputs(page).output).toHaveValue('128000');
+  await modelSettingsPopup(page).getByRole('button', { name: '取消', exact: true }).click();
+});
+
+test('US-23 自动获取：取消勾选 context 时用解析值覆盖探测回填', async () => {
   const { page, host } = handle;
   // 带上一个新增模型：模型列表发生变化才会让保存带上 provider 表
   await host.setFetchModelResults({
@@ -549,13 +613,21 @@ test('US-23 自动获取：取消勾选 context 时不上送探测值', async ()
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeHidden();
 
+  // 取消勾选后草稿里的探测值被撤回，弹层显示解析值（specs/061 AC-14）
+  await openModelSettings(page);
+  await expect(limitInputs(page).context).toHaveValue('1024000');
+  await expect(limitInputs(page).output).toHaveValue('128000');
+  await modelSettingsPopup(page).getByRole('button', { name: '取消', exact: true }).click();
+
   await page.getByRole('button', { name: '保存', exact: true }).click();
   const saved = await host.waitForSentWhere(
     'saveLLMConfig',
     (m) => Array.isArray(m.providers) && m.providers.length > 0,
     15_000,
   );
-  expect(saved.providers[0].modelContexts).toEqual({});
+  // 上送的是解析值，本次窗口没有被写进去
+  expect(saved.providers[0].modelLimits['mock-model']).toEqual({ context: 1024000, output: 128000 });
+  expect(saved.providers[0].modelContexts).toBeUndefined();
 });
 
 test('US-23 自动获取：协议项按待探测数置灰，context 项按候选数置灰', async () => {

@@ -16,6 +16,7 @@
 
 import type { MessageData, MessageOrigin, TodoEntry } from '../shared/types.js';
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes.js';
+import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 
 /** 用户消息携带的图片（仅用于 UI 展示，LLM 请求使用 content blocks） */
 export interface WebviewImagePayload {
@@ -709,8 +710,19 @@ export type HostToWebviewMessage = {
   /**
    * 本次模型列表响应里取到的上下文窗口：模型名 -> token 数（specs/060）。
    * 取不到的模型不出现在映射里；映射为空表示本次一个都没取到。
+   *
+   * 只用于确认框的置灰判据与宿主侧组装 `modelLimits` 的探测派生对，不再是保存载荷
+   * （specs/061 FR-004：探测值经弹层显式值落盘，保存链只有一条）。
    */
   modelContexts?: Record<string, number>;
+  /**
+   * 每个模型的限值事实：模型名 -> `{ context, output, probed }`（specs/061 FR-001）。
+   *
+   * `context` / `output` 是不含本次探测的解析值（已有显式值 > 注册表 > 兜底），
+   * `probed` 是本次探测派生对（没取到窗口时为 `null`）。面板据此把两个输入框填成
+   * 实际值——解析发生在宿主侧，面板不做模型名匹配与限值推导。
+   */
+  modelLimits?: Record<string, ModelLimitFacts>;
   /** 错误信息（可选） */
   error?: string;
 } | {
@@ -730,6 +742,8 @@ export type HostToWebviewMessage = {
    * 与阶段二的 `providerModelsResult` 携带同一份内容；空映射 = 本次未取到。
    */
   modelContexts?: Record<string, number>;
+  /** 每个模型的限值事实（specs/061 FR-001），与阶段二携带同一份内容 */
+  modelLimits?: Record<string, ModelLimitFacts>;
 } | {
   type: 'conversationSpacesData';
   spaces: import('../shared/webviewTypes.js').ConversationSpaceInfo[];
@@ -771,17 +785,13 @@ export interface SaveLlmConfigProvider {
   /** 模型名 -> 是否多模态（设置面板「多模态」checkbox 的勾选态） */
   modelMultimodal?: Record<string, boolean>;
   /**
-   * 模型名 -> 弹层碰过的限值（specs/013-model-settings-popup）：正数 = 显式值，
-   * `null` = 清空（回落注册表）；字段缺失 = 未碰过。
-   */
-  modelLimits?: Record<string, { context?: number | null; output?: number | null }>;
-  /**
-   * 模型名 -> 本次自动获取到的上下文窗口（specs/060 FR-004）。
+   * 模型名 -> 该模型的显式限值（specs/061 FR-002）：两个正整数，逐模型上送。
    *
-   * 勾选「尝试获取 context 大小」且该模型有候选时才出现；它优先于 `modelLimits`
-   * 的弹层值与既有配置——取到就覆盖，取不到则整体缺省（既有值不动）。
+   * 面板上送的是弹层里显示的实际值（用户改过的、或自动获取回填的），落盘后即为
+   * `modelConfigs[model]` 的 context / output。模型不在映射里 = 面板没显式化过它，
+   * 宿主按「已有值 > 注册表 > 兜底」补齐。
    */
-  modelContexts?: Record<string, number>;
+  modelLimits?: Record<string, { context?: number; output?: number }>;
   defaultModel?: string;
 }
 
@@ -1043,6 +1053,11 @@ export type WebviewToHostMessage = (
    * 阶段二不重新拉模型列表，宿主也不在两次消息之间缓存候选。
    */
   modelContexts?: Record<string, number>;
+  /**
+   * 阶段一取回的限值事实，原样带回 `providerModelsResult`（specs/061 FR-001）。
+   * 与 `modelContexts` 同理：宿主不重算、不缓存，同一事实只留面板一份。
+   */
+  modelLimits?: Record<string, ModelLimitFacts>;
 } | {
   /** 保存 LLM 配置：宿主整段并入 settings.json（`applyLlmConfigSave` 逐字段校验） */
   type: 'saveLLMConfig';

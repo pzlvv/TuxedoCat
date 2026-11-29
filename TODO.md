@@ -121,3 +121,12 @@
   （现有单测只锁代码侧）。方向：docsLint 加一组对照，把文档里列举的示例（含
   「同主机不同端口两个键」「默认端口省略」两条边界）与 `providerKeyFromBaseURL` 的实际
   取值逐项比对。验收判据：改推导规则不同步改文档示例时 `npm run test:unit -- docs-lint` 红。
+
+- **PyCharm 宿主产出模型限值事实**（specs/061 非目标）：
+  TS 宿主的「自动获取」回包现在带逐模型的限值事实（`modelLimits`：解析值 + 本次探测派生对），
+  面板据此把 context / output 输入框填成实际值；Kotlin `ProviderProbe` 仍不产出该映射，
+  PyCharm 里自动获取到的模型在弹层里是空框，必须手填才能应用。方向：`ProviderProbe`
+  按 TS 侧 `resolveModelLimitFacts` 的口径（已有显式值 > 注册表 > 兜底，叠窗口 0.15 派生对）
+  产出同一份映射，`SettingsSnapshot.kt` 的注册表与比例常量跟 `modelConfig.ts` 同源。
+  验收判据：PyCharm 车道跑同一份 `settings.spec.ts` 自动获取用例，弹层显示探测值与解析值；
+  Kotlin 侧字段名单对照测试覆盖 `modelLimits` 的三个成员。

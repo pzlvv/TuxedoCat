@@ -20,7 +20,7 @@ import { makeTempDir } from './helpers/fixtures';
 import { resolveSettingsSnapshot } from '../shared/settingsSnapshot';
 import { SettingsStore } from '../host/SettingsStore';
 import { applyLlmConfigSave } from '../host/llmConfigSave';
-import { getModelConfig } from '../shared/utils/modelConfig';
+import { getModelConfig, resolveModelLimitFacts } from '../shared/utils/modelConfig';
 import {
   readActiveModelRef,
   readDefaultAgentMode,
@@ -345,7 +345,7 @@ runTests('hostSettings', async () => {
     check('映射缺项且无已有值时按默认开启', configs.defaulted.multimodal === true);
   }
 
-  // 面板弹层的限值覆盖（specs/013）：显式值 > 已有值 > 注册表；null = 清空回落注册表
+  // 面板显式值的覆盖（specs/061）：显式值 > 已有值 > 注册表
   {
     const cfg: Record<string, any> = {
       llm: {
@@ -370,16 +370,16 @@ runTests('hostSettings', async () => {
         models: ['m', 'deepseek-flash', 'untouched', 'bogus'],
         modelLimits: {
           m: { context: 200000, output: 8000 },
-          'deepseek-flash': { context: null, output: null },
+          'deepseek-flash': {},
           untouched: {},
           bogus: { context: -5, output: 'abc' },
         },
       }],
     });
     const configs = cfg.llm.providers['a.example'].modelConfigs;
-    check('弹层显式限值胜过已有值', configs.m.context === 200000 && configs.m.output === 8000);
+    check('显式限值胜过已有值', configs.m.context === 200000 && configs.m.output === 8000);
     check(
-      '清空回落注册表（与从未设置同态）',
+      '未显式化的模型按注册表补齐（与从未设置同态）',
       configs['deepseek-flash'].context === getModelConfig('deepseek-flash').contextWindow
         && configs['deepseek-flash'].output === getModelConfig('deepseek-flash').maxOutputTokens,
     );
@@ -391,7 +391,31 @@ runTests('hostSettings', async () => {
     );
   }
 
-  // 自动获取的探测值（specs/060）：取到就覆盖、取不到则既有值不动
+  // 解析限值事实（specs/061 FR-001）：宿主组装自动获取回包时调用
+  {
+    const facts = resolveModelLimitFacts(
+      ['deepseek-flash', 'custom', 'probed'],
+      { custom: { context: 500, output: 600 } },
+      { probed: 73728, custom: 0 },
+    );
+    check(
+      'FR-001 注册表命中的模型取注册表解析值',
+      facts['deepseek-flash'].context === getModelConfig('deepseek-flash').contextWindow
+        && facts['deepseek-flash'].output === getModelConfig('deepseek-flash').maxOutputTokens,
+    );
+    check('FR-001 已有显式值优先于注册表', facts.custom.context === 500 && facts.custom.output === 600);
+    check('FR-001 探测派生对按窗口 0.15 派生', facts.probed.probed?.context === 73728 && facts.probed.probed?.output === 11059);
+    check('FR-001 非法的探测值按「没取到」处理', facts.custom.probed === null);
+    check('FR-001 没有探测时 probed 为 null（不是缺省成员）', facts['deepseek-flash'].probed === null);
+    const unknown = resolveModelLimitFacts(['never-seen'], null, null);
+    check(
+      'FR-001 注册表未命中时用兜底参数',
+      unknown['never-seen'].context === getModelConfig('never-seen').contextWindow,
+    );
+    check('FR-001 空模型名被跳过', Object.keys(resolveModelLimitFacts(['', '  '])).length === 0);
+  }
+
+  // 自动获取回填的显式值（specs/061 FR-002）：探测值经弹层显式值落盘，保存链只有一条
   {
     const cfg: Record<string, any> = {
       llm: {
@@ -404,7 +428,7 @@ runTests('hostSettings', async () => {
               existing: { context: 1024000, output: 8192 },
               'probed-over-popup': { context: 500, output: 8192 },
               'probed-over-clear': { context: 500, output: 8192 },
-              // 探测映射里没有它 → 既有值不动
+              // 面板没显式化它 → 既有值不动
               'probe-absent': { context: 200000, output: 8192 },
             },
           },
@@ -418,57 +442,36 @@ runTests('hostSettings', async () => {
         apiKey: 'k',
         models: ['existing', 'probed-over-popup', 'probed-over-clear', 'probe-absent', 'no-existing-no-probe'],
         modelApiTypes: { existing: 'OpenAI' },
+        // 面板把自动获取回填的探测值原样上送（与用户手填的值同一条路径）
         modelLimits: {
-          // 弹层显式值被探测值覆盖（AC-11 / AC-20）
-          'probed-over-popup': { context: 200000, output: 9000 },
-          // 弹层清空也被探测值覆盖（AC-12 / AC-20）
-          'probed-over-clear': { context: null, output: null },
-        },
-        modelContexts: {
-          existing: 73728,
-          'probed-over-popup': 73728,
-          'probed-over-clear': 73728,
-          // 非法探测值按「没取到」处理
-          'probe-absent': -1,
+          existing: { context: 73728, output: 11059 },
+          'probed-over-popup': { context: 73728, output: 11059 },
+          'probed-over-clear': { context: 73728, output: 11059 },
         },
       }],
     });
     const configs = cfg.llm.providers['a.example'].modelConfigs;
-    check('AC-10 探测值覆盖 settings.json 已有 context', configs.existing.context === 73728);
-    check('AC-11 探测值覆盖弹层显式值', configs['probed-over-popup'].context === 73728);
-    check('AC-12 探测值覆盖弹层清空', configs['probed-over-clear'].context === 73728);
-    check('AC-15 无候选时既有值不动', configs['probe-absent'].context === 200000);
+    check('AC-6 面板显式值覆盖 settings.json 已有 context', configs.existing.context === 73728);
+    check('AC-7 探测回填的 output 一并落盘', configs.existing.output === 11059);
+    check('AC-13 探测回填的值与用户手填同路径', configs['probed-over-popup'].context === 73728);
+    check('AC-15 面板没显式化时既有值不动', configs['probe-absent'].context === 200000);
     check(
-      'AC-16 无候选且无既有值时回落注册表',
+      'AC-16 没显式化且无既有值时回落注册表',
       configs['no-existing-no-probe'].context === getModelConfig('no-existing-no-probe').contextWindow,
     );
-    // output 与 context 同级跟随探测值：floor(73728 * 0.15) = 11059。
-    // 三个探测命中的模型都压过既有 output（8192），弹层显式值与清空同样被覆盖。
     check(
-      'AC-14 探测值只动 context / output，不动 apiType',
-      configs.existing.apiType === 'OpenAI' && configs.existing.output === 11059,
-    );
-    check(
-      'AC-20 弹层显式值与清空都被派生的 output 覆盖',
-      configs['probed-over-popup'].output === 11059 && configs['probed-over-clear'].output === 11059,
-    );
-    check(
-      'AC-21 无候选时 output 不动（既有值 8192）',
-      configs['probe-absent'].output === 8192,
-    );
-    check(
-      'AC-22 无候选且无既有值时 output 回落注册表',
-      configs['no-existing-no-probe'].output === getModelConfig('no-existing-no-probe').maxOutputTokens,
+      'AC-14 显式值只动 context / output，不动 apiType',
+      configs.existing.apiType === 'OpenAI',
     );
     // 落盘 → 快照：Core 侧的 `modelLimits` 拿到的就是这对数（压缩阈值与请求钳制都读它）
     const snapshotLimits = resolveSettingsSnapshot(cfg).llm.providers['a.example'].modelLimits;
     check(
-      'AC-25 派生的 output 随快照下发（context 73728 / output 11059）',
+      'AC-7 显式值随快照下发（context 73728 / output 11059）',
       snapshotLimits.existing.context === 73728 && snapshotLimits.existing.output === 11059,
     );
   }
 
-  // output 跟随探测值的取整与下限（`outputTokensFromContext`）
+  // 派生对的取整与下限（`outputTokensFromContext`）：面板上送的就是派生结果
   {
     const cfg: Record<string, any> = {
       llm: {
@@ -482,23 +485,27 @@ runTests('hostSettings', async () => {
         },
       },
     };
+    const facts = resolveModelLimitFacts(['odd', 'tiny'], { odd: { context: 1 }, tiny: { context: 1 } }, { odd: 8192, tiny: 3 });
     applyLlmConfigSave(cfg, {
       saveProviders: true,
       providers: [{
         baseURL: 'https://a.example',
         apiKey: 'k',
         models: ['odd', 'tiny'],
-        modelContexts: { odd: 8192, tiny: 3 },
+        modelLimits: {
+          odd: facts.odd.probed ?? {},
+          tiny: facts.tiny.probed ?? {},
+        },
       }],
     });
     const configs = cfg.llm.providers['a.example'].modelConfigs;
     // 8192 * 0.15 = 1228.8 → 向下取整，不做四舍五入
-    check('AC-23 output 向下取整', configs.odd.context === 8192 && configs.odd.output === 1228);
+    check('AC-7 派生 output 向下取整', configs.odd.context === 8192 && configs.odd.output === 1228);
     // 3 * 0.15 = 0.45 → 下限 1（Core 侧 max_tokens 必须为正）
-    check('AC-24 output 下限为 1', configs.tiny.context === 3 && configs.tiny.output === 1);
+    check('AC-7 派生 output 下限为 1', configs.tiny.context === 3 && configs.tiny.output === 1);
   }
 
-  // 未勾选 context（不传 modelContexts）：既有值原样保留（AC-17）
+  // 未勾选 context（面板不显式化限值）：既有值原样保留（AC-14）
   {
     const cfg: Record<string, any> = {
       llm: {
@@ -516,12 +523,12 @@ runTests('hostSettings', async () => {
       saveProviders: true,
       providers: [{ baseURL: 'https://a.example', apiKey: 'k', models: ['m'] }],
     });
-    check('AC-17 未勾选时不传探测值，既有 context 不动', cfg.llm.providers['a.example'].modelConfigs.m.context === 200000);
+    check('AC-14 不显式化限值，既有 context 不动', cfg.llm.providers['a.example'].modelConfigs.m.context === 200000);
   }
 
-  // 逐字节一致（AC-19）：候选全空时，落盘与「从未探测」的路径完全相同
+  // 逐字节一致（AC-8）：没有显式值时，落盘与「从未设置」的路径完全相同
   {
-    const withEmptyProbe: Record<string, any> = {
+    const withEmptyLimits: Record<string, any> = {
       llm: {
         providers: {
           'a.example': {
@@ -533,24 +540,24 @@ runTests('hostSettings', async () => {
         },
       },
     };
-    const withoutProbe: Record<string, any> = JSON.parse(JSON.stringify(withEmptyProbe));
-    applyLlmConfigSave(withEmptyProbe, {
+    const withoutLimits: Record<string, any> = JSON.parse(JSON.stringify(withEmptyLimits));
+    applyLlmConfigSave(withEmptyLimits, {
       saveProviders: true,
       providers: [{
         baseURL: 'https://a.example',
         apiKey: 'k',
         models: ['m', 'deepseek-flash'],
-        modelContexts: {},
+        modelLimits: {},
       }],
     });
-    applyLlmConfigSave(withoutProbe, {
+    applyLlmConfigSave(withoutLimits, {
       saveProviders: true,
       providers: [{ baseURL: 'https://a.example', apiKey: 'k', models: ['m', 'deepseek-flash'] }],
     });
     check(
-      'AC-19 空候选落盘与不传探测值逐字节一致',
-      JSON.stringify(withEmptyProbe.llm.providers['a.example'].modelConfigs)
-        === JSON.stringify(withoutProbe.llm.providers['a.example'].modelConfigs),
+      'AC-8 空显式值落盘与不传限值逐字节一致',
+      JSON.stringify(withEmptyLimits.llm.providers['a.example'].modelConfigs)
+        === JSON.stringify(withoutLimits.llm.providers['a.example'].modelConfigs),
     );
   }
 

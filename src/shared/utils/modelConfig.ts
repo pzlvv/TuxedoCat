@@ -246,6 +246,53 @@ export interface ModelLimitOverride {
 }
 
 /**
+ * 单个模型的限值事实（自动获取回包用，specs/061 FR-001）。
+ *
+ * - `context` / `output`：**不含本次探测**的解析值，按「已有显式值 > 内置注册表 > 兜底」
+ *   解析，与快照解析同源（`getModelConfig`）；
+ * - `probed`：本次探测派生出的限值对（窗口 + 按窗口派生的输出上限）；该模型本次没取到
+ *   窗口时为 `null`——「没有」用 `null` 表达，不用可选成员（铁律 4.2）。
+ */
+export interface ModelLimitFacts {
+  context: number;
+  output: number;
+  probed: { context: number; output: number } | null;
+}
+
+/**
+ * 解析一批模型的限值事实（自动获取回包的组装处调用，specs/061 FR-001）。
+ *
+ * 解析只此一处：解析值走 `getModelConfig`（注册表匹配 + 已有显式值覆盖），派生值走
+ * `outputTokensFromContext`（比例常量 `PROBE_OUTPUT_RATIO`）。面板直接消费结果，不做
+ * 模型名匹配与限值推导（`docs/hosts/webview-facts.md` 第 7 节第 4 条）。
+ *
+ * @param models 本次回包的模型列表（调用方负责去重）
+ * @param existing 该 provider 在 `settings.json` 里的 `modelConfigs`（缺省 = 新服务商）
+ * @param probeContexts 本次模型列表响应里取到的上下文窗口（缺省 = 本次没取到）
+ */
+export function resolveModelLimitFacts(
+  models: string[],
+  existing?: Record<string, ModelTokenLimits> | null,
+  probeContexts?: Record<string, number> | null,
+): Record<string, ModelLimitFacts> {
+  const out: Record<string, ModelLimitFacts> = {};
+  for (const rawModel of models) {
+    const model = typeof rawModel === 'string' ? rawModel.trim() : '';
+    if (!model || out[model]) continue;
+    const resolved = getModelConfig(model, existing ?? undefined);
+    const probeContext = probeContexts?.[model];
+    out[model] = {
+      context: resolved.contextWindow,
+      output: resolved.maxOutputTokens,
+      probed: typeof probeContext === 'number' && Number.isSafeInteger(probeContext) && probeContext > 0
+        ? { context: probeContext, output: outputTokensFromContext(probeContext) }
+        : null,
+    };
+  }
+  return out;
+}
+
+/**
  * 规范化 provider 的模型配置（保存设置时使用）。
  *
  * - 已有且合法的 context/output/apiType/multimodal 保留，不做覆盖；
@@ -254,15 +301,12 @@ export interface ModelLimitOverride {
  * - apiType 不会被自动填默认值，只来自 apiTypeOverrides（设置面板）或已有值，
  *   保证「未探测过协议」的模型在下次自动获取时仍会被探测；
  * - multimodal 按 multimodalOverrides（设置面板）> 已有值 > 默认开启写入；
- * - context/output 按 limitOverrides（设置弹层，specs/013）> 已有值 > 注册表写入；
- *   override 为 `null`（用户清空）时跳过已有值直接取注册表——与「从未设置」的模型
- *   保存后写入的注册表数字逐字节同态；
- * - context 另有一级更高的来源 probeContexts（自动获取探测值，specs/060）：勾选
- *   「尝试获取 context 大小」且该模型取到候选时，它覆盖弹层值与已有值——「取到就覆盖、
- *   取不到则既有值不动」；
- * - output 与 context 同级跟随该探测值：取到候选时写入 `outputTokensFromContext`
- *   （窗口的 0.15，下限 1），同样覆盖弹层值与已有值；取不到时候选为空，
- *   output 照上一条的合并链走；
+ * - context/output 按 limitOverrides（设置弹层显式值，specs/013 / specs/061）> 已有值 >
+ *   注册表写入；override 为 `null`（清空）时跳过已有值直接取注册表——与「从未设置」的
+ *   模型保存后写入的注册表数字逐字节同态；
+ * - 探测到的上下文窗口不在这里参与合并（specs/061 FR-004）：它在自动获取的回包里就被写进
+ *   弹层显式值（`resolveModelLimitFacts` 的 `probed`），保存时与用户手填的值同一条路径。
+ *   合并链因此只有一条，不存在「探测值压过用户刚改的值」的情形；
  * - existing 中不在本次 models 列表里的历史条目也会保留（避免误删用户自定义限值）。
  */
 export function normalizeModelTokenLimits(
@@ -271,7 +315,6 @@ export function normalizeModelTokenLimits(
   apiTypeOverrides?: Record<string, ApiType> | null,
   multimodalOverrides?: Record<string, boolean> | null,
   limitOverrides?: Record<string, ModelLimitOverride | null> | null,
-  probeContexts?: Record<string, number> | null,
 ): Record<string, ModelTokenLimits> {
   const result: Record<string, ModelTokenLimits> = {};
   // 只有正数才视为「已存在」的限值，0/负数/非数字都按缺失处理
@@ -315,18 +358,9 @@ export function normalizeModelTokenLimits(
       if (isValidLimit(override)) return override;
       return isValidLimit(existingValue) ? existingValue : registryValue;
     };
-    // context 的最高一级：本次自动获取的探测值（specs/060 FR-004）。
-    // 排在弹层动作之前——「取到就覆盖」连弹层显式值一起覆盖；取不到时整条链照旧。
-    const probeContext = probeContexts?.[model];
-    // output 与 context 同级跟随探测值（`PROBE_OUTPUT_RATIO`）：服务商只报窗口，
-    // 输出上限按窗口的 0.15 推导，否则会沿用注册表里给云模型标定的绝对值，
-    // 在本地小窗口模型上出现「output > context」。
-    const probeOutput = isValidLimit(probeContext) ? outputTokensFromContext(probeContext) : undefined;
     const entry: ModelTokenLimits = {
-      context: isValidLimit(probeContext)
-        ? probeContext
-        : resolveLimit(limitOverride?.context, current.context, fallback.contextWindow),
-      output: probeOutput ?? resolveLimit(limitOverride?.output, current.output, fallback.maxOutputTokens),
+      context: resolveLimit(limitOverride?.context, current.context, fallback.contextWindow),
+      output: resolveLimit(limitOverride?.output, current.output, fallback.maxOutputTokens),
     };
     const overrideType = apiTypeOverrides?.[model];
     if (overrideType !== undefined) {

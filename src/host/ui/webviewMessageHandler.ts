@@ -17,8 +17,9 @@ import {
 import { buildEditDiffHunks } from '../../shared/utils/editDiff.js';
 import { buildReplayMessageData } from '../../shared/utils/replayMessages.js';
 import { buildUserContent, extractUserContent } from '../../shared/utils/contentBlocks.js';
-import type { ApiType } from '../../shared/utils/modelConfig.js';
-import { readModelContextFromEntry } from '../../shared/utils/modelConfig.js';
+import type { ApiType, ModelLimitFacts, ModelTokenLimits } from '../../shared/utils/modelConfig.js';
+import { readModelContextFromEntry, resolveModelLimitFacts } from '../../shared/utils/modelConfig.js';
+import { providerKeyFromBaseURL } from '../../shared/utils/providerKey.js';
 import { getSessionWorkspace, setSessionWorkspace } from '../../shared/history/Config.js';
 import { getSettingsStore } from '../SettingsStore.js';
 import { modelRefOf, sameModelRef, type ModelRef } from '../../shared/llm/modelRef.js';
@@ -1787,6 +1788,9 @@ export class WebviewMessageHandler {
    *
    * 上下文窗口跟着同一次响应体回来，不额外发请求（specs/060 FR-001）；取不到的模型
    * 不出现在 `modelContexts` 里，面板据此判断是否置灰「尝试获取 context 大小」。
+   *
+   * 回包同时带上每个模型的限值事实（specs/061 FR-001）：解析在宿主侧完成，面板把
+   * `probed` 与解析值直接写进弹层的两个输入框，不做模型名匹配与限值推导。
    */
   private async handleFetchProviderModels(message: Extract<WebviewToHostMessage, { type: 'fetchProviderModels' }>): Promise<void> {
     const baseURL = typeof message?.baseURL === 'string' ? message.baseURL.trim() : '';
@@ -1794,7 +1798,10 @@ export class WebviewMessageHandler {
     // 面板已知的模型协议：已有值的不需要再探测
     const knownApiTypes = this.extractApiTypeMap(message?.knownApiTypes);
     if (!baseURL || !apiKey) {
-      this.host.sendToWebview({ type: 'providerModelsFetched', models: [], modelApiTypes: {}, needDetect: [], modelContexts: {} });
+      this.host.sendToWebview({
+        type: 'providerModelsFetched',
+        models: [], modelApiTypes: {}, needDetect: [], modelContexts: {}, modelLimits: {},
+      });
       return;
     }
     try {
@@ -1807,12 +1814,44 @@ export class WebviewMessageHandler {
         if (knownApiTypes[model]) modelApiTypes[model] = knownApiTypes[model];
       }
       const needDetect = models.filter((m) => !modelApiTypes[m]);
+      // 限值事实在宿主侧解析：注册表匹配与已有显式值的合并由快照同源的纯函数完成
+      // （specs/061 FR-001 / FR-005），面板只消费结果
+      const modelLimits = resolveModelLimitFacts(models, this.storedModelConfigsOf(baseURL), modelContexts);
       this.log(`[WebviewMessageHandler] Fetched ${models.length} models, ${needDetect.length} without API type, ${Object.keys(modelContexts).length} with context size`);
-      this.host.sendToWebview({ type: 'providerModelsFetched', models, modelApiTypes, needDetect, modelContexts });
+      this.host.sendToWebview({ type: 'providerModelsFetched', models, modelApiTypes, needDetect, modelContexts, modelLimits });
     } catch (err: any) {
       this.log(`[WebviewMessageHandler] Failed to fetch provider models: ${err.message}`);
-      this.host.sendToWebview({ type: 'providerModelsFetched', models: [], modelApiTypes: {}, needDetect: [], modelContexts: {} });
+      this.host.sendToWebview({
+        type: 'providerModelsFetched',
+        models: [], modelApiTypes: {}, needDetect: [], modelContexts: {}, modelLimits: {},
+      });
     }
+  }
+
+  /**
+   * 读取某个服务商在 `settings.json` 里的 `modelConfigs`（限值解析的「已有显式值」一级）。
+   *
+   * 与 `applyLlmConfigSave` 读的是同一份磁盘对象：键口径用当前推导规则，取不到时按
+   * `baseURL` 找同源条目——磁盘上可能还是旧口径的键
+   * （`docs/architecture/core-ui-separation.md` 第 4.3 节 快照字段）。
+   * 新服务商第一次获取模型时返回空对象（走注册表）。
+   */
+  private storedModelConfigsOf(baseURL: string): Record<string, ModelTokenLimits> {
+    const providers = getSettingsStore().getRawSettings()?.llm?.providers;
+    if (!providers || typeof providers !== 'object') return {};
+    const key = providerKeyFromBaseURL(baseURL);
+    let entry: any = key ? (providers as Record<string, any>)[key] : undefined;
+    if (!entry || typeof entry !== 'object') {
+      for (const value of Object.values(providers as Record<string, any>)) {
+        if (value && typeof value === 'object' && typeof value.baseURL === 'string'
+          && value.baseURL.trim() === baseURL) {
+          entry = value;
+          break;
+        }
+      }
+    }
+    const configs = entry?.modelConfigs;
+    return configs && typeof configs === 'object' && !Array.isArray(configs) ? configs : {};
   }
 
   /**
@@ -1822,6 +1861,9 @@ export class WebviewMessageHandler {
    * `modelContexts` 是阶段一取回的上下文候选，原样带回 `providerModelsResult`：
    * 阶段二不重新拉模型列表（那会重复请求），宿主也不在两次消息之间缓存
    * （同一事实只留面板一份，specs/060 FR-006）。
+   *
+   * `modelLimits` 同理原样带回（specs/061 FR-001）：重算会与阶段一漂移，
+   * 而面板已经按阶段一的结果填好了输入框。
    */
   private async handleDetectProviderModelApiTypes(message: Extract<WebviewToHostMessage, { type: 'detectProviderModelApiTypes' }>): Promise<void> {
     const baseURL = typeof message?.baseURL === 'string' ? message.baseURL.trim() : '';
@@ -1835,6 +1877,7 @@ export class WebviewMessageHandler {
       : [];
     const knownApiTypes = this.extractApiTypeMap(message?.knownApiTypes);
     const modelContexts = this.extractModelContextMap(message?.modelContexts);
+    const modelLimits = this.extractModelLimitFacts(message?.modelLimits);
 
     const modelApiTypes: Record<string, string> = {};
     for (const model of models) {
@@ -1843,7 +1886,7 @@ export class WebviewMessageHandler {
     const toDetect = models.filter((m) => !modelApiTypes[m]);
 
     if (!baseURL || !apiKey || toDetect.length === 0) {
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts });
+      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
       return;
     }
 
@@ -1859,11 +1902,37 @@ export class WebviewMessageHandler {
         if (item.apiType) modelApiTypes[item.model] = item.apiType;
       }
       this.log(`[WebviewMessageHandler] API type detection finished in ${Date.now() - started}ms (${Object.keys(modelApiTypes).length}/${models.length} resolved)`);
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts });
+      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
     } catch (err: any) {
       this.log(`[WebviewMessageHandler] Failed to detect provider model api types: ${err.message}`);
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts });
+      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
     }
+  }
+
+  /**
+   * 从消息里提取限值事实映射（specs/061 FR-001）：逐项校验形态，非法项直接丢弃。
+   *
+   * `probed` 允许为 `null`（本次没取到窗口），其余字段必须是正整数。
+   */
+  private extractModelLimitFacts(raw: unknown): Record<string, ModelLimitFacts> {
+    const out: Record<string, ModelLimitFacts> = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    const positiveInt = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+    for (const [model, facts] of Object.entries(raw as Record<string, unknown>)) {
+      if (!model || !facts || typeof facts !== 'object' || Array.isArray(facts)) continue;
+      const { context, output, probed } = facts as Record<string, unknown>;
+      if (!positiveInt(context) || !positiveInt(output)) continue;
+      let normalizedProbe: { context: number; output: number } | null = null;
+      if (probed && typeof probed === 'object' && !Array.isArray(probed)) {
+        const probe = probed as Record<string, unknown>;
+        if (positiveInt(probe.context) && positiveInt(probe.output)) {
+          normalizedProbe = { context: probe.context, output: probe.output };
+        }
+      }
+      out[model] = { context, output, probed: normalizedProbe };
+    }
+    return out;
   }
 
   /**
