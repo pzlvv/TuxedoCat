@@ -1,15 +1,20 @@
 /**
  * 单测：自动获取模型时的上下文窗口提取（specs/060）。
  *
- * 覆盖两件事：
+ * 覆盖三件事：
  * - 提取口径（FR-002）：字段优先级、`meta.n_ctx_train` 排除、四类非法值；
- * - 取值不额外发请求（FR-001）：提取发生在既有那次模型列表响应里。
+ * - 取值不额外发请求（FR-001）：提取发生在既有那次模型列表响应里；
+ * - 输出上限跟随窗口（FR-004）：`outputTokensFromContext` 的 0.15 比例、取整与下限。
  *
  * 运行方式：npm run test:unit -- modelContextProbe
  */
 
 import { createChecker, runTests } from './helpers/harness';
-import { readModelContextFromEntry } from '../shared/utils/modelConfig';
+import {
+  PROBE_OUTPUT_RATIO,
+  outputTokensFromContext,
+  readModelContextFromEntry,
+} from '../shared/utils/modelConfig';
 
 function run(): void {
   const { check, finish } = createChecker();
@@ -92,6 +97,21 @@ function run(): void {
   check(
     'FR-002 数组条目返回 null',
     readModelContextFromEntry([73728]) === null,
+  );
+
+  // ---------------- FR-004：output 跟随探测到的窗口 ----------------
+
+  check('FR-004 比例常量为 0.15', PROBE_OUTPUT_RATIO === 0.15);
+  check('FR-004 72K 窗口 → 11059（floor(73728 × 0.15)）', outputTokensFromContext(73728) === 11059);
+  check('FR-004 1M 窗口 → 157286（floor(1048576 × 0.15)）', outputTokensFromContext(1048576) === 157286);
+  check('FR-004 非整数结果向下取整', outputTokensFromContext(8192) === 1228);
+  check(
+    'FR-004 极小窗口下限为 1（Core 的 max_tokens 必须为正）',
+    outputTokensFromContext(3) === 1 && outputTokensFromContext(1) === 1,
+  );
+  check(
+    'FR-004 派生值始终小于窗口（比例 < 1）',
+    [3, 8192, 73728, 1048576].every((window) => outputTokensFromContext(window) < window),
   );
 
   // ---------------- FR-001：请求次数 ----------------

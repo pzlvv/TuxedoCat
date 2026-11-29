@@ -217,10 +217,18 @@ Core 的日志出口在 Core 侧。UI 需要展示日志时经 `CoreEvent` 接�
   `modelConfigs` 值 > 内置注册表 > 兜底。探测值来自「自动获取」那一次模型列表响应
   （llama.cpp 系在 `data[].meta.n_ctx`，另有 `context_length` / `max_model_len` /
   `max_context_length` 三级兜底字段；`meta.n_ctx_train` 是训练上下文，不参与）——
-  **取到就覆盖、取不到既有值不动**，且只作用于 `context`，不动的字段还包括弹层的清空动作
+  **取到就覆盖、取不到既有值不动**，不动的字段还包括弹层的清空动作
   （清空表达「回落注册表」，探测值仍然优先于它）。弹层清空且没有探测值时移除显式值、
   写回注册表数字——与从未设置的模型保存后的落盘内容逐字节同态。
-  `output` 的合并优先级不变：弹层显式值 > 已有 `modelConfigs` 值 > 内置注册表 > 兜底。
+  `output` 在同一级跟随该探测值：取到 context 时写入窗口的 0.15（向下取整、下限 1），
+  同样压过弹层显式值与清空动作；没取到 context 时 `output` 的优先级是弹层显式值 >
+  已有 `modelConfigs` 值 > 内置注册表 > 兜底。比例常量与派生函数只有一份
+  （`src/shared/utils/modelConfig.ts` 的 `PROBE_OUTPUT_RATIO` /
+  `outputTokensFromContext`）——模型列表响应只报窗口、不报输出上限，注册表里的输出是
+  给云模型标定的绝对值，本地小窗口模型（如 `meta.n_ctx = 73728`）接进来会得到
+  `output` 大于 `context` 的错配，而自动压缩按窗口减去 `min(50K, 0.3 × output)`
+  预留缓冲（[docs/features/compaction.md](../features/compaction.md#2-功能需求)），
+  错配会把可用输入压到窗口的一半以下。
 - 兜底是全局常量、与 provider 无关，因此放在 `llm` 级而不是每个 provider 一份。
 - `modelLimits` 的 `context` / `output` / `thinkingTokenBudget` 与 `llm.maxTokens` 在 Core
   侧都是 `u64`（`core-rs/src/settings.rs` 的 `ModelLimits` / `LlmSettings`）。快照解析把它们
