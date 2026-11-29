@@ -51,7 +51,10 @@ pub struct ViewPathFacts {
 #[path = "work_view_changes.rs"]
 mod git_view;
 
-#[cfg_attr(not(test), allow(unused_imports))]
+// 这组重导出是「跨平台同一份公共面」，各平台只消费其中一部分：`ChangeScope` / `GitView`
+// 只在 Linux 挂载层用、`ChangeStatus` 只有测试经此路径读、非 Linux 上取数与编排整体不可用。
+// 因此在任一给定平台上都有未使用导入属预期，整组放行（比按平台 / 测试分门别类放行更稳）。
+#[allow(unused_imports)]
 pub use git_view::{
     ChangeEntry, ChangeScope, ChangeStatus, ChangesOutcome, FileDiffOutcome, GitView,
 };
@@ -108,6 +111,9 @@ pub struct Capabilities {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MountProxyState {
     /// 已安装、协议版本匹配、且它报回 overlay 实测可挂。
+    ///
+    /// 只在 Linux 的 `capabilities_from` 里被构造；非 Linux 构建没有构造点。
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Ready,
     /// 未安装 / 版本不匹配 / 自检未通过 / 未拉起——三者对界面的含义都是「需要部署」。
     Absent,
@@ -123,6 +129,8 @@ impl MountProxyState {
 }
 
 impl Capabilities {
+    /// 只在 Linux 的 `capabilities_from` 里被调用；非 Linux 构建没有调用方。
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn available() -> Self {
         Self {
             isolated_work_view: true,
@@ -132,11 +140,19 @@ impl Capabilities {
         }
     }
 
+    /// 恒不可用的能力（`available` 的反面）。
+    ///
+    /// 只在非 Linux 的 `capabilities()` 里被调用；Linux 上能力由 `capabilities_from` 从
+    /// 探测结果推导，没有调用方。
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn unavailable(reason: impl Into<String>) -> Self {
         Self::with_mount_proxy(MountProxyState::Absent, false, reason)
     }
 
     /// 代理未就绪，但**部署它可能解决问题**（Linux + 有 overlayfs）。
+    ///
+    /// 只在 Linux 的 `capabilities_from` 里被调用；非 Linux 构建没有调用方。
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn deployable(reason: impl Into<String>) -> Self {
         Self::with_mount_proxy(MountProxyState::Absent, true, reason)
     }

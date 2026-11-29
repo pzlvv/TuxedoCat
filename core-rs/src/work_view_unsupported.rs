@@ -2,6 +2,10 @@
 //!
 //! overlayfs 与非特权用户命名空间只在 Linux 上存在。这里编译出同签名类型，能力恒回
 //! 不可用，让界面给出明确原因而不是静默降级。
+//!
+//! 本文件只在非 Linux 编译；其中 `enter` / `mount_point` 等成员没有调用方，整组按
+//! 死代码放行，与 Linux 侧保持同签名。
+#![allow(dead_code)]
 
 use super::Capabilities;
 use std::path::Path;

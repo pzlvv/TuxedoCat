@@ -50,7 +50,11 @@ fn mark_deleted(dir: &std::path::Path, session_id: &str) {
 }
 
 /// 清空墓碑（测试用：同一进程内的用例复用会话 id）。
+///
+/// 当前没有用例调用它（用例各自用独立沙箱会话 id，不复用被删会话 id），保留为
+/// 测试入口，按死代码放行。
 #[cfg(test)]
+#[allow(dead_code)]
 pub fn reset_deleted_sessions() {
     DELETED_SESSIONS.lock().unwrap().clear();
 }

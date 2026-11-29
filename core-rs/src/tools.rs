@@ -378,6 +378,10 @@ pub enum WorkViewState {
 
 impl WorkViewState {
     /// 非隔离会话的缺省值（绝大多数单测与真实磁盘对话用它）
+    ///
+    /// 真实磁盘对话走 `WorkViewState::Workspace` 变体直接构造；这个便捷构造器目前只有
+    /// 单测用，非测试构建里按死代码放行。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn workspace() -> Self {
         WorkViewState::Workspace
     }
@@ -475,6 +479,9 @@ impl ToolContext {
     }
 
     /// 读一个文件（带上限）：隔离会话经代理，其余走 `std::fs`。
+    ///
+    /// 带上限的读是 `read_bytes` 的变体（大文件探测用）；目前暂无调用方，先保留为 API。
+    #[allow(dead_code)]
     pub fn read_bytes_limited(
         &self,
         path: &std::path::Path,

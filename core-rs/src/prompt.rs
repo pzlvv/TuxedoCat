@@ -4,7 +4,6 @@ use serde_json::Value;
 
 use crate::config;
 use crate::skills;
-use crate::tools;
 
 /// 核心原则（与 `src/core/prompt/SystemPrompt.ts` 的 `generateCoreSystemPrompt` 逐字一致）
 const CORE_PRINCIPLES: &str = "You are a helpful software engineer assistant.

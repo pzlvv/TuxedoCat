@@ -29,6 +29,10 @@ pub struct PendingRequest {
     /// 请求载荷里的 `sessionId`（该字段缺失时为 `None`）
     pub session_id: Option<String>,
     /// `CoreRequest.userChoice` 的请求标识（specs/050 FR-001）；其它请求类型为 `None`
+    ///
+    /// 目前只写入、尚未被读取：中止在途请求仍按 `session_id` 挑选（`userChoice` 必带
+    /// `session_id`，按会话挑选已足够精确）。保留该字段是「按具体请求精确挑选」的预留位。
+    #[allow(dead_code)]
     pub choice_request_id: Option<String>,
 }
 

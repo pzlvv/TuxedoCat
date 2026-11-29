@@ -23,8 +23,14 @@
 use crate::work_view::{Capabilities, MountProxyState};
 
 /// 产物名（构建期由 `src/config/project.json` 的 `core.mountProxyName` 烧入）
+///
+/// 只在 Linux 的视图层 / 安装位点校验里被读；非 Linux 构建没有调用方。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const PROXY_NAME: &str = env!("TC_MOUNT_PROXY_NAME");
 /// 安装落点目录
+///
+/// 同 `PROXY_NAME`：只在 Linux 侧被读。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const PROXY_DIR: &str = env!("TC_MOUNT_PROXY_DIR");
 
 #[cfg(target_os = "linux")]
@@ -46,6 +52,9 @@ pub use imp::{
 pub use imp::{PathFacts, SessionProxy, SpawnOutcome, SpawnSpec, View};
 
 /// 代理的安装位点（诊断与测试用）
+///
+/// 目前没有任何调用方（Linux 侧的安装校验走 `imp` 内部的同名函数），先保留为诊断入口。
+#[allow(dead_code)]
 pub fn installed_path() -> String {
     format!("{PROXY_DIR}/{PROXY_NAME}")
 }
@@ -54,6 +63,9 @@ pub fn installed_path() -> String {
 ///
 /// `deployable` 的唯一推导点在这里（FR-001）：Linux 且内核有 overlayfs 时，「装代理」才
 /// 可能解决问题。代理已就绪时 `deployable` 恒 false（没有需要部署的东西）。
+///
+/// 只有 Linux 的视图层会调用；非 Linux 构建没有调用方。
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn capabilities_from(probe: &CapabilityProbe) -> Capabilities {
     if probe.ready {
         if probe.overlay_ok {

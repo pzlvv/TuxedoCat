@@ -4,6 +4,10 @@
 //! 不了，因此 `deployable: false`，界面整块入口不渲染（FR-002 / AC-5）。
 //!
 //! 保持同签名：上层（`work_view::capabilities` / 能力应答）不按平台分支。
+//!
+//! 因此本文件里相当一部分成员在非 Linux 上没有任何调用方（例如 `existing_proxy`
+//! 只在 Linux 视图层用），整组按死代码放行，与 Linux 侧保持同签名。
+#![allow(dead_code)]
 
 /// 能力探测的结果（平台无关的载体）
 #[derive(Clone, Debug, PartialEq, Eq)]
