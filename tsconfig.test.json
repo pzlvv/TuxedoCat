@@ -16,6 +16,7 @@
     "electron/sidebarFiles.ts",
     "electron/chatPlaceholderHtml.ts",
     "electron/workspaceBatchClose.ts",
+    "electron/menuSeparators.ts",
     "electron/terminalShells.ts",
     "electron/terminal/xtermThemes.ts",
     "electron/terminal/ctrlSlashByte.ts",

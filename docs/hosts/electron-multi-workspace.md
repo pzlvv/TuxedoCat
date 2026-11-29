@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-11-25
+last_reviewed: 2026-11-29
 ---
 
 # 规格：Electron 多工作目录
