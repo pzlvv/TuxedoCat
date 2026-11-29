@@ -1037,9 +1037,11 @@ const App = () => {
     }
   }, [compactArchiveView, compactExpandDepth]);
 
-  // 失败 once 通知的「重试」（specs/036 FR-003 / FR-004）：本地立即剥除本视图的
-  // once 节点（UI 决定表现，不等 core 回声；再次失败时新 once 替换），再上报宿主
-  // 翻译成 `UiEvent.queryRetryRequested`——忙碌 / spin 竞态由 core 守卫幂等丢弃。
+  // once 通知的重跑入口（specs/036 FR-003 / FR-004）：本地立即剥除本视图的 once 节点
+  // （UI 决定表现，不等 core 回声；再次失败 / 中断时新 once 替换），再上报宿主翻译成
+  // `UiEvent.queryRetryRequested`——忙碌 / spin 竞态由 core 守卫幂等丢弃。LLM 失败
+  // 通知的「重试」与用户中断通知的「继续」共用本回调，core 侧都是「以既有上下文重跑
+  // 一轮、不追加用户消息」。
   const handleRetryQuery = useCallback(() => {
     const sid = currentSessionIdRef.current;
     if (!sid) return;

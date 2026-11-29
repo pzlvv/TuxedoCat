@@ -395,8 +395,9 @@ export class WebviewMessageHandler {
       // ===== 消息 / 压缩 / 中止（UiEvent 翻译）=====
       entry('requestCompress', (msg) => this.emitUiEvent({ type: 'compactRequested', sessionId: msg.sessionId })),
       entry('sendMessage', (msg) => this.handleUserMessage(msg)),
-      // 失败 once 通知上的「重试」（specs/036 FR-003）：与 sendMessage 同为用户动作，
-      // 刷新该会话的空闲关闭计时；翻译与守卫都在 core 侧（忙碌 / spin 丢弃）
+      // once 通知上的重跑入口（specs/036 FR-003 / US-2）：LLM 失败的「重试」与用户
+      // 中断的「继续」共用同一条上行，与 sendMessage 同为用户动作，刷新该会话的空闲
+      // 关闭计时；翻译与守卫都在 core 侧（忙碌 / spin 丢弃）
       entry('retryQuery', (msg) => {
         this.uiPort?.noteSessionActivity(msg.sessionId);
         return this.emitUiEvent({ type: 'queryRetryRequested', sessionId: msg.sessionId });

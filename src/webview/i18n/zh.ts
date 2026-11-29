@@ -385,6 +385,8 @@ export const zhDict: Record<string, string> = {
   'messagesView.collapse': '收起',
   'messagesView.previewChart': '预览图表',
   'messagesView.retry': '重试',
+  'messagesView.continue': '继续',
+  'messagesView.continueHint': '以当前上下文重新运行本轮',
   'messagesView.preview': '预览',
   'messagesView.copyCode': '复制代码',
   'messagesView.copied': '已复制',
