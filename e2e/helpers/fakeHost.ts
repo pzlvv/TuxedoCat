@@ -117,6 +117,12 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     fetchModelApiTypes: {},
     // 阶段一回包的上下文候选：模型名 -> token 数（空对象 = 服务商未返回，context 勾选项置灰）
     fetchModelContexts: {},
+    // 阶段一回包的限值事实（specs/061）：模型名 -> { context, output, probed }。
+    // 真实宿主在回包里给出解析值，这里由用例按需改写；缺省按「已保存值 > 注册表兜底
+    // + 探测派生对」生成（已保存值在 requestLLMConfig 回包时写入 settingsModelConfigs）。
+    fetchModelLimits: {},
+    /** 面板载荷里的 modelConfigs（= 磁盘上的已保存值），供 buildModelLimits 解析 */
+    settingsModelConfigs: {},
     // 阶段二探测出的协议（与 fetchModelApiTypes 合并后回包）
     fetchDetectedApiTypes: {},
   };
@@ -143,6 +149,32 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
       name, type: 'local', command: ['fake-mcp'], environment: {}, url: '', headers: {},
       enabled: enabled.has(name), running: enabled.has(name), toolCount: 0, error: null,
     }));
+  }
+
+  /**
+   * 组装自动获取回包的限值事实（specs/061 FR-001），与真实宿主同口径：
+   * 用例显式给了 state.fetchModelLimits 就用它；否则按「已有显式值 > 注册表兜底」
+   * 解析 context / output，再叠本次探测派生对（比例 0.15 向下取整、下限 1，与
+   * PROBE_OUTPUT_RATIO / outputTokensFromContext 一致）。
+   */
+  function buildModelLimits(models) {
+    const explicit = state.fetchModelLimits || {};
+    const stored = state.settingsModelConfigs || {};
+    const out = {};
+    for (const model of models) {
+      if (explicit[model]) { out[model] = explicit[model]; continue; }
+      const probe = state.fetchModelContexts[model];
+      const saved = stored[model] || {};
+      out[model] = {
+        // 「已有显式值 > 注册表兜底」：夹具里 mock-model 有已保存值，其余走兜底常量
+        context: typeof saved.context === 'number' ? saved.context : 1024 * 1024,
+        output: typeof saved.output === 'number' ? saved.output : 128 * 1024,
+        probed: typeof probe === 'number' && probe > 0
+          ? { context: probe, output: Math.max(1, Math.floor(probe * 0.15)) }
+          : null,
+      };
+    }
+    return out;
   }
 
   let streamSeq = 0;
@@ -464,23 +496,28 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         });
         break;
       case 'fetchProviderModels':
-        // 「自动获取」阶段一（specs/060）：模型列表 + 上下文候选同一份回包。
-        // 候选来自 state.fetchModelContexts（用例按需改写；空对象 = 服务商没返回窗口）。
+        // 「自动获取」阶段一（specs/060 / specs/061）：模型列表 + 上下文候选 + 限值事实
+        // 同一份回包。候选来自 state.fetchModelContexts（空对象 = 服务商没返回窗口）；
+        // 限值事实按真实宿主的解析口径组装：state.fetchModelLimits 里给了就用它
+        // （用例按需改写），否则用「注册表兜底 + 探测派生对」。
         send({
           type: 'providerModelsFetched',
           models: state.fetchModelResults,
           modelApiTypes: state.fetchModelApiTypes,
           needDetect: state.fetchModelResults.filter((m) => !state.fetchModelApiTypes[m]),
           modelContexts: state.fetchModelContexts,
+          modelLimits: buildModelLimits(state.fetchModelResults),
         });
         break;
       case 'detectProviderModelApiTypes':
-        // 阶段二：把请求里的候选原样带回（真实宿主同口径，specs/060 FR-006）
+        // 阶段二：把请求里的候选与限值事实原样带回（真实宿主同口径，specs/060 FR-006 /
+        // specs/061 FR-001）
         send({
           type: 'providerModelsResult',
           models: msg.models,
           modelApiTypes: { ...state.fetchModelApiTypes, ...(state.fetchDetectedApiTypes || {}) },
           modelContexts: msg.modelContexts || {},
+          modelLimits: msg.modelLimits || {},
         });
         break;
       case 'requestSettingsDefaults':
@@ -565,10 +602,14 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         state.conversationSpaces = state.conversationSpaces.filter((s) => s.dirName !== msg.dirName);
         send({ type: 'conversationSpaceCleared', dirName: msg.dirName, removedFiles: 3, removedBytes: 456 });
         break;
-      case 'requestLLMConfig':
+      case 'requestLLMConfig': {
         // provider key 必须与 baseURL 的主机 + 端口一致（面板按此推导身份，不一致会判定
         // 「未选择服务商」）；与 settingsRead 取 settings.json 表键的口径同源。
         // 旧口径键（只取主机名）的路径由 settings.spec.ts 专门覆盖
+        const panelModelConfigs = { 'mock-model': { apiType: 'OpenAI', context: 1024000, output: 128000 } };
+        // 自动获取回包的限值事实按同一份「已保存值」解析（真实宿主读 settings.json 的
+        // modelConfigs，specs/061 FR-001）
+        state.settingsModelConfigs = panelModelConfigs;
         send({
           type: 'showLLMConfig',
           providers: [{
@@ -578,7 +619,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
             models: ['mock-model'],
             defaultModel: 'mock-model',
             // 与真实载荷同口径：settingsRead 回传的是已解析值（context/output 恒有数字）
-            modelConfigs: { 'mock-model': { apiType: 'OpenAI', context: 1024000, output: 128000 } },
+            modelConfigs: panelModelConfigs,
           }],
           activeProvider: 'alpha.local:9',
           thinkingEffort: 'high',
@@ -590,6 +631,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           mcpServers: mcpInfo(state.mcpDefaults),
         });
         break;
+      }
       case 'startNewConversation':
         send({ type: 'initSessionState', sessionId: msg.sessionId });
         send({
@@ -857,12 +899,15 @@ export class FakeHostDriver {
     apiTypes?: Record<string, string>;
     contexts?: Record<string, number>;
     detectedApiTypes?: Record<string, string>;
+    /** 限值事实覆盖（specs/061）：给了就原样回包，缺省按「注册表兜底 + 探测派生对」生成 */
+    limits?: Record<string, { context: number; output: number; probed: { context: number; output: number } | null }>;
   }): Promise<void> {
     await this.page.evaluate((a) => {
       const host = (window as any).__fakeHost;
       host.state.fetchModelResults = a.models;
       host.state.fetchModelApiTypes = a.apiTypes || {};
       host.state.fetchModelContexts = a.contexts || {};
+      host.state.fetchModelLimits = a.limits || {};
       host.state.fetchDetectedApiTypes = a.detectedApiTypes || {};
     }, args);
   }

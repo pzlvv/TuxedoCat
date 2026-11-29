@@ -5,13 +5,14 @@ import { providerKeyFromBaseURL } from '../shared/utils/providerKey.js';
 // 唯一自持的取值是「新增服务商」的预置地址，它是跨层共享的服务地址常量。
 import { DEEPSEEK_BASE_URL as DEFAULT_BASE_URL } from '../shared/endpoints.js';
 import { DEFAULT_API_TYPE as DEFAULT_MODEL_API_TYPE } from '../shared/utils/modelConfig.js';
+import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 import type { Colors, ThinkingMode, AgentMode } from './types';
 import type { McpServerInfo } from '../shared/webviewTypes';
 import { t } from './i18n';
 import { uiFontSizePx, type UiFontSize } from './fontSize';
 import { Icon } from './Icon';
 
-/** 一个模型的草稿（模型名 + 该模型使用的 API 协议 + 多模态开关 + 弹层应用的限值文本） */
+/** 一个模型的草稿（模型名 + 该模型使用的 API 协议 + 多模态开关 + 限值显式值） */
 interface ModelDraft {
   name: string;
   /** Responses | OpenAI | Anthropic */
@@ -19,18 +20,15 @@ interface ModelDraft {
   /** 「多模态」开关：非多模态模型的 LLM 请求会过滤全部图片（specs/012-multimodal-model-filter）；编辑入口在「设置」弹层 */
   multimodal: boolean;
   /**
-   * 弹层应用过的 context 文本（specs/013-model-settings-popup）。
-   * `undefined` = 未碰过（保存按「已有值 > 注册表」合并）；空串 = 用户清空（回落注册表）。
+   * 该模型的显式 context / output（specs/061 FR-002）。
+   *
+   * `undefined` = 面板还没显式化过它（保存时宿主按「已有值 > 注册表」补齐）；
+   * 一旦有值就是「将要落盘的值」——自动获取回填的探测值 / 解析值与用户手填的值等价，
+   * 保存链只有这一条路径。
    */
   contextText?: string;
   /** 同 `contextText`，output 侧 */
   outputText?: string;
-  /**
-   * 本次自动获取探测到的 context（specs/060）。
-   * `undefined` = 本次没有候选（或未勾选「尝试获取 context 大小」）；有值时保存为
-   * `modelContexts[name].context`，在合并链里覆盖弹层值与既有值。
-   */
-  contextProbe?: number;
 }
 
 /** 一个 Provider 草稿（对应设置页里的一个 tab） */
@@ -238,11 +236,47 @@ const sanitizeModelContextMap = (raw: unknown, models: string[]): Record<string,
 };
 
 /**
+ * 规范化扩展端回传的限值事实（specs/061 FR-001）：
+ * 只保留形态合法的项、且模型名在本次模型列表里——回包带出的无关名字一律丢弃。
+ */
+const sanitizeModelLimitFacts = (raw: unknown, models: string[]): Record<string, ModelLimitFacts> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, ModelLimitFacts> = {};
+  const positiveInt = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+  for (const [model, facts] of Object.entries(raw as Record<string, unknown>)) {
+    if (!models.includes(model)) continue;
+    if (!facts || typeof facts !== 'object' || Array.isArray(facts)) continue;
+    const { context, output, probed } = facts as Record<string, unknown>;
+    if (!positiveInt(context) || !positiveInt(output)) continue;
+    let normalizedProbe: { context: number; output: number } | null = null;
+    if (probed && typeof probed === 'object' && !Array.isArray(probed)) {
+      const probe = probed as Record<string, unknown>;
+      if (positiveInt(probe.context) && positiveInt(probe.output)) {
+        normalizedProbe = { context: probe.context, output: probe.output };
+      }
+    }
+    out[model] = { context, output, probed: normalizedProbe };
+  }
+  return out;
+};
+
+/**
+ * 限值回填策略（specs/061 FR-001）。
+ *
+ * 三个阶段对同一份限值事实的处理不同，用一个显式策略而不是隐式规则区分：
+ * - `apply`：探测派生对覆盖草稿已有值（阶段一与确认框里勾选 context 时）；
+ * - `revert`：用解析值覆盖草稿（确认框里取消勾选 context 时——阶段一已写入的探测值
+ *   必须撤掉，此时确认框是模态的、用户不可能编辑，覆盖是安全的）；
+ * - `keep`：只填空位，不动已有值（阶段二重放，用户可能在确认后已经改过）。
+ */
+type LimitFillPolicy = 'apply' | 'revert' | 'keep';
+
+/**
  * 把自动获取到的模型合并进指定 provider 草稿：
  * - 已有模型的协议保持不变（不覆盖用户手动选择的结果）
  * - 新增模型使用探测结果；没有结果时留空（= 未探测，UI 显示默认协议）
- * - 上下文候选对各模型一视同仁（specs/060）：新增与既有条目都写 `contextProbe`，
- *   原本没有候选的条目清掉旧候选——候选只对「本次获取」有效，不跨次残留
+ * - 限值按回包的限值事实写进**显式值**（specs/061 FR-001），写入规则由 `policy` 决定
  * - 默认模型若仍在列表中则保留，否则取第一个
  */
 const mergeFetchedModels = (
@@ -250,40 +284,48 @@ const mergeFetchedModels = (
   providerId: string,
   models: string[],
   detected: Record<string, string>,
-  probeContexts: Record<string, number>,
+  modelLimits: Record<string, ModelLimitFacts>,
+  policy: LimitFillPolicy,
 ): ProviderDraft[] => prev.map((p) => {
   if (p.id !== providerId) return p;
   const byName = new Map<string, ModelDraft>();
   for (const m of p.models) {
     const name = m.name.trim();
     if (!name) continue;
-    // 逐字段复制而不是展开整份草稿：`contextProbe` 由下面的「本次列表」分支决定，
-    // 这里带上既有值只是为了让「阶段二只回带部分模型」时不丢阶段一已应用的候选
-    const draft: ModelDraft = {
+    byName.set(name, {
       name,
       apiType: m.apiType,
       multimodal: m.multimodal,
       contextText: m.contextText,
       outputText: m.outputText,
-    };
-    if (m.contextProbe !== undefined) draft.contextProbe = m.contextProbe;
-    byName.set(name, draft);
+    });
   }
+  /** 把限值事实写进草稿的显式值 */
+  const applyLimits = (draft: ModelDraft, facts: ModelLimitFacts | undefined): void => {
+    if (!facts) return;
+    if (policy === 'apply' && facts.probed) {
+      draft.contextText = String(facts.probed.context);
+      draft.outputText = String(facts.probed.output);
+      return;
+    }
+    if (policy === 'keep' && draft.contextText !== undefined && draft.outputText !== undefined) return;
+    draft.contextText = String(facts.context);
+    draft.outputText = String(facts.output);
+  };
   for (const name of models) {
     const detectedType = detected[name] || '';
-    const probeContext = probeContexts[name];
+    const facts = modelLimits[name];
     const existing = byName.get(name);
     if (!existing) {
-      // 自动获取的新模型默认勾选「多模态」；限值未碰过（宿主按注册表补齐）
+      // 自动获取的新模型默认勾选「多模态」
       const draft: ModelDraft = { name, apiType: detectedType, multimodal: true };
-      if (probeContext !== undefined) draft.contextProbe = probeContext;
+      applyLimits(draft, facts);
       byName.set(name, draft);
     } else {
-      // 既有模型：只补协议（空才补）与本次候选，弹层碰过的文本原样保留
+      // 既有模型：只补协议（空才补）与限值显式值
       const next: ModelDraft = { ...existing };
       if (!existing.apiType && detectedType) next.apiType = detectedType;
-      if (probeContext !== undefined) next.contextProbe = probeContext;
-      else delete next.contextProbe;
+      applyLimits(next, facts);
       byName.set(name, next);
     }
   }
@@ -518,6 +560,8 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     needDetect: string[];
     /** 本次响应里取到的上下文候选（模型名 -> token 数）；空映射 = 一个都没取到 */
     modelContexts: Record<string, number>;
+    /** 本次响应里每个模型的限值事实（specs/061 FR-001），与候选一起进回填 */
+    modelLimits: Record<string, ModelLimitFacts>;
     /** 两个勾选项：默认都勾选，置灰时以未勾选呈现 */
     detectApiType: boolean;
     fetchContext: boolean;
@@ -535,8 +579,9 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   /** 项目目录已不存在的空间：统计后弹「是否清除相关历史」 */
   const [missingSpacesPrompt, setMissingSpacesPrompt] = useState<ConversationSpaceItem[] | null>(null);
   /**
-   * 模型「设置」弹层的本地快照（specs/013-model-settings-popup）。
-   * 打开时从草稿 + 载荷解析值预填；「应用」写回草稿，「取消」/点覆盖层直接丢弃。
+   * 模型「设置」弹层的本地快照（specs/013-model-settings-popup / specs/061）。
+   * 打开时从草稿显式值 + 载荷解析值预填；「应用」校验通过后写回草稿，
+   * 「取消」/点覆盖层直接丢弃。
    * 面板级单份 state：同一时刻只开一个弹层。
    */
   const [modelSettings, setModelSettings] = useState<{
@@ -546,9 +591,8 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     multimodal: boolean;
     contextText: string;
     outputText: string;
-    /** 预填时的原文：应用时与编辑文本比对，相同则不写回（保持「未碰」语义） */
-    origContextText: string;
-    origOutputText: string;
+    /** 校验失败时的就地提示（specs/061 FR-003）；`null` = 无提示 */
+    error: string | null;
   } | null>(null);
   /**
    * 只在用户主动点「统计」时提示缺失目录；清除回执触发的自动刷新不再重复弹。
@@ -685,11 +729,10 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   };
 
   /**
-   * 打开模型的「设置」弹层（specs/013-model-settings-popup）。
+   * 打开模型的「设置」弹层（specs/013-model-settings-popup / specs/061 FR-002）。
    *
-   * 预填顺序：草稿已应用值（用户本次会话里应用过）> 面板载荷解析值 > 空串；
-   * 预填原文记进 `origContextText` / `origOutputText`，应用时与编辑文本比对——
-   * 相同则不写回，保持该字段「未碰」语义（不把解析值钉进 settings.json）。
+   * 预填顺序：草稿显式值（自动获取回填的、或用户本次会话应用过的）> 面板载荷解析值 > 空串。
+   * 应用时无条件写回草稿——现在「弹层里显示的值」就是要落盘的值，不再有「未碰」语义。
    */
   const openModelSettings = (providerId: string, index: number) => {
     const provider = providers.find((p) => p.id === providerId);
@@ -707,23 +750,36 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
       multimodal: model.multimodal,
       contextText: model.contextText ?? resolvedContext,
       outputText: model.outputText ?? resolvedOutput,
-      origContextText: model.contextText ?? resolvedContext,
-      origOutputText: model.outputText ?? resolvedOutput,
+      error: null,
     });
   };
 
-  /** 应用弹层：三项写回草稿后关闭；与预填原文相同的字段不写（丢弃等于没碰） */
+  /**
+   * 应用弹层：三项校验通过后写回草稿并关闭。
+   *
+   * 两项限值必须是非空正整数（specs/061 FR-003）：不合法时不关闭弹层、就地提示，
+   * 草稿不被污染。这是「写入草稿」的唯一入口，因此保存链拿到的值一定已过校验。
+   */
   const applyModelSettings = () => {
     if (!modelSettings) return;
     const draft = modelSettings;
+    const contextOk = /^\d+$/.test(draft.contextText.trim()) && Number(draft.contextText.trim()) > 0;
+    const outputOk = /^\d+$/.test(draft.outputText.trim()) && Number(draft.outputText.trim()) > 0;
+    if (!contextOk || !outputOk) {
+      const field = !contextOk ? t('llmConfig.contextSize') : t('llmConfig.outputSize');
+      setModelSettings({ ...draft, error: t('llmConfig.invalidModelLimitInPopup', { name: draft.name, field }) });
+      return;
+    }
     setProviders((prev) => prev.map((p) => {
       if (p.id !== draft.providerId) return p;
       const models = p.models.map((m, i) => {
         if (i !== draft.index) return m;
-        const next: ModelDraft = { ...m, multimodal: draft.multimodal };
-        if (draft.contextText !== draft.origContextText) next.contextText = draft.contextText;
-        if (draft.outputText !== draft.origOutputText) next.outputText = draft.outputText;
-        return next;
+        return {
+          ...m,
+          multimodal: draft.multimodal,
+          contextText: draft.contextText.trim(),
+          outputText: draft.outputText.trim(),
+        };
       });
       return { ...p, models };
     }));
@@ -785,10 +841,11 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   };
 
   /**
-   * 对话框确定：按两个勾选项组合执行（specs/060 FR-005）。
+   * 对话框确定：按两个勾选项组合执行（specs/060 FR-005 / specs/061 FR-001）。
    *
-   * 未勾 context 时必须清掉草稿上的候选——`mergeFetchedModels` 已经写进去了，
-   * 留着会在下次保存时把用户不要的值覆盖上去。
+   * context 项决定限值事实里的探测派生对是否生效：勾选时探测值覆盖草稿显式值；
+   * 未勾选时用解析值覆盖（阶段一已按「勾选」写入探测值，此处必须撤回）。
+   * 确认框是模态的，覆盖期间用户不可能编辑，因此不会误伤手填值。
    */
   const handleConfirmPendingActions = () => {
     const providerId = pendingFetchProviderIdRef.current;
@@ -798,7 +855,10 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     if (!provider) return;
     setPendingDetection(null);
     const probeContexts = pending.fetchContext ? pending.modelContexts : {};
-    setProviders((prev) => mergeFetchedModels(prev, providerId, pending.models, pending.modelApiTypes, probeContexts));
+    setProviders((prev) => mergeFetchedModels(
+      prev, providerId, pending.models, pending.modelApiTypes, pending.modelLimits,
+      pending.fetchContext ? 'apply' : 'revert',
+    ));
     setFetchModelsError(null);
     setModelError(null);
 
@@ -811,6 +871,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
         models: pending.needDetect,
         knownApiTypes: pending.modelApiTypes,
         modelContexts: probeContexts,
+        modelLimits: pending.modelLimits,
       });
       return;
     }
@@ -819,7 +880,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     pendingFetchProviderIdRef.current = null;
   };
 
-  /** 跳过 / 点遮罩：等同「两个都不勾」——只合并模型列表，不探测、不应用候选 */
+  /** 跳过 / 点遮罩：等同「两个都不勾」——只合并模型列表，不探测、不应用探测派生对 */
   const handleSkipDetectApiType = () => {
     const providerId = pendingFetchProviderIdRef.current;
     const pending = pendingDetection;
@@ -827,19 +888,21 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     setFetchingProviderId(null);
     pendingFetchProviderIdRef.current = null;
     if (!providerId || !pending) return;
-    setProviders((prev) => mergeFetchedModels(prev, providerId, pending.models, pending.modelApiTypes, {}));
+    setProviders((prev) => mergeFetchedModels(
+      prev, providerId, pending.models, pending.modelApiTypes, pending.modelLimits, 'revert',
+    ));
     setFetchModelsError(null);
     setModelError(null);
   };
 
   /**
-   * 弹层限值文本的三态解析（specs/013-model-settings-popup）：
-   * `undefined` = 未碰过；空串 = 清空（宿主回落注册表）；正整数 = 显式值；其余 = 非法。
+   * 草稿限值文本的解析（specs/061 FR-002）：
+   * `undefined` = 面板没显式化过它（宿主按已有值 / 注册表补齐）；
+   * 正整数 = 显式值；其余（空串 / 非数字 / 0）都算非法。
    */
-  const parseLimitText = (text: string | undefined): { touched: false } | { touched: true; value: number | null | 'invalid' } => {
+  const parseLimitText = (text: string | undefined): { touched: false } | { touched: true; value: number | 'invalid' } => {
     if (text === undefined) return { touched: false };
     const trimmed = text.trim();
-    if (trimmed === '') return { touched: true, value: null };
     if (!/^\d+$/.test(trimmed)) return { touched: true, value: 'invalid' };
     const parsed = Number(trimmed);
     if (!Number.isSafeInteger(parsed) || parsed <= 0) return { touched: true, value: 'invalid' };
@@ -855,8 +918,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
       models: string[];
       modelApiTypes: Record<string, string>;
       modelMultimodal: Record<string, boolean>;
-      modelLimits: Record<string, { context?: number | null; output?: number | null }>;
-      modelContexts: Record<string, number>;
+      modelLimits: Record<string, { context?: number; output?: number }>;
       defaultModel: string;
     }> = [];
     for (const p of providers) {
@@ -868,8 +930,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
       const models: string[] = [];
       const modelApiTypes: Record<string, string> = {};
       const modelMultimodal: Record<string, boolean> = {};
-      const modelLimits: Record<string, { context?: number | null; output?: number | null }> = {};
-      const modelContexts: Record<string, number> = {};
+      const modelLimits: Record<string, { context?: number; output?: number }> = {};
       for (const m of p.models) {
         const name = m.name.trim();
         if (!name || models.includes(name)) continue;
@@ -878,15 +939,12 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
         if (m.apiType) modelApiTypes[name] = m.apiType;
         // 多模态勾选每个模型都显式上送（默认勾选，取消勾选后保存 false）
         modelMultimodal[name] = m.multimodal;
-        // 本次自动获取的候选（specs/060）：宿主按「取到就覆盖」写入，压过弹层值
-        if (typeof m.contextProbe === 'number' && Number.isSafeInteger(m.contextProbe) && m.contextProbe > 0) {
-          modelContexts[name] = m.contextProbe;
-        }
-        // 弹层碰过的限值才上送（specs/013）：touched 字段收进 modelLimits
+        // 显式化过的限值逐模型上送（specs/061 FR-002）：自动获取回填的值与用户手填的
+        // 值走同一条路径，落盘后即为该模型的 modelConfigs.context / output
         const context = parseLimitText(m.contextText);
         const output = parseLimitText(m.outputText);
         if (context.touched || output.touched) {
-          const entry: { context?: number | null; output?: number | null } = {};
+          const entry: { context?: number; output?: number } = {};
           if (context.touched && context.value !== 'invalid') entry.context = context.value;
           if (output.touched && output.value !== 'invalid') entry.output = output.value;
           if (entry.context !== undefined || entry.output !== undefined) {
@@ -894,12 +952,16 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
           }
         }
       }
-      payload.push({ key, baseURL, apiKey, models, modelApiTypes, modelMultimodal, modelLimits, modelContexts, defaultModel: p.defaultModel.trim() });
+      payload.push({ key, baseURL, apiKey, models, modelApiTypes, modelMultimodal, modelLimits, defaultModel: p.defaultModel.trim() });
     }
     return payload;
   };
 
-  /** 找出草稿里限值非法（非正整数文本）的模型：保存前拦截用（specs/013 FR-004） */
+  /**
+   * 找出草稿里限值非法（空 / 非正整数）的模型：保存前拦截用（specs/061 FR-003）。
+   *
+   * 正常交互下「应用」已经拦过一遍，这里兜的是回包异常等非用户输入路径写进草稿的值。
+   */
   const findInvalidLimitModel = (payload: ReturnType<typeof buildProvidersPayload>): { key: string; name: string } | null => {
     for (const p of providers) {
       const key = providerKeyOf(p.baseURL.trim());
@@ -1192,9 +1254,13 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
         const needDetect = normalizeModelList(msg.needDetect).filter((m) => models.includes(m));
         // 上下文候选只认本次列表里的模型（specs/060 FR-006）
         const modelContexts = sanitizeModelContextMap(msg.modelContexts, models);
-        // 先刷新模型列表（让用户立即看到最新拉取到的模型），再决定是否弹出确认对话框。
+        // 限值事实只认本次列表里的模型（specs/061 FR-001）
+        const modelLimits = sanitizeModelLimitFacts(msg.modelLimits, models);
+        // 先刷新模型列表并回填限值显式值（让用户立即看到可编辑的数值），再弹确认对话框。
         // 未探测出协议的模型 apiType 保持为空，UI 暂按默认协议展示。
-        setProviders((prev) => mergeFetchedModels(prev, providerId, models, known, modelContexts));
+        // 阶段一先按「勾选」写入探测值：确认框默认勾选 context 项，未勾选时由确认/跳过
+        // 分支以 `revert` 撤回。
+        setProviders((prev) => mergeFetchedModels(prev, providerId, models, known, modelLimits, 'apply'));
         setFetchModelsError(null);
         setModelError(null);
         // 对话框总会弹出（specs/060 FR-005）：协议项与 context 项各自按可用性置灰
@@ -1203,6 +1269,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
           modelApiTypes: known,
           needDetect,
           modelContexts,
+          modelLimits,
           detectApiType: needDetect.length > 0,
           fetchContext: Object.keys(modelContexts).length > 0,
         });
@@ -1218,10 +1285,12 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
       setPendingDetection(null);
       const models = normalizeModelList(msg.models);
       if (models.length > 0) {
-        // 候选在阶段一已应用过一次；这里按同一份候选重放（同值幂等），
-        // 避免阶段二回包把候选清掉（`mergeFetchedModels` 会清掉本次没有候选的条目）
-        const modelContexts = sanitizeModelContextMap(msg.modelContexts, models);
-        setProviders((prev) => mergeFetchedModels(prev, providerId, models, sanitizeApiTypeMap(msg.modelApiTypes), modelContexts));
+        // 限值在阶段一已按勾选状态写过；阶段二只补协议，限值按 `keep` 重放——
+        // 用户在确认之后可能已经改过输入框，不能被回包冲掉。
+        const modelLimits = sanitizeModelLimitFacts(msg.modelLimits, models);
+        setProviders((prev) => mergeFetchedModels(
+          prev, providerId, models, sanitizeApiTypeMap(msg.modelApiTypes), modelLimits, 'keep',
+        ));
         setFetchModelsError(null);
         setModelError(null);
       } else {
@@ -2360,7 +2429,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
                 {t('llmConfig.modelMultimodal')}
               </span>
             </label>
-            {/* context / output：正整数 token 数；清空 = 回落内置注册表解析值 */}
+            {/* context / output：非空正整数 token 数（specs/061 FR-003，输入框不带 placeholder） */}
             <label className="block mb-2">
               <span className="ui-fs-11 block mb-1" style={{ color: colors.textSystem }}>
                 {t('llmConfig.contextSize')}
@@ -2370,11 +2439,10 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
                 inputMode="numeric"
                 value={modelSettings.contextText}
                 onChange={(e) => setModelSettings((prev) => (prev ? { ...prev, contextText: e.target.value } : prev))}
-                placeholder="1024000"
                 style={{ ...getInputStyle(colors, isDark), padding: '6px 10px' }}
               />
             </label>
-            <label className="block mb-4">
+            <label className="block mb-2">
               <span className="ui-fs-11 block mb-1" style={{ color: colors.textSystem }}>
                 {t('llmConfig.outputSize')}
               </span>
@@ -2383,11 +2451,15 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
                 inputMode="numeric"
                 value={modelSettings.outputText}
                 onChange={(e) => setModelSettings((prev) => (prev ? { ...prev, outputText: e.target.value } : prev))}
-                placeholder="128000"
                 style={{ ...getInputStyle(colors, isDark), padding: '6px 10px' }}
               />
             </label>
-            <div className="flex justify-end gap-2">
+            {modelSettings.error && (
+              <div className="ui-fs-11 mb-2" style={{ color: colors.error }}>
+                {modelSettings.error}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 mt-2">
               <button
                 onClick={() => setModelSettings(null)}
                 className="px-3 py-1.5 rounded ui-fs-12 transition-colors"

@@ -132,7 +132,7 @@ UI 侧提前弹框会造成双重确认。
 | 部署与锁 | `requestMountProxyDeploy` / `submitMountProxyCredential` / `showMountProxyManualCommand` / `cancelMountProxyDeploy`（推进部署状态机；取消按 `submitId` 回 `userMessageRejected` 作废那次提交）/ `conversationSwitchLockChanged`（→ `host.setConversationSwitchLock`，锁事实的唯一落点） |
 | 会话生命周期 | `loadConversation` / `startNewConversation` / `deleteConversation` / `renameConversation` / `updateConversationContext` / `clearConversationSpace`（`deleteConversation` / `renameConversation` / `updateConversationContext` / `clearConversationSpace` → `UiEvent`；多视图宿主的 `deleteConversation` 由宿主消息入口先接管，见 [docs/architecture/contracts.md 第 5 节](contracts.md#5-宿主侧入口动作翻译为-uievent)「载体 / 视图层动作」） |
 | 会话配置 | `setModel` / `setThinkingMode` / `setAgentMode` / `setWebSearch` / `setMcpEnabled` / `setMcpEnabledList`（全部 → `UiEvent`，core 处理后广播 `sessionConfigChanged` 回推多端）。`setModel` 的 wire 载荷是扁平的 `model` + `provider`，在 handler 入口组装成 `ModelRef`（provider 空串非法：记录日志并忽略，不回退到其它 provider） |
-| 其它 | `saveLLMConfig`（provider 条目按字段校验后并入 `settings.json`：`modelApiTypes` / `modelMultimodal` 逐模型上送，`modelLimits` 是「设置」弹层碰过的 context / output——正数为显式值、`null` 为清空（回落注册表）、缺省为未碰；`modelContexts` 是本次自动获取到的上下文窗口（正数，覆盖弹层值与既有值，缺省为「本次没取到」）；合并与校验在 `llmConfigSave.ts`） / `requestSmartNaming` |
+| 其它 | `saveLLMConfig`（provider 条目按字段校验后并入 `settings.json`：`modelApiTypes` / `modelMultimodal` 逐模型上送，`modelLimits` 是该模型的两个显式限值——正整数，面板上送的就是弹层里显示的实际值（自动获取回填的探测值与用户手填的值同一条路径）；缺省为「面板没显式化过」，宿主按「已有值 > 注册表 > 兜底」补齐；合并与校验在 `llmConfigSave.ts`） / `requestSmartNaming` |
 
 前两个分区留在本模块内（只操作宿主或只读 core）；其余要么发 `UiEvent`，要么是**显示类**动作。
 完整映射见[docs/architecture/events.md 第 2.3 节](events.md#23-uieventui--core单向)的「UI 侧触发点」列。
@@ -146,11 +146,16 @@ UI 侧提前弹框会造成双重确认。
 **自动获取模型的两阶段**：`fetchProviderModels` 拉模型列表，并在**同一次响应体**里顺路取回
 上下文窗口——不新增请求、不另探端点，取不到的模型不出现在回包的 `modelContexts` 里
 （`fetchModelsFromProvider`：字段优先级 `meta.n_ctx` → `context_length` → `max_model_len` →
-`max_context_length`，`meta.n_ctx_train` 是训练上下文，不参与）。面板拿到阶段一结果后弹确认
-对话框（协议探测 / context 尝试两个勾选项），协议探测只对 `apiType` 为空的模型，context 尝试
-对列表里全部模型生效。阶段二的 `detectProviderModelApiTypes` 不重新拉模型列表：面板把阶段一的
-`modelContexts` 随请求回传，宿主原样带回 `providerModelsResult`（宿主不在两次消息之间缓存，
-同一事实只留面板一份）。
+`max_context_length`，`meta.n_ctx_train` 是训练上下文，不参与）。回包同时带每个模型的
+**限值事实** `modelLimits`（`{ context, output, probed }`）：前两项是不含本次探测的解析值
+（已有显式值 > 注册表 > 兜底，由 `resolveModelLimitFacts` 在宿主侧算），`probed` 是本次探测
+派生对（没取到窗口时为 `null`）。面板把这对值直接写进弹层的两个输入框，因此自动获取后限值
+立刻可见可编辑；解析与推导不落在 webview（[docs/hosts/webview-facts.md 第 7 节](../hosts/webview-facts.md#7-不允许的做法)）。
+面板拿到阶段一结果后弹确认对话框（协议探测 / context 尝试两个勾选项），协议探测只对
+`apiType` 为空的模型，context 尝试决定探测派生对是否生效（取消勾选时草稿里的探测值被解析值
+撤回）。阶段二的 `detectProviderModelApiTypes` 不重新拉模型列表：面板把阶段一的
+`modelContexts` 与 `modelLimits` 随请求回传，宿主原样带回 `providerModelsResult`（宿主不在
+两次消息之间缓存、也不重算，同一事实只留面板一份）。
 
 **留在模块内的两处例外**：
 - `handleExpandCompact`：只读归档文件，按 `generationStarts` 分段转换成显示消息后随
