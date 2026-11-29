@@ -10,6 +10,7 @@ import type { SessionCreator } from '../shared/sessionCreator';
 import type { WebviewToHostMessage } from '../host/webviewMessages';
 import type { UiLanguage } from './i18n';
 import type { UiFontSize } from './fontSize';
+import type { UiThinkingAnimation } from './thinkingAnimationStyle';
 
 /** `sendMessage` 的 wire 载荷形态（宿主契约 `src/host/webviewMessages.ts`，webview 只消费不另定义） */
 export type SendMessageWire = Extract<WebviewToHostMessage, { type: 'sendMessage' }>;
@@ -145,6 +146,8 @@ export interface LlmConfigPanelPayload {
   language: UiLanguage;
   /** 界面字号档位（顶层 `uiFontSize`） */
   fontSize: UiFontSize;
+  /** thinking 动画风格（顶层 `uiThinkingAnimation`）；只有 UI 消费，不进配置快照 */
+  thinkingAnimation: UiThinkingAnimation;
   providers: ProviderConfig[];
   /** 当前生效的服务商 key；未配置时为空串 */
   activeProvider: string;

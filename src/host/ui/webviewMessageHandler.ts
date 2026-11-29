@@ -42,6 +42,7 @@ import {
   loadConversationListForHost,
   readUiLanguage,
   readUiFontSize,
+  readUiThinkingAnimation,
   requestBalance,
   requestCompactArchive,
   requestConversationSpaces,
@@ -2327,14 +2328,14 @@ export class WebviewMessageHandler {
   private async handleSaveLLMConfig(message: Extract<WebviewToHostMessage, { type: 'saveLLMConfig' }>): Promise<void> {
     const {
       webSearch, thinkingEffort,
-      defaultAgentMode, language, fontSize,
+      defaultAgentMode, language, fontSize, thinkingAnimation,
       providers, activeProvider: requestedActiveProvider, closeAfterSave,
       saveProviders,
       sessionId: requestedSessionId, currentModel: requestedCurrentModel,
       currentProvider: requestedCurrentProvider,
     } = message;
 
-    this.log(`[WebviewMessageHandler] saveLLMConfig: webSearch=${!!webSearch}, thinkingEffort=${thinkingEffort}, defaultAgentMode=${defaultAgentMode}, language=${language}, fontSize=${fontSize}, saveProviders=${!!saveProviders}, providers=${Array.isArray(providers) ? providers.length : 0}, activeProvider=${requestedActiveProvider || ''}, closeAfterSave=${!!closeAfterSave}, sessionId=${requestedSessionId || ''}, currentModel=${requestedCurrentModel || ''}`);
+    this.log(`[WebviewMessageHandler] saveLLMConfig: webSearch=${!!webSearch}, thinkingEffort=${thinkingEffort}, defaultAgentMode=${defaultAgentMode}, language=${language}, fontSize=${fontSize}, thinkingAnimation=${thinkingAnimation}, saveProviders=${!!saveProviders}, providers=${Array.isArray(providers) ? providers.length : 0}, activeProvider=${requestedActiveProvider || ''}, closeAfterSave=${!!closeAfterSave}, sessionId=${requestedSessionId || ''}, currentModel=${requestedCurrentModel || ''}`);
 
     try {
       // 保存前快照：保存后回传 llmConfigSaved 时，webview 要判断「哪些默认值发生了变化」
@@ -2527,6 +2528,9 @@ export class WebviewMessageHandler {
           : {}),
         ...(language === 'zh' || language === 'en' || language === 'auto' ? { language } : {}),
         ...(fontSize === 'medium' || fontSize === 'large' || fontSize === 'xlarge' ? { fontSize } : {}),
+        // thinking 动画风格：取值不在清单内就不回传（webview 侧收到非法值即协议错误，
+        // 不用猜值渲染；落盘侧同口径见 llmConfigSave 的 UI_THINKING_ANIMATIONS 白名单）
+        ...(thinkingAnimation === 'frames' || thinkingAnimation === 'text' ? { thinkingAnimation } : {}),
         activeProvider: savedActiveProvider,
         closeAfterSave: !!closeAfterSave,
       });
@@ -2567,6 +2571,7 @@ export class WebviewMessageHandler {
         webSearch,
         language: this.getUiLanguageFromSettings(),
         fontSize: this.getUiFontSizeFromSettings(),
+        thinkingAnimation: this.getUiThinkingAnimationFromSettings(),
         providerConfigured,
       });
       this.log(`[WebviewMessageHandler] Sent settings defaults: model=${defaultModelRef?.model ?? ''}, provider=${defaultModelRef?.provider ?? ''}, thinkingMode=${thinkingMode}, agentMode=${agentMode}, webSearch=${webSearch}, providerConfigured=${providerConfigured}`);
@@ -2582,6 +2587,7 @@ export class WebviewMessageHandler {
         webSearch: false,
         language: this.getUiLanguageFromSettings(),
         fontSize: this.getUiFontSizeFromSettings(),
+        thinkingAnimation: this.getUiThinkingAnimationFromSettings(),
         providerConfigured: false,
       });
     }
@@ -2602,6 +2608,20 @@ export class WebviewMessageHandler {
       return readUiFontSize();
     } catch {
       return 'medium';
+    }
+  }
+
+  /**
+   * 从 settings.json 读取 thinking 动画风格（同步，供消息回传使用）。
+   *
+   * 这里的 try/catch 兜的是「配置文件读不出来」（与 `getUiFontSizeFromSettings` 同口径），
+   * 不是给 UI 猜默认值：取值清单与默认值都在 `SettingsStore.readUiThinkingAnimation`。
+   */
+  private getUiThinkingAnimationFromSettings(): 'frames' | 'text' {
+    try {
+      return readUiThinkingAnimation();
+    } catch {
+      return 'frames';
     }
   }
 

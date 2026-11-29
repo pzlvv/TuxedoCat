@@ -5,6 +5,14 @@
 [specs/README.md](specs/README.md)）。完成的项当场删除；里程碑与已完成工作的历史记录见
 `docs/archive/`。文档体系与「什么内容写到哪」见 `docs/README.md`。
 
+- **PyCharm 宿主的「等于默认值删键」缺口**（[specs/062 归档](docs/archive/specs/062-thinking-animation-style/spec.md) 收敛时登记）：
+  TS 宿主写 `settings.json` 时，UI-only 字段取值等于默认就删键（`uiLanguage`=auto / `uiFontSize`=medium /
+  `uiThinkingAnimation`=frames，见 `src/host/llmConfigSave.ts`），磁盘上只留用户显式改过的值；PyCharm 的
+  `LlmConfigSave.kt` 走 merge 写入、没有删键通路，这三项都会把默认值显式落盘。读取侧行为一致
+  （读到默认值等价于没有该键），所以只是磁盘形态漂移。方向：给 Kotlin 的 merge 通路加「写入 null 即删键」
+  一条，三项共用。验收判据：`uiThinkingAnimation=frames` 保存后 `settings.json` 不含该键，
+  `uiLanguage=auto` / `uiFontSize=medium` 同样；`SettingsAndLockTest` 覆盖删键且保留其余键序。
+
 - **查看器自动刷新在 Core 不可用时的兜底**（[specs/018 归档](docs/archive/specs/018-viewer-file-refresh/spec.md) 收敛时登记）：
   远程查看器当前依赖远端 Core 推送；Core 不可用 / 未就绪时只显示「自动刷新不可用」标记，不做
   刷新。方向：Core 不可用时降级为 SFTP 轮询，或 Core 恢复后补齐断线期间的修改；需定义切换

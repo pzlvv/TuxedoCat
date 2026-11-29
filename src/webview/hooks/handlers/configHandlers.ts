@@ -4,6 +4,7 @@ import { HostToWebviewWire } from '../../../host/webviewMessages';
 import { profileLog } from '../../debug';
 import { UiLanguage, setUiLanguage, t } from '../../i18n';
 import { setUiFontSize, type UiFontSize } from '../../fontSize';
+import { setUiThinkingAnimation, type UiThinkingAnimation } from '../../thinkingAnimationStyle';
 import { AgentMode, ApplyDefaultsPrompt, LlmConfigPanelPayload, ThinkingMode } from '../../types';
 import type { SessionState } from '../../types';
 import { postMessage } from '../../webviewEnv';
@@ -195,10 +196,10 @@ export function handleConfigSettingsDefaults(
           // 从扩展端接收 settings.json 中的默认值（model / thinkingMode / agentMode），
           // 供新对话创建时一次性使用，避免先显示 manual 再跳变
           {
-            const defaults = msg as { model?: string; provider?: string; thinkingMode?: 'off' | 'low' | 'high' | 'max'; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean; language?: UiLanguage; fontSize?: UiFontSize; providerConfigured?: boolean };
+            const defaults = msg as { model?: string; provider?: string; thinkingMode?: 'off' | 'low' | 'high' | 'max'; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean; language?: UiLanguage; fontSize?: UiFontSize; thinkingAnimation?: UiThinkingAnimation; providerConfigured?: boolean };
             // wire 消息是扁平的 model / provider，这里组装成模型身份（provider 为空 → undefined = 未配置）
             const defaultsModelRef = modelRefOf(defaults.provider, defaults.model);
-            profileLog(`[Webview] settingsDefaults received: model=${defaults.model}, provider=${defaults.provider}, thinkingMode=${defaults.thinkingMode}, agentMode=${defaults.agentMode}, webSearch=${defaults.webSearch}, language=${defaults.language}, fontSize=${defaults.fontSize}, providerConfigured=${defaults.providerConfigured}`);
+            profileLog(`[Webview] settingsDefaults received: model=${defaults.model}, provider=${defaults.provider}, thinkingMode=${defaults.thinkingMode}, agentMode=${defaults.agentMode}, webSearch=${defaults.webSearch}, language=${defaults.language}, fontSize=${defaults.fontSize}, thinkingAnimation=${defaults.thinkingAnimation}, providerConfigured=${defaults.providerConfigured}`);
             props.setSettingsDefaults({
               modelRef: defaultsModelRef,
               thinkingMode: defaults.thinkingMode,
@@ -243,6 +244,11 @@ export function handleConfigSettingsDefaults(
             // 应用界面字号（与 HTML 注入的 __uiFontSize 一致，仅在极少数不一致时触发重渲染）
             if (defaults.fontSize === 'medium' || defaults.fontSize === 'large' || defaults.fontSize === 'xlarge') {
               setUiFontSize(defaults.fontSize);
+            }
+            // thinking 动画风格同理：首值来自 __uiThinkingAnimation 同步注入，这里只补
+            // 注入之后的变更（取值不在清单内不动——不猜值渲染）
+            if (defaults.thinkingAnimation === 'frames' || defaults.thinkingAnimation === 'text') {
+              setUiThinkingAnimation(defaults.thinkingAnimation);
             }
           }
 }
@@ -478,6 +484,11 @@ export function handleConfigLlmConfigSaved(
   if (msg.fontSize === 'medium' || msg.fontSize === 'large' || msg.fontSize === 'xlarge') {
     setUiFontSize(msg.fontSize);
   }
+  // 应用 thinking 动画风格：通知订阅方重渲染，thinking 就地换画法
+  // （取值不在清单内就不动——保存回执里的非法值是协议问题，不能用猜值覆盖已在生效的事实）
+  if (msg.thinkingAnimation === 'frames' || msg.thinkingAnimation === 'text') {
+    setUiThinkingAnimation(msg.thinkingAnimation);
+  }
 }
 
 export function handleConfigShowLLMConfig(
@@ -498,6 +509,7 @@ export function handleConfigShowLLMConfig(
             apiKey: String(raw.apiKey ?? ''),
             language: raw.language,
             fontSize: raw.fontSize,
+            thinkingAnimation: raw.thinkingAnimation,
             activeProvider: String(raw.activeProvider ?? ''),
             providers: Array.isArray(rawProviders)
               ? rawProviders.map((p: any) => ({

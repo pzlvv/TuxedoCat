@@ -154,6 +154,9 @@ export const enDict: Record<string, string> = {
   'llmConfig.fontSizeLarge': 'Large',
   'llmConfig.fontSizeXLarge': 'Extra Large',
   'llmConfig.fontSizeHint': 'Font size for the input box, messages, menus and settings; Medium is the baseline, Large / Extra Large add 2 / 4 px',
+  'llmConfig.thinkingAnimationLabel': 'Thinking Animation',
+  'llmConfig.thinkingAnimationFrames': 'Frames',
+  'llmConfig.thinkingAnimationText': 'Text',
   'llmConfig.sectionConversationSpace': 'Conversation Space',
   'llmConfig.conversationSpaceHint': 'Show sizes of conversation spaces. You can clear conversation data.',
   'llmConfig.conversationSpaceStats': 'Scan',
@@ -278,6 +281,7 @@ export const enDict: Record<string, string> = {
   'userChoice.questionPlaceholderLast': 'Type your reply, Enter to submit, Shift+Enter for new line',
 
   /* ── ThinkingAnimation.tsx ───────────────────────────────── */
+  /* 轮换文案：两种主题的 compacting 模式用（thinking 一律走帧动画，见 ThinkingFrames.tsx） */
   'thinkingAnim.think1': 'I know you are impatient, but no need to rush',
   'thinkingAnim.think2': 'Slow and steady wins the race',
   'thinkingAnim.think3': 'Good things come to those who wait',
@@ -289,6 +293,10 @@ export const enDict: Record<string, string> = {
   'thinkingAnim.compact3': 'Creating digest...',
   'thinkingAnim.compact4': 'Condensing...',
   'thinkingAnim.compact5': 'Distilling...',
+
+  /* ── ThinkingFrames.tsx ──────────────────────────────────── */
+  /* thinking 帧动画（light / dark 两套素材）：动效不传达信息，读屏要拿到「正在进行」这件事 */
+  'thinkingFrames.ariaLabel': 'Thinking',
 
   /* ── tools/TodoWrite.tsx ─────────────────────────────────── */
   'tool.todoWrite.noTasks': 'no tasks',

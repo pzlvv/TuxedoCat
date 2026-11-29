@@ -605,6 +605,44 @@ runTests('hostSettings', async () => {
     check('缺省字号为 medium', store3.readUiFontSize() === 'medium');
   }
 
+  // uiThinkingAnimation：只有 UI 消费，不进快照（specs/062-thinking-animation-style FR-006）
+  {
+    const cfg: Record<string, any> = {};
+    applyLlmConfigSave(cfg, { thinkingAnimation: 'text' });
+    check('文字动画风格写入 uiThinkingAnimation', cfg.uiThinkingAnimation === 'text');
+    applyLlmConfigSave(cfg, { thinkingAnimation: 'frames' });
+    check('frames 删除 uiThinkingAnimation（默认值不落盘）', cfg.uiThinkingAnimation === undefined);
+    applyLlmConfigSave(cfg, { thinkingAnimation: 'wobble' });
+    check('非法风格取值不写入', cfg.uiThinkingAnimation === undefined);
+    applyLlmConfigSave(cfg, { thinkingAnimation: 42 });
+    check('非字符串风格取值不写入', cfg.uiThinkingAnimation === undefined);
+  }
+
+  // SettingsStore 读风格：缺省与非法取值都回落到 frames，且不因该键判配置损坏
+  {
+    const dir = makeTempDir('host-settings-thinking-animation');
+    const settingsPath = path.join(dir, 'settings.json');
+    fs.writeFileSync(settingsPath, JSON.stringify({ uiThinkingAnimation: 'text' }, null, 2), 'utf8');
+    const logs: string[] = [];
+    const store = new SettingsStore({ configDir: dir, log: (m) => logs.push(m) });
+    store.loadSync();
+    check('读盘读到显式风格', store.readUiThinkingAnimation() === 'text');
+    // 忘了把新键加进 KNOWN_TOP_LEVEL_KEYS 的话，这里会出现 unknownTop warning——
+    // 字段会被当成「来自更新版本的未知字段」原样保留，读得到但每次加载都刷日志
+    check('uiThinkingAnimation 是已知顶层字段（不记 unknownTop warning）',
+      !logs.some((line) => line.includes('unknownTop') && line.includes('uiThinkingAnimation')));
+
+    fs.writeFileSync(settingsPath, JSON.stringify({ uiThinkingAnimation: 'wobble' }, null, 2), 'utf8');
+    const store2 = new SettingsStore({ configDir: dir });
+    store2.loadSync();
+    check('非法风格回落到 frames', store2.readUiThinkingAnimation() === 'frames');
+
+    fs.writeFileSync(settingsPath, JSON.stringify({}, null, 2), 'utf8');
+    const store3 = new SettingsStore({ configDir: dir });
+    store3.loadSync();
+    check('缺省风格为 frames', store3.readUiThinkingAnimation() === 'frames');
+  }
+
   // MCP 默认启用列表
   {
     const cfg: Record<string, any> = { mcp: { enabled: ['old'], other: 1 }, x: 2 };

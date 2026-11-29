@@ -34,8 +34,15 @@ class WebViewPanel(
     private val log: (String) -> Unit,
 ) : AutoCloseable {
 
-    /** 面板注入的宿主事实（主题 / 语言 / 字号），requestTheme / 保存后可更新重发 */
-    data class LocaleState(var theme: String, var uiLocale: String, var ideLocale: String, var uiFontSize: String)
+    /** 面板注入的宿主事实（主题 / 语言 / 字号 / thinking 动画风格），requestTheme / 保存后可更新重发 */
+    data class LocaleState(
+        var theme: String,
+        var uiLocale: String,
+        var ideLocale: String,
+        var uiFontSize: String,
+        // 默认值与宿主 SettingsStore.readUiThinkingAnimation 的缺省同值：构造处都从那里取
+        var uiThinkingAnimation: String = "frames",
+    )
 
     private val server: HttpServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val baseUrl: String
@@ -95,6 +102,8 @@ class WebViewPanel(
             append("window.__vscodeLocale = ${jsonOf(localeState.ideLocale)};\n")
             append("window.__systemLocale = ${jsonOf(localeState.ideLocale)};\n")
             append("window.__uiFontSize = ${jsonOf(localeState.uiFontSize)};\n")
+            // thinking 动画风格：与 __uiFontSize 同口径首帧注入（webview 读不到即抛错，不猜值）
+            append("window.__uiThinkingAnimation = ${jsonOf(localeState.uiThinkingAnimation)};\n")
             append("window.logoUri = ${jsonOf("./logo1.png")};\n")
             append("window.__hasWorkspace = true;\n")
             // 光标补偿：JCEF-in-IDE 的 CEF OnCursorChange → AWT 链路有断点，CSS 的

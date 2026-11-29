@@ -66,6 +66,12 @@ object LlmConfigSave {
                 }
                 (message["language"] as? JsonPrimitive)?.takeIf { it.isString }?.let { changed = JsonObject(changed + ("uiLanguage" to it)) }
                 (message["fontSize"] as? JsonPrimitive)?.takeIf { it.isString }?.let { changed = JsonObject(changed + ("uiFontSize" to it)) }
+                // thinking 动画风格：只接受清单内取值（与 TS 宿主 llmConfigSave 的白名单同口径）。
+                // 「等于默认值即删键」这条在本宿主没做——这里的写入是 merge 语义，没有删键通路，
+                // uiLanguage / uiFontSize 现状同样如此；读取侧把 'frames' 当默认值，行为一致。
+                (message["thinkingAnimation"] as? JsonPrimitive)?.takeIf {
+                    it.isString && (it.content == "frames" || it.content == "text")
+                }?.let { changed = JsonObject(changed + ("uiThinkingAnimation" to it)) }
                 (message["mcpServers"] as? JsonArray)?.let { changed = JsonObject(changed + ("mcp" to buildJsonObject { put("enabled", it) })) }
                 changed
             }
@@ -79,6 +85,9 @@ object LlmConfigSave {
                     put("webSearch", boolOf(snapshotBefore) != boolOf(snapshotAfter))
                 })
                 (message["closeAfterSave"] as? JsonPrimitive)?.let { put("closeAfterSave", it) }
+                // thinking 动画风格回传写入后的实际值：webview 据此即时换画法（specs/062 FR-002）。
+                // 回传读的是落盘后的事实而不是入参，避免把清单外的值原样送回。
+                put("thinkingAnimation", store.readUiThinkingAnimation())
             })
         } catch (e: Exception) {
             log("[llmConfigSave] failed: ${e.message}")

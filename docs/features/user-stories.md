@@ -36,7 +36,7 @@ last_reviewed: 2026-11-29
 | `e2e/webview/conversation.spec.ts` | US-1、US-2、US-3、US-4、US-12、US-52（悬停明细浮层） | webview UI |
 | `e2e/webview/permission.spec.ts` | US-18 | webview UI |
 | `e2e/webview/sessions.spec.ts` | US-19、US-20、US-21、US-22 | webview UI |
-| `e2e/webview/settings.spec.ts` | US-7、US-23、US-24、US-25、US-26、US-50（复选框不置灰） | webview UI |
+| `e2e/webview/settings.spec.ts` | US-7、US-23、US-24、US-25、US-26、US-50（复选框不置灰）、US-80（thinking 动画风格） | webview UI |
 | `e2e/webview/inputMenu.spec.ts` | US-5、US-8、US-9、US-29 | webview UI |
 | `e2e/webview/inputExtras.spec.ts` | US-1、US-6、US-10、US-11 | webview UI |
 | `e2e/webview/messagePresentation.spec.ts` | US-2（中断后「继续」）、US-13、US-16、US-17、US-50（工具卡片）、US-73（LLM 失败一键重试） | webview UI |

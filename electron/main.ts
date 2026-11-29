@@ -1212,7 +1212,11 @@ function createMainWindow(): void {
       try {
         const { getSettingsStore } = require('../src/host/SettingsStore.js') as typeof import('../src/host/SettingsStore.js');
         const store = getSettingsStore();
-        return { uiLanguage: store.readUiLanguage(), uiFontSize: store.readUiFontSize() };
+        return {
+          uiLanguage: store.readUiLanguage(),
+          uiFontSize: store.readUiFontSize(),
+          uiThinkingAnimation: store.readUiThinkingAnimation(),
+        };
       } catch {
         return undefined;
       }

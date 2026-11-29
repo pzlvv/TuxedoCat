@@ -69,6 +69,7 @@ Electron 悬浮窗只把 `conversationListOwner` 切到 `webview`（原生侧栏
 | 界面语言 | `i18n` 的 `readInitialUiLanguage()` | `window.__uiLocale = "${uiLanguage}"`（宿主 `settings.json` 的 `uiLanguage`） | `exposeInMainWorld('__uiLocale', uiLanguage)` |
 | 界面字号 | `fontSize` 的 `readInitialUiFontSize()` | `window.__uiFontSize = "${uiFontSize}"`（宿主 `settings.json` 的 `uiFontSize`） | `exposeInMainWorld('__uiFontSize', uiFontSize)`（取自 `--uiFontSize=`） |
 | 首帧主题 | `getInitialTheme()` | `window.__initialTheme`（`activeColorTheme.kind === Light` → `'light'`，否则 `'dark'`） | `exposeInMainWorld('__initialTheme', initialTheme)` |
+| thinking 动画风格 | `thinkingAnimationStyle` 的 `readInitialUiThinkingAnimation()` | `window.__uiThinkingAnimation = "${uiThinkingAnimation}"`（宿主 `settings.json` 的 `uiThinkingAnimation`） | `exposeInMainWorld('__uiThinkingAnimation', uiThinkingAnimation)`（取自 `--uiThinkingAnimation=`，由 `ChatViewManager` 建视图时实时读取；**preload 不做字面量兜底**——缺参就让 webview 抛错，默认值只在宿主 `SettingsStore` 一处）。PyCharm 侧同样注入：`WebViewPanel.kt` 的 `window.__uiThinkingAnimation` |
 
 注入都在 webview 的 module 脚本执行之前完成，读取方首次调用时一定已就绪。
 

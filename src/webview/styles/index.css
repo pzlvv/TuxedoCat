@@ -158,6 +158,7 @@ html.resize-freeze {
 .messages-container .overflow-auto,
 .messages-container .thinking-content,
 .messages-container .ripple-dot-container,
+.messages-container .thinking-frames,
 .messages-container .thinking-animation-wrapper {
   overflow-anchor: none;
 }
@@ -540,7 +541,9 @@ textarea::-webkit-scrollbar-thumb:hover {
   z-index: 1;
 }
 
-.msg-timeline-item:has(.msg-timeline-custom-dot)::before {
+/* 自定义点（thinking 涟漪）与 thinking 帧动画都顶掉伪元素状态点，避免两层叠加 */
+.msg-timeline-item:has(.msg-timeline-custom-dot)::before,
+.msg-timeline-item:has(.thinking-frames)::before {
   display: none;
 }
 
@@ -705,6 +708,135 @@ textarea::-webkit-scrollbar-thumb:hover {
   opacity: 0;
   pointer-events: none;
 }
+
+/* ── thinking 帧动画（两个主题都用；只有 compacting 维持上面的涟漪 + 轮换文案）──
+ *
+ * 一张横向 sprite + 一个元素 + 两条动画：正片走完整段一遍，随后从第
+ * `--tf-loop-start` 帧起无限循环。两条动画挂在同一条 `background-position-x` 上，
+ * 列表里靠后的那条生效，所以循环段的 delay 正好接在正片结束的那一刻。
+ *
+ * 素材与节拍参数**只有一份**，在 `src/webview/thinkingFramesParams.ts`：组件把它们投影成
+ * `--tf-*` 挂到元素上，这里不重复任何素材数字（AGENTS.md 第 4 节第 5 条——派生只有一份）。
+ * 于是改显示比例、换帧数、挪球心都不用重算偏移。
+ *
+ * 为什么不用 42 个图层叠 `opacity`：那是一个指示挂 42 个 DOM 节点 + 42 次请求 + 42 次解码
+ * （与 `scripts/gen-icons.mjs` 压图标节点数是同一类问题）。sprite 路线是 1 节点 / 1 请求 /
+ * 1 次解码，换帧只动背景位移，不产生样式与布局工作。
+ */
+.thinking-frames {
+  /* 显示一帧占多宽 = 素材帧宽 / 显示比例。必须落在整数 CSS px 上：`steps()` 每帧跳
+     一个帧宽，列边界压在半像素上会留亚像素残影。这道守卫在两处同口径——
+     `thinkingFramesParams.ts` 的 shownFrameWidth() 与 scripts/gen-thinking-sprite.mjs。 */
+  --tf-frame-w: calc(var(--tf-src-w) / var(--tf-author-scale));
+
+  width: var(--tf-frame-w);
+  height: calc(var(--tf-src-h) / var(--tf-author-scale));
+  /* 地址由组件写成内联 backgroundImage（见 thinkingFramesParams.ts 的基准说明） */
+  background-repeat: no-repeat;
+  /* sprite 总宽 = 帧数 × 元素宽，于是元素里正好显示一帧 */
+  background-size: calc(100% * var(--tf-total)) 100%;
+  /* 基准位 = 第 0 帧：`--tf-lead` 那段解码余量里动画还没开始（fill 默认 none），显示的就是它 */
+  background-position: 0 center;
+  pointer-events: none;
+  animation:
+    thinking-frames-intro
+      calc(var(--tf-total) * var(--tf-step)) steps(var(--tf-total)) var(--tf-lead) 1,
+    thinking-frames-loop
+      calc(var(--tf-loop-n) * var(--tf-step)) steps(var(--tf-loop-n))
+        calc(var(--tf-lead) + var(--tf-total) * var(--tf-step)) infinite;
+}
+
+/* 时间线那一行：顶掉状态点，所以按点中心绝对定位（不占流内高度，行高仍由
+   `.thinking-animation-wrapper` 的占位撑住——它与涟漪点是同一套几何，见下面那条注释）。
+   落点由球心反推：元素左上角 = 球心目标位置 - 球心的显示偏移。目标位置就是原状态点的
+   中心（li 坐标 5px / 12.5px，与 `.msg-timeline-item::before`、`.ripple-dot-container`
+   同一个点），于是 rail 正好穿过毛线球球心。
+   横条左端会探出 li，而且**探出消息容器**（实测元素盒子左边在容器裁切边外 22.66px）——
+   不被裁靠的不是 px-4 内边距，是素材自身左侧的空白（最左不透明列在 source x=37，换算
+   绝对坐标 +2.01px，余量只有 2px）。重画素材时左边多用几个像素就会被静默裁掉，
+   这条由 e2e/webview/thinkingFrames.spec.ts 的「帧内容不被消息容器裁切」逐帧兜住。 */
+.thinking-frames--timeline {
+  position: absolute;
+  inset-inline-start: calc(5px - var(--tf-ball-x) / var(--tf-author-scale));
+  top: calc(12.5px - var(--tf-ball-y) / var(--tf-author-scale));
+  z-index: 2;
+}
+
+/* 新对话空态：顶掉的是那行轮换文案，所以在流内居中显示（跟着 `.empty-state-stack`
+   一起居中，`Overlay 对话` 入口照它的下沿定位）。 */
+.thinking-frames--centered {
+  flex: none;
+}
+
+/* ── 设置面板里的 thinking 画法预览（specs/062-thinking-animation-style FR-004）──
+ *
+ * 只写布局：两格并排、各自一行小标签。画法本身复用消息区的两个组件
+ * （`ThinkingFrames.tsx` / `ThinkingAnimation.tsx`），这里不出现任何素材尺寸、
+ * 帧数或节拍数字——那些只在 `thinkingFramesParams.ts` 一份，经组件投影成 `--tf-*`
+ * （AGENTS.md 第 4 节第 5 条：派生逻辑只有一份）。
+ * 也不给预览格定义颜色：面板配色一律走 `colors.*` 内联（同 LLMConfigPanel 其余块），
+ * 在这里写死色值会多出一份主题色。 */
+.thinking-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.thinking-preview-cell {
+  /* 窄面板里换行，宽面板里并排 */
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+
+/* RTL：rail 在行内起点那一侧（右），横条要向行内终点侧（左）伸。
+   球在素材里偏左，于是整条镜像一次——镜像后球到元素行内起点边的距离与 LTR 同值，
+   上面那条 inset-inline-start 的算式原样成立，不用分两套数。 */
+:dir(rtl) .thinking-frames {
+  transform: scaleX(-1);
+}
+
+/* 正片：第 0 帧走到末帧。fill 保持默认 none——写 backwards/both 会让第 0 帧压住整个循环段。
+   终值 -总宽 落在 sprite 之外的空白列上，但 steps(n) 只在 n 个区间里取起点值，
+   实际显示到第 n-1 帧为止；循环段在同一时刻接管，这一格永远显不出来。 */
+@keyframes thinking-frames-intro {
+  from {
+    background-position-x: 0;
+  }
+  to {
+    background-position-x: calc(var(--tf-frame-w) * var(--tf-total) * -1);
+  }
+}
+
+/* 循环段：从 --tf-loop-start 那帧走到末帧再回来，周期 = --tf-loop-n 帧 × 帧长 */
+@keyframes thinking-frames-loop {
+  from {
+    background-position-x: calc(var(--tf-frame-w) * var(--tf-loop-start) * -1);
+  }
+  to {
+    background-position-x: calc(var(--tf-frame-w) * var(--tf-total) * -1);
+  }
+}
+
+/* 隐藏时同样只停绘制、不改布局：行高由 `.thinking-animation-wrapper` 的占位撑住 */
+.thinking-frames[data-hidden] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 关掉动效就停在第 0 帧：静态图也看得出这是个进行中的指示 */
+@media (prefers-reduced-motion: reduce) {
+  .thinking-frames {
+    animation: none;
+  }
+}
+
 
 /* 光标块高度刻意与行高一致（1.2em == .thinking-cursor-wrapper 的 line-height），
    因此必须用 bottom 对齐到「行盒底边」。

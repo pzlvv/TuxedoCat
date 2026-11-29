@@ -186,4 +186,15 @@ class SettingsStore(private val configDir: Path, private val log: (String) -> Un
     fun readUiFontSize(): String = try {
         getRawSettings()["uiFontSize"]?.jsonPrimitive?.contentOrNull ?: "medium"
     } catch (_: Exception) { "medium" }
+
+    /**
+     * uiThinkingAnimation 读取（默认 frames，specs/062-thinking-animation-style FR-006）。
+     *
+     * 清单外的取值按默认处理：这条与 TS 宿主 `SettingsStore.readUiThinkingAnimation` 同口径
+     * （`readUiFontSize` 没做这层校验，取值只来自本面板的下拉，历史如此）。
+     */
+    fun readUiThinkingAnimation(): String = try {
+        val value = getRawSettings()["uiThinkingAnimation"]?.jsonPrimitive?.contentOrNull
+        if (value == "text") "text" else "frames"
+    } catch (_: Exception) { "frames" }
 }

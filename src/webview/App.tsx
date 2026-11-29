@@ -1283,6 +1283,7 @@ const App = () => {
       initialApiKey={llmConfigPayload.apiKey}
       initialLanguage={llmConfigPayload.language}
       initialFontSize={llmConfigPayload.fontSize}
+      initialThinkingAnimation={llmConfigPayload.thinkingAnimation}
       initialProviders={llmConfigPayload.providers}
       initialActiveProvider={llmConfigPayload.activeProvider}
       initialMcpServers={llmConfigPayload.mcpServers}

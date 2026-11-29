@@ -23,6 +23,11 @@ const vscodeLocale = getStartArg('locale') || 'en';
 const systemLocale = getStartArg('systemLocale') || 'en';
 const uiLanguage = getStartArg('uiLanguage') || 'auto';
 const uiFontSize = getStartArg('uiFontSize') || 'medium';
+// thinking 动画风格：这里**不补字面量兜底**——默认值只在宿主 `SettingsStore` 一处，主进程建视图
+// 时一定会带 `--uiThinkingAnimation=`（其兜底引 DEFAULT_UI_THINKING_ANIMATION）。参数缺失说明
+// 宿主接线断了，让 webview 侧的 readInitialUiThinkingAnimation() 当场抛错，而不是按猜测值渲染
+// （AGENTS.md 第 4 节铁律 1）。
+const uiThinkingAnimation = getStartArg('uiThinkingAnimation');
 const sessionId = getStartArg('session') || '';
 // 后台预热的「新对话」视图：页面照常加载，但跳过启动初始化（不生成 session、
 // 不申请主题/模型等），等被切到前台时由宿主发 activatePrewarmedView 触发。
@@ -61,6 +66,8 @@ contextBridge.exposeInMainWorld('__vscodeLocale', vscodeLocale);
 contextBridge.exposeInMainWorld('__systemLocale', systemLocale);
 contextBridge.exposeInMainWorld('__uiLocale', uiLanguage);
 contextBridge.exposeInMainWorld('__uiFontSize', uiFontSize);
+// 未带启动参数时刻意暴露 undefined：webview 读它会抛「宿主未注入」，不静默用默认值
+contextBridge.exposeInMainWorld('__uiThinkingAnimation', uiThinkingAnimation);
 contextBridge.exposeInMainWorld('__highlightLanguages', highlightLanguages);
 // 首帧主题（'dark' | 'light'）：供 webview 在 React 渲染前选对兜底背景色
 contextBridge.exposeInMainWorld('__initialTheme', initialTheme);

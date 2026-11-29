@@ -151,6 +151,9 @@ export const zhDict: Record<string, string> = {
   'llmConfig.fontSizeLarge': '大',
   'llmConfig.fontSizeXLarge': '特大',
   'llmConfig.fontSizeHint': '输入框、消息、菜单与设置面板的字号；以「中」为基准，大 / 特大分别 +2 / +4 像素',
+  'llmConfig.thinkingAnimationLabel': 'Thinking 动画',
+  'llmConfig.thinkingAnimationFrames': '帧动画',
+  'llmConfig.thinkingAnimationText': '文字动画',
   'llmConfig.sectionConversationSpace': '对话空间管理',
   'llmConfig.conversationSpaceHint': '统计各对话空间的大小，可清空其中的对话数据',
   'llmConfig.conversationSpaceStats': '统计',
@@ -275,6 +278,7 @@ export const zhDict: Record<string, string> = {
   'userChoice.questionPlaceholderLast': '输入回复，Enter 提交，Shift+Enter 换行',
 
   /* ── ThinkingAnimation.tsx ───────────────────────────────── */
+  /* 轮换文案：两种主题的 compacting 模式用（thinking 一律走帧动画，见 ThinkingFrames.tsx） */
   'thinkingAnim.think1': '我知道你很急，但是你先别急',
   'thinkingAnim.think2': '慢工出细活，欲速则一坨',
   'thinkingAnim.think3': '心急吃不了热面皮',
@@ -286,6 +290,10 @@ export const zhDict: Record<string, string> = {
   'thinkingAnim.compact3': '摘要中……',
   'thinkingAnim.compact4': '浓缩中……',
   'thinkingAnim.compact5': '提炼中……',
+
+  /* ── ThinkingFrames.tsx ──────────────────────────────────── */
+  /* thinking 帧动画（light / dark 两套素材）：动效不传达信息，读屏要拿到「正在进行」这件事 */
+  'thinkingFrames.ariaLabel': '正在思考',
 
   /* ── tools/TodoWrite.tsx ─────────────────────────────────── */
   'tool.todoWrite.noTasks': 'no tasks',

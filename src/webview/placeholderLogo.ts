@@ -15,8 +15,8 @@
  *   - 切换/打开会话时的 loading 动画出现：见 ConversationLoading（每个挂载周期轮换一张，
  *     让 loading 动画与随后露出的空状态背景图都是随机且一致的那张）。
  *
- * 候选 URI 只借用宿主注入的 window.logoUri 定位**目录**（取最后一个 `/` 之前的部分），
- * 再拼上候选文件名：宿主不需要知道有哪几张背景图，新增一张只改 LOGO_FILES，
+ * 候选 URI 只借用宿主注入的 window.logoUri 定位**目录**（拼接实现见 `webviewEnv.ts` 的
+ * `assetUri`），再拼上候选文件名：宿主不需要知道有哪几张背景图，新增一张只改 LOGO_FILES，
  * 换基准文件名也不用改宿主。
  *
  * 轮换状态（上一次展示的 + 本轮剩余）记在 localStorage —— Electron 每个新对话都是
@@ -25,7 +25,7 @@
  * 也依然能对上；localStorage 不可用（沙箱/隐私模式）时退化为「仅本页成轮」，
  * 不抛错、不影响展示。
  */
-import { getLogoUri } from './webviewEnv';
+import { assetUri } from './webviewEnv';
 import { EXTENSION_NAME } from '../config/project';
 
 /** 背景图候选文件名（与宿主注入的基准图同目录，随 public/ 一起构建进 dist/webview） */
@@ -55,16 +55,9 @@ const STORAGE_KEY = `${EXTENSION_NAME}:placeholder-logo`;
 /** 本页的轮换状态；null = 还没读过（首次使用时从 localStorage 载入） */
 let cycle: LogoCycle | null = null;
 
-/** 宿主注入 URI 所在目录（含结尾 `/`）；注入的是裸文件名（无 `/`）时返回空串 */
-function assetDirPrefix(): string {
-  const base = getLogoUri();
-  const at = base.lastIndexOf('/');
-  return at < 0 ? '' : base.slice(0, at + 1);
-}
-
-/** 候选文件名 → 完整 URI */
+/** 候选文件名 → 完整 URI（同目录拼接的口径在 `webviewEnv.ts` 的 `assetUri`） */
 function uriOfFile(file: string): string {
-  return assetDirPrefix() + file;
+  return assetUri(file);
 }
 
 /** 候选白名单校验（localStorage 里的记录可能来自旧版本，如 logo.png → logo1.png） */

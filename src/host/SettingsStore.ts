@@ -55,6 +55,15 @@ export type UiLanguage = 'auto' | 'zh' | 'en';
 export type UiFontSize = 'medium' | 'large' | 'xlarge';
 
 /**
+ * thinking 动画风格（与 `settings.json` 的 `uiThinkingAnimation` 一致）。
+ *
+ * `frames` = 帧动画（猫拨毛线球，素材见 `src/webview/public/loading/`）；
+ * `text` = 涟漪圆点 + 轮换文案。只影响 webview 的 thinking 进行指示，不影响任何 Core 事实
+ * （`specs/062-thinking-animation-style/spec.md` FR-006）。
+ */
+export type UiThinkingAnimation = 'frames' | 'text';
+
+/**
  * 界面语言的默认值（`auto` = 跟随系统）。
  *
  * `uiLanguage` 只有 UI 侧消费、不进配置快照，因此它的缺省取值由宿主在这里决定
@@ -71,6 +80,18 @@ const DEFAULT_UI_LANGUAGE: UiLanguage = 'auto';
 const DEFAULT_UI_FONT_SIZE: UiFontSize = 'medium';
 
 /**
+ * thinking 动画风格的默认值（`frames` = 帧动画）。
+ *
+ * 与 `uiLanguage` / `uiFontSize` 同理：只有 UI 侧消费、不进配置快照，缺省取值由宿主在这里
+ * 决定，webview 不持有该取值（`docs/hosts/webview-facts.md` 第 2 节：默认值归宿主）。
+ *
+ * **这一份是 `uiThinkingAnimation` 默认值的唯一出处**，并且对外导出：宿主各入口（electron 的
+ * 启动参数装配、preload 之后的注入）都引它，不再各自抄一遍字面量——`uiFontSize` 的默认值
+ * 现状在 main / preload / ChatViewManager 里被抄了三份，新字段不沿袭那个漂移。
+ */
+export const DEFAULT_UI_THINKING_ANIMATION: UiThinkingAnimation = 'frames';
+
+/**
  * 顶层已知字段。
  *
  * 不在这里的字段视为未知：**原样保留**（读-改-写不会丢），但记一条 warning，
@@ -84,6 +105,7 @@ const KNOWN_TOP_LEVEL_KEYS = new Set([
   // UI 专属字段（不进快照，但属于本文件）
   'uiLanguage',
   'uiFontSize',
+  'uiThinkingAnimation',
   'highlightLanguages',
   // 历史遗留字段：保留在文件里，Core 与快照都不读
   'defaultPromptMode',
@@ -257,6 +279,12 @@ export class SettingsStore {
   readUiFontSize(): UiFontSize {
     const size = this.rawSettings.uiFontSize;
     return size === 'medium' || size === 'large' || size === 'xlarge' ? size : DEFAULT_UI_FONT_SIZE;
+  }
+
+  /** thinking 动画风格（`settings.json` 的 `uiThinkingAnimation`）；只有 UI 消费，不进快照 */
+  readUiThinkingAnimation(): UiThinkingAnimation {
+    const style = this.rawSettings.uiThinkingAnimation;
+    return style === 'frames' || style === 'text' ? style : DEFAULT_UI_THINKING_ANIMATION;
   }
 
   /** 已记录的 Shiki 语言列表（`settings.json` 的 `highlightLanguages`）；只有 UI 消费，不进快照 */

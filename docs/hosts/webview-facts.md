@@ -56,6 +56,7 @@ webview 不持有任何配置默认值；事实尚未到达时，界面给出明
 | 宿主能力 `HostInfo` | 同步注入 `window.__hostInfo` | 抛错（接线错误） | `src/webview/webviewEnv.ts` |
 | 界面语言 | 同步注入 `window.__uiLocale` | 抛错（接线错误） | `src/webview/i18n/index.ts` |
 | 首帧主题 | 同步注入 `window.__initialTheme` | 抛错（接线错误） | `src/webview/webviewEnv.ts` |
+| thinking 动画风格 | 同步注入 `window.__uiThinkingAnimation`；变更后随 `llmConfigSaved` / `settingsDefaults` | 抛错（接线错误） | `src/webview/thinkingAnimationStyle.ts` |
 | 会话配置（模型 / 思考强度 / 询问模式 / 联网搜索） | `conversationLoaded`、`setNewConversationDefaults`、`settingsDefaults` | 输入框禁用 + 转圈 | `src/webview/App.tsx`、`src/webview/InputArea.tsx` |
 | 新对话默认值 | `settingsDefaults` | 输入区菜单显示等待项 | `src/webview/InputArea.tsx` |
 | 服务商配置是否完成 | `settingsDefaults.providerConfigured` | 未知：不显示「请配置服务商」 | `src/webview/App.tsx` |
@@ -69,8 +70,10 @@ webview 不持有任何配置默认值；事实尚未到达时，界面给出明
 | 设置面板载荷 | `showLLMConfig` | 不打开面板（见第 6 节） | `src/host/WebViewUI.ts` |
 | 各模型的限值与协议 | 随面板载荷的 `providers[].modelConfigs` | 不打开面板 | `src/host/settingsRead.ts` |
 
-「同步注入」的三种事实在首帧之前就位，没有等待窗口；缺失说明宿主接线不完整，
+「同步注入」那组事实在首帧之前就位，没有等待窗口；缺失说明宿主接线不完整，
 按 [docs/architecture/principles.md 第 1 节](../architecture/principles.md#1-不过度-fallback) 直接抛错。
+thinking 动画风格也走这条：它决定 thinking 指示第一次绘制用哪种画法，
+异步下发会留一个「事实未到」的窗口，那时只能猜值或让指示缺席（[specs/062 归档的 plan.md](../archive/specs/062-thinking-animation-style/plan.md)）。
 
 ---
 
@@ -152,7 +155,7 @@ webview 不持有任何配置默认值；事实尚未到达时，界面给出明
 ## 7. 不允许的做法
 
 1. 在 webview 里写死配置字段的取值（`webSearch` / `thinkingEffort` / `agentMode` /
-   `enableUsageStats` / `uiLanguage` / `uiFontSize`）。
+   `enableUsageStats` / `uiLanguage` / `uiFontSize` / `uiThinkingAnimation`）。
 2. 把「尚未收到」当成某个取值下发（会话配置随消息下发、挂载时的自动回传）。
 3. 用「读取失败」冒充「未配置」：失败不引导用户重配。
 4. 在 webview 里做模型名 / 服务商名匹配、模型限值推导、默认模型选择、模型协议推断——

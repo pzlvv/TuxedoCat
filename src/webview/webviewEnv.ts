@@ -158,6 +158,19 @@ export function getLogoUri(): string {
   return _logoUri as string;
 }
 
+/**
+ * 取与基准 logo 图**同目录**的静态资源 URI：宿主只注入一张 `window.logoUri`，
+ * 其余随 webview `public/` 一起落位的资源都由这里截出目录再拼相对路径。
+ *
+ * 这样宿主不需要知道 webview 里有哪些图，新增一张图（或换基准文件名）都不用改宿主注入。
+ * 空态背景图的轮换用的就是这条口径（见 `src/webview/placeholderLogo.ts`）。
+ */
+export function assetUri(relativePath: string): string {
+  const base = getLogoUri();
+  const at = base.lastIndexOf('/');
+  return (at < 0 ? '' : base.slice(0, at + 1)) + relativePath;
+}
+
 export function getHasWorkspace(): boolean {
   if (_hasWorkspace === undefined) {
     _hasWorkspace = (window as any).__hasWorkspace;
