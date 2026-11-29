@@ -455,6 +455,56 @@ test('US-38 specs/040 AC-1/FR-001 文本文件变更视图：文件树打开落�
   await expect(full).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('US-38 specs/040 FR-002 文本窗口：变更档回放缓存应答，再次点「变更」仍回到左右对比', async () => {
+  await initGitRepoForPreview();
+  await fs.promises.writeFile(path.join(workspaceDir, 'notes.py'), 'def main():\n    print("changed")\n');
+
+  await openFromSidebar('notes.py');
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  const full = page.locator('#editor-titlebar .mode-toggle[data-mode="full"]');
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+
+  // 第一轮：全文 → 变更 → 全文（应答这一轮就已经缓存下来）
+  await changes.click();
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  await full.click();
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0, { timeout: 15_000 });
+
+  // 第二轮：再点「变更」用的是缓存应答（不重新请求），diff 必须照样出现；
+  // 缓存回放走请求 id 校验时会被当成过期回包丢掉，表现为「点了没反应」
+  await changes.click();
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  await expect(changes).toHaveAttribute('aria-pressed', 'true');
+  await expect(full).toHaveAttribute('aria-pressed', 'false');
+
+  // 第三轮：来回切仍然有效（缓存不会因为回放一次就失效）
+  await full.click();
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0, { timeout: 15_000 });
+  await changes.click();
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+});
+
+test('US-38 specs/040 FR-002 文本窗口：缓存的是空态时同样回放（再次点「变更」仍给「没有改动」）', async () => {
+  await initGitRepoForPreview();
+  // notes.py 与 HEAD 一致：变更档走空态，回放的应答 kind 是 `empty` 而不是 `diff`
+  await openFromSidebar('notes.py');
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  const full = page.locator('#editor-titlebar .mode-toggle[data-mode="full"]');
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+
+  await changes.click();
+  await expect(page.locator('#empty-state')).toHaveText('没有改动', { timeout: 20_000 });
+  await full.click();
+  await expect(page.locator('#empty-state')).toBeHidden({ timeout: 15_000 });
+
+  // 第二次进变更档：缓存回放同样要落到空态，而不是停在全文档
+  await changes.click();
+  await expect(page.locator('#empty-state')).toHaveText('没有改动', { timeout: 20_000 });
+  await expect(changes).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('US-38 specs/040 AC-2/FR-001 没有改动的文件点变更显示空态（不是空白编辑器）', async () => {
   await initGitRepoForPreview();
   // README.md 未改动（基线就是工作区当前内容）

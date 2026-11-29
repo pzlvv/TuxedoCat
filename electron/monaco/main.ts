@@ -242,8 +242,10 @@ function selectSourceView(mode: SourceMode): void {
     if (!state.canDiff || state.sourceView !== 'view') return;
     const viewState = (editor as monaco.editor.IStandaloneCodeEditor | null)?.saveViewState?.() ?? null;
     if (viewState) state.viewStates.set('view', viewState);
+    // 缓存回放走落地动作本身：`applyDiffReply()` 的请求 id 校验只对「在途应答」有意义，
+    // 拿它拦回放会把缓存当成过期回包丢掉（表现为第二次点「变更」没反应）
     if (state.lastDiff) {
-      applyDiffReply(state.lastDiff);
+      renderDiff(state.lastDiff);
       return;
     }
     requestDiff();
@@ -281,10 +283,18 @@ function requestDiff(): void {
   bridge.request(requestId);
 }
 
-/** 应用主进程的 diff 应答（specs/040 AC-2 的空态判定在主进程的 buildDiffResult） */
+/** 主进程回来的 diff 应答入口：先过在途请求校验，过了就落地并缓存（specs/040 FR-001） */
 function applyDiffReply(reply: DiffReply): void {
   if (reply.requestId !== null && reply.requestId !== state.pendingDiffRequest) return;
   state.pendingDiffRequest = null;
+  renderDiff(reply);
+}
+
+/** 把一份应答落到页面上（新鲜应答与缓存回放共用这一处）。
+ *
+ * 不做请求 id 校验：缓存回放时那个 id 早已不是在途请求的 id，校验只属于应答入口
+ * （空态判定在主进程的 `buildDiffResult`，specs/040 AC-2）。 */
+function renderDiff(reply: DiffReply): void {
   state.lastDiff = reply;
   disposeEditor();
   if (reply.kind === 'error') {
