@@ -140,6 +140,26 @@ export function readModelContextFromEntry(entry: unknown): number | null {
 }
 
 /**
+ * 探测到的上下文窗口 → 默认输出上限的比例（唯一来源）。
+ *
+ * 模型列表响应只报窗口大小、不报输出上限；注册表里的输出是给云模型标定的绝对值
+ * 常量，本地小窗口模型（如 llama.cpp 的 `meta.n_ctx = 73728`）接进来后，输出会
+ * 大于窗口——自动压缩按 `contextWindow - min(50K, 0.3 * maxOutputTokens)` 预留缓冲，
+ * 错配会把可用输入压到窗口的一半以下（`docs/features/compaction.md` 第 2 节 FR-001）。
+ */
+export const PROBE_OUTPUT_RATIO = 0.15;
+
+/**
+ * 由探测到的上下文窗口推导默认输出上限：`floor(context * PROBE_OUTPUT_RATIO)`，下限 1。
+ *
+ * 派生逻辑只有这一份（铁律 5）：合并链（`normalizeModelTokenLimits`）只调用它，
+ * 不各自重复算式。
+ */
+export function outputTokensFromContext(context: number): number {
+  return Math.max(1, Math.floor(context * PROBE_OUTPUT_RATIO));
+}
+
+/**
  * 未命中 MODEL_CONFIGS 注册表时的兜底参数。
  *
  * 它不对应任何具体模型，也不是「默认模型」——默认模型由用户在
@@ -239,7 +259,10 @@ export interface ModelLimitOverride {
  *   保存后写入的注册表数字逐字节同态；
  * - context 另有一级更高的来源 probeContexts（自动获取探测值，specs/060）：勾选
  *   「尝试获取 context 大小」且该模型取到候选时，它覆盖弹层值与已有值——「取到就覆盖、
- *   取不到则既有值不动」；只在 context 上生效，`output` 不受影响；
+ *   取不到则既有值不动」；
+ * - output 与 context 同级跟随该探测值：取到候选时写入 `outputTokensFromContext`
+ *   （窗口的 0.15，下限 1），同样覆盖弹层值与已有值；取不到时候选为空，
+ *   output 照上一条的合并链走；
  * - existing 中不在本次 models 列表里的历史条目也会保留（避免误删用户自定义限值）。
  */
 export function normalizeModelTokenLimits(
@@ -295,11 +318,15 @@ export function normalizeModelTokenLimits(
     // context 的最高一级：本次自动获取的探测值（specs/060 FR-004）。
     // 排在弹层动作之前——「取到就覆盖」连弹层显式值一起覆盖；取不到时整条链照旧。
     const probeContext = probeContexts?.[model];
+    // output 与 context 同级跟随探测值（`PROBE_OUTPUT_RATIO`）：服务商只报窗口，
+    // 输出上限按窗口的 0.15 推导，否则会沿用注册表里给云模型标定的绝对值，
+    // 在本地小窗口模型上出现「output > context」。
+    const probeOutput = isValidLimit(probeContext) ? outputTokensFromContext(probeContext) : undefined;
     const entry: ModelTokenLimits = {
       context: isValidLimit(probeContext)
         ? probeContext
         : resolveLimit(limitOverride?.context, current.context, fallback.contextWindow),
-      output: resolveLimit(limitOverride?.output, current.output, fallback.maxOutputTokens),
+      output: probeOutput ?? resolveLimit(limitOverride?.output, current.output, fallback.maxOutputTokens),
     };
     const overrideType = apiTypeOverrides?.[model];
     if (overrideType !== undefined) {

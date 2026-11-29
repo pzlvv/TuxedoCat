@@ -419,10 +419,10 @@ runTests('hostSettings', async () => {
         models: ['existing', 'probed-over-popup', 'probed-over-clear', 'probe-absent', 'no-existing-no-probe'],
         modelApiTypes: { existing: 'OpenAI' },
         modelLimits: {
-          // 弹层显式值被探测值覆盖（AC-11）
-          'probed-over-popup': { context: 200000 },
-          // 弹层清空也被探测值覆盖（AC-12）
-          'probed-over-clear': { context: null },
+          // 弹层显式值被探测值覆盖（AC-11 / AC-20）
+          'probed-over-popup': { context: 200000, output: 9000 },
+          // 弹层清空也被探测值覆盖（AC-12 / AC-20）
+          'probed-over-clear': { context: null, output: null },
         },
         modelContexts: {
           existing: 73728,
@@ -442,7 +442,60 @@ runTests('hostSettings', async () => {
       'AC-16 无候选且无既有值时回落注册表',
       configs['no-existing-no-probe'].context === getModelConfig('no-existing-no-probe').contextWindow,
     );
-    check('AC-14 探测值只动 context，不动 apiType / output', configs.existing.apiType === 'OpenAI' && configs.existing.output === 8192);
+    // output 与 context 同级跟随探测值：floor(73728 * 0.15) = 11059。
+    // 三个探测命中的模型都压过既有 output（8192），弹层显式值与清空同样被覆盖。
+    check(
+      'AC-14 探测值只动 context / output，不动 apiType',
+      configs.existing.apiType === 'OpenAI' && configs.existing.output === 11059,
+    );
+    check(
+      'AC-20 弹层显式值与清空都被派生的 output 覆盖',
+      configs['probed-over-popup'].output === 11059 && configs['probed-over-clear'].output === 11059,
+    );
+    check(
+      'AC-21 无候选时 output 不动（既有值 8192）',
+      configs['probe-absent'].output === 8192,
+    );
+    check(
+      'AC-22 无候选且无既有值时 output 回落注册表',
+      configs['no-existing-no-probe'].output === getModelConfig('no-existing-no-probe').maxOutputTokens,
+    );
+    // 落盘 → 快照：Core 侧的 `modelLimits` 拿到的就是这对数（压缩阈值与请求钳制都读它）
+    const snapshotLimits = resolveSettingsSnapshot(cfg).llm.providers['a.example'].modelLimits;
+    check(
+      'AC-25 派生的 output 随快照下发（context 73728 / output 11059）',
+      snapshotLimits.existing.context === 73728 && snapshotLimits.existing.output === 11059,
+    );
+  }
+
+  // output 跟随探测值的取整与下限（`outputTokensFromContext`）
+  {
+    const cfg: Record<string, any> = {
+      llm: {
+        providers: {
+          'a.example': {
+            baseURL: 'https://a.example',
+            apiKey: 'k',
+            models: ['odd', 'tiny'],
+            modelConfigs: { odd: { context: 1, output: 1 }, tiny: { context: 1, output: 1 } },
+          },
+        },
+      },
+    };
+    applyLlmConfigSave(cfg, {
+      saveProviders: true,
+      providers: [{
+        baseURL: 'https://a.example',
+        apiKey: 'k',
+        models: ['odd', 'tiny'],
+        modelContexts: { odd: 8192, tiny: 3 },
+      }],
+    });
+    const configs = cfg.llm.providers['a.example'].modelConfigs;
+    // 8192 * 0.15 = 1228.8 → 向下取整，不做四舍五入
+    check('AC-23 output 向下取整', configs.odd.context === 8192 && configs.odd.output === 1228);
+    // 3 * 0.15 = 0.45 → 下限 1（Core 侧 max_tokens 必须为正）
+    check('AC-24 output 下限为 1', configs.tiny.context === 3 && configs.tiny.output === 1);
   }
 
   // 未勾选 context（不传 modelContexts）：既有值原样保留（AC-17）
