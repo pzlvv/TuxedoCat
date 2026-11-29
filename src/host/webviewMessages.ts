@@ -117,9 +117,10 @@ export type HostToWebviewMessage = {
   once?: boolean;
   /**
    * 一次性通知的类别（specs/036 FR-001）：`'llmError'` = LLM 失败通知，webview
-   * 据此在通知末尾渲染重试按钮；其余 once 通知与常规消息不带。
+   * 据此在通知末尾渲染重试按钮；`'userInterrupted'` = 用户中断通知，渲染「继续」
+   * 文本；其余 once 通知与常规消息不带。
    */
-  noticeKind?: 'llmError';
+  noticeKind?: 'llmError' | 'userInterrupted';
   /** 标记为压缩折叠区域的消息（加载时从 boundary 开始） */
   isCompactCollapsed?: boolean;
   /** 用户消息携带的图片（仅用于 UI 展示，LLM 请求使用 content blocks） */
@@ -356,7 +357,7 @@ export type HostToWebviewMessage = {
        * 一个对话至多一条；webview 加载时追加到时间线末位。`noticeKind` 随通知
        * JSON 整份落盘（specs/036 FR-001），恢复后仍能识别 LLM 失败通知。
        */
-      onceMessage?: { role: 'system'; content: string; noticeKind?: 'llmError' };
+      onceMessage?: { role: 'system'; content: string; noticeKind?: 'llmError' | 'userInterrupted' };
     };
     messages?: unknown[];
   };
@@ -859,8 +860,9 @@ export type WebviewToHostMessage = (
   reason: string;
 } | {
   /**
-   * 失败 once 通知上的「重试」（specs/036 FR-003）：宿主翻译成
+   * once 通知上的重跑入口（specs/036 FR-003 / US-2）：宿主翻译成
    * `UiEvent.queryRetryRequested`，core 以既有上下文重跑一轮（不追加用户消息）。
+   * LLM 失败通知的「重试」与用户中断通知的「继续」共用本消息。
    */
   type: 'retryQuery';
   sessionId: string;

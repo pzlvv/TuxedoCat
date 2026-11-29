@@ -4878,8 +4878,9 @@ fn llm_error_message(error: &str) -> String {
 /// 的 `onceMessage`（一个对话至多一条，后到的覆盖先到的），再发 `message` 事件。
 ///
 /// `kind` 是通知的类别标记（如 `Some("llmError")` = LLM 失败通知，UI 据此渲染重试
-/// 按钮），随消息 JSON 整份写进 `meta.json`——重开对话恢复到末位时标记仍在；
-/// `None` 即不带类别的普通 once 通知。
+/// 按钮；`Some("userInterrupted")` = 用户中断通知，UI 据此渲染「继续」文本），随消息
+/// JSON 整份写进 `meta.json`——重开对话恢复到末位时标记仍在；`None` 即不带类别的普通
+/// once 通知。
 ///
 /// 通知本体不进 `<sid>.jsonl`、内存消息列表与 LLM 上下文——它只是时间线末位的提示，
 /// 重开对话时由 UI 从 meta 追加回末位。meta 写入失败只记日志：提示本身仍要到达 UI，
@@ -4914,7 +4915,12 @@ fn emit_user_interrupted(core: &Arc<Core>, session_id: &str, state: &Arc<Mutex<S
     if state.lock().unwrap().silent_abort {
         return;
     }
-    emit_once_notice(core, session_id, USER_INTERRUPTED_MESSAGE, None);
+    emit_once_notice(
+        core,
+        session_id,
+        USER_INTERRUPTED_MESSAGE,
+        Some("userInterrupted"),
+    );
 }
 
 /// 把内存中尚未落盘的消息按顺序补写。

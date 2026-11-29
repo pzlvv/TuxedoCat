@@ -4534,10 +4534,16 @@ fn abort_during_the_tool_loop_skips_the_next_llm_round() {
         .expect("interrupted system message");
     assert_eq!(system["data"]["content"], "*User Interrupted*");
     assert_eq!(system["data"]["once"], true);
+    // 类别标记让 UI 在通知末尾渲染「继续」入口（复用 retryQuery 上行）
+    assert_eq!(system["data"]["noticeKind"], "userInterrupted");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
     assert_eq!(
         history::load_metadata("s1", &workspace).expect("meta")["onceMessage"]["content"],
         "*User Interrupted*"
+    );
+    assert_eq!(
+        history::load_metadata("s1", &workspace).expect("meta")["onceMessage"]["noticeKind"],
+        "userInterrupted"
     );
 
     // specs/050 FR-001 / AC-4：abort 主动打断在途 userChoice 并宣告作废。

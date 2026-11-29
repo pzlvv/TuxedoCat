@@ -388,6 +388,8 @@ export const enDict: Record<string, string> = {
   'messagesView.collapse': 'Collapse',
   'messagesView.previewChart': 'Preview chart',
   'messagesView.retry': 'Retry',
+  'messagesView.continue': 'Continue',
+  'messagesView.continueHint': 'Rerun this turn with the existing context',
   'messagesView.preview': 'Preview',
   'messagesView.copyCode': 'Copy code',
   'messagesView.copied': 'Copied',

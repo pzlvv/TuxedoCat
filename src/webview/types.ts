@@ -218,9 +218,10 @@ export interface Message {
   once?: boolean;
   /**
    * 一次性通知的类别（specs/036 FR-001）：`'llmError'` = LLM 失败通知，在通知末尾
-   * 渲染「重试」按钮；其余 once 通知与常规消息不带。
+   * 渲染「重试」按钮；`'userInterrupted'` = 用户中断通知，在通知末尾渲染「继续」
+   * 文本；其余 once 通知与常规消息不带。
    */
-  noticeKind?: 'llmError';
+  noticeKind?: 'llmError' | 'userInterrupted';
   /** 用户消息携带的图片（dataUrl，用于渲染缩略图） */
   images?: Array<{ dataUrl: string; mediaType?: string; width?: number; height?: number }>;
   /** 缓存读取 token 数 */

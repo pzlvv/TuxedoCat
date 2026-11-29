@@ -102,13 +102,17 @@ function areEqual(prevProps: any, nextProps: any): boolean {
   // 会话跳转入口必须参与比较：漏掉会让「先无回调、后有回调」的渲染停在旧闭包上，
   // 表现为点 From/子代理链接没反应（onExpandToggle 则相反，刻意不比较，见 1527 行说明）
   if (prevProps.onNavigate !== nextProps.onNavigate) return false;
-  // 重试回调同理：LLM 失败通知的按钮拿旧闭包会发不出 retryQuery（specs/036）
+  // 重试 / 继续回调同理：失败与中断 once 通知的入口拿旧闭包会发不出 retryQuery（specs/036）
   if (prevProps.onRetryQuery !== nextProps.onRetryQuery) return false;
   if (prev === next && prevProps.colors === nextProps.colors && prevProps.isDark === nextProps.isDark) return true;
   if (prevProps.colors !== nextProps.colors) return false;
   if (prevProps.isDark !== nextProps.isDark) return false;
   if (prev.role !== next.role) return false;
   if (prev.content !== next.content) return false;
+  // once 标记与通知类别决定系统消息是否带入口（重试 / 继续）：同文案的 once 节点
+  // 被另一类通知替换时内容不变，漏比这两项会停在旧闭包的渲染上（specs/036 / US-2）。
+  if (prev.once !== next.once) return false;
+  if (prev.noticeKind !== next.noticeKind) return false;
   if (prev.status !== next.status) return false;
   if (prev.toolCallId !== next.toolCallId) return false;
   if (prev.isCompactSummary !== next.isCompactSummary) return false;
@@ -159,6 +163,9 @@ function areSegmentTimelineEqual(prevProps: any, nextProps: any): boolean {
     if (a.content !== b.content) return false;
     if (a.status !== b.status) return false;
     if (a.role !== b.role) return false;
+    // 同文案的 once 节点可能被另一类通知替换：入口显隐读这两项，必须参与比较
+    if (a.once !== b.once) return false;
+    if (a.noticeKind !== b.noticeKind) return false;
     if (a.toolCallId !== b.toolCallId) return false;
     // 流式结束标记与完成后才有的 outputTokens / reasoningTokens 必须能传到
     // ThinkingMessage，否则组件会一直停留在流式统计上无法收敛。
@@ -858,12 +865,17 @@ const SystemMessage = memo(function SystemMessage({
 }: {
   message: Message;
   colors: Colors;
-  /** 失败 once 通知的重试回调（specs/036 FR-002 / FR-004）：点击剥除本节点并上报 retryQuery */
+  /**
+   * once 通知的重跑回调（specs/036 FR-002 / FR-004）：点击剥除本节点并上报
+   * retryQuery。LLM 失败通知渲染「重试」，用户中断通知渲染「继续」，两者共用同一条
+   * 上行——core 以既有上下文重跑一轮，不追加用户消息。
+   */
   onRetryQuery?: () => void;
 }) {
-  // 只有 LLM 失败通知渲染重试按钮（FR-002）；中断 / 失联等其他 once 通知与常规
-  // 系统消息保持纯文本
+  // 只有 LLM 失败通知与用户中断通知带入口（specs/036 FR-002）；压缩排队 / 失联等
+  // 其他 once 通知与常规系统消息保持纯文本
   const showRetry = message.once === true && message.noticeKind === 'llmError' && !!onRetryQuery;
+  const showContinue = message.once === true && message.noticeKind === 'userInterrupted' && !!onRetryQuery;
   return (
     <div
       className="max-w-full text-left flex items-center"
@@ -884,6 +896,18 @@ const SystemMessage = memo(function SystemMessage({
           }}
         >
           {t('messagesView.retry')}
+        </button>
+      )}
+      {showContinue && (
+        // 行内文本形态：与斜体通知同行，非斜体 + 强调色把「可点」和「提示」分开；
+        // 点击后的反馈完全交给既有轮次信号（thinking 动画 / 流式节点），这里不加动画。
+        <button
+          onClick={onRetryQuery}
+          className="ui-fs-13 font-semibold not-italic ml-2.5 px-1 py-0.5 rounded flex-shrink-0 hover:underline hover:bg-[rgba(99,102,241,0.12)]"
+          style={{ color: colors.harness }}
+          title={t('messagesView.continueHint')}
+        >
+          {t('messagesView.continue')}
         </button>
       )}
     </div>
@@ -1105,7 +1129,7 @@ const MessageItem = memo(function MessageItem({
   /** 用户消息是否正处于滚动置顶（sticky 吸附）状态 */
   pinned?: boolean;
   onNavigate?: (sessionId: string, workspaceId?: string | null) => void;
-  /** 失败 once 通知的重试回调（specs/036 FR-003），透传给 SystemMessage */
+  /** once 通知的重跑回调（LLM 失败「重试」/ 用户中断「继续」共用，specs/036 FR-003），透传给 SystemMessage */
   onRetryQuery?: () => void;
   onThinkingToggle?: (isOpen: boolean) => void;
   onExpandToggle?: (isOpen: boolean) => void;
@@ -1701,8 +1725,9 @@ interface MessagesViewProps {
   onExpandCompact?: () => void;
   onNavigate?: (sessionId: string, workspaceId?: string | null) => void;
   /**
-   * 失败 once 通知的「重试」（specs/036 FR-003 / FR-004）：App 侧实现——本地剥除
-   * once 节点 + 上报 `retryQuery` wire。只在 LLM 失败通知上渲染按钮。
+   * once 通知的重跑入口（specs/036 FR-003 / FR-004）：App 侧实现——本地剥除
+   * once 节点 + 上报 `retryQuery` wire。LLM 失败通知渲染「重试」，用户中断通知
+   * 渲染「继续」。
    */
   onRetryQuery?: () => void;
   /**

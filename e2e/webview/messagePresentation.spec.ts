@@ -416,3 +416,54 @@ test('US-73 LLM 失败通知带重试按钮：点击剥除并上报 retryQuery�
   await expect(page.getByText('LLM API Error', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible();
 });
+
+test('US-2 中断通知带「继续」：点击剥除并上报 retryQuery，复用重试链路', async () => {
+  const { page, host } = handle;
+  const started = await host.waitForSent('startNewConversation');
+  const sessionId = started.sessionId as string;
+
+  // 用户消息先行 + 带类别标记的中断 once 通知：通知文本后出现「继续」入口
+  await host.send({ type: 'addMessage', sessionId, role: 'user', content: '跑一下' });
+  await host.send({
+    type: 'addMessage', sessionId, role: 'system',
+    content: '*User Interrupted*', once: true, noticeKind: 'userInterrupted',
+  });
+  const onceNode = page.getByText('*User Interrupted*', { exact: true });
+  await expect(onceNode).toBeVisible({ timeout: 10_000 });
+  const continueEntry = page.getByRole('button', { name: '继续' });
+  await expect(continueEntry).toBeVisible();
+
+  // 不带类别标记的同文案 once 通知不出现入口：新 once 先替换旧通知
+  await host.send({ type: 'addMessage', sessionId, role: 'system', content: '*User Interrupted*', once: true });
+  await expect(onceNode).toBeVisible();
+  await expect(continueEntry).toHaveCount(0);
+
+  // 带标记的通知再次到达（再次中断的替换口径）：入口恢复
+  await host.send({
+    type: 'addMessage', sessionId, role: 'system',
+    content: '*User Interrupted*', once: true, noticeKind: 'userInterrupted',
+  });
+  await expect(continueEntry).toBeVisible({ timeout: 10_000 });
+
+  // 点击：本视图 once 节点立即剥除，宿主收到与「重试」同一条 retryQuery 上行
+  await continueEntry.click();
+  await expect(onceNode).toHaveCount(0);
+  const sent = await host.waitForSent('retryQuery');
+  expect(sent.sessionId).toBe(sessionId);
+
+  // 重开对话：meta 恢复的中断通知（onceMessage 带 noticeKind）入口照常渲染
+  await host.setConversations([{
+    sessionId: 'sess-continue', title: '带中断通知的会话',
+    createdAt: Date.now(), updatedAt: Date.now(), messageCount: 1,
+    onceMessage: { role: 'system', content: '*User Interrupted*', noticeKind: 'userInterrupted' as const },
+    messages: [
+      { type: 'user', uuid: 'u-continue', parentUuid: null, timestamp: Date.now(), message: { role: 'user', content: '历史消息' } },
+    ],
+  }]);
+  await page.locator('button[title="对话历史"]').click();
+  const historyDropdown = page.locator('.conversation-dropdown');
+  await expect(historyDropdown.getByText('带中断通知的会话')).toBeVisible();
+  await historyDropdown.getByText('带中断通知的会话').click();
+  await expect(page.getByText('*User Interrupted*', { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: '继续' })).toBeVisible();
+});
