@@ -100,20 +100,6 @@ async function readImageAsDataUrl(filePath: string, log: (line: string) => void)
   }
 }
 
-/**
- * 窗口 init 的 `initialView` → 页面的两组开关初值（specs/040 FR-002 / AC-8）。
- *
- * Markdown 在其上再叠一层：`full` 落渲染视图、`changes` 落变更视图；`selectedLines`
- * 存在时仍按既有口径落文本视图定位（聊天链接的行号定位优先于初始视图）。
- */
-function resolveInitialViewSource(init: {
-  initialView: InitialView;
-  selectedLines?: { start: number; end: number };
-}): 'rendered' | 'text' {
-  if (init.selectedLines) return 'text';
-  return init.initialView === 'changes' ? 'text' : 'rendered';
-}
-
 export class ElectronUIHost implements UIHost {
   private mainWindow: BrowserWindow | undefined;
   private sidebarView: WebContentsView | undefined;
@@ -435,8 +421,8 @@ export class ElectronUIHost implements UIHost {
       });
       return;
     }
-    // Markdown 链接与侧栏双击同一预览窗口（US-38 验收 1）：渲染 / 文本切换；
-    // 带选中行号（部分读取的 Read 卡片）时预览窗口初始落文本视图并定位行号
+    // Markdown 链接与侧栏双击同一预览窗口（US-38 验收 1）：全文 / 变更 / 渲染三态；
+    // 带选中行号（部分读取的 Read 卡片）时预览窗口初始落全文档并定位行号
     if (classifyFileForOpen(path.basename(filePath)) === 'markdown') {
       let content = '';
       try {
@@ -564,7 +550,7 @@ export class ElectronUIHost implements UIHost {
         rel,
         'toolLink',
         // Read 卡片的部分读取带行号：与本地 / 远程链接同一语义（Markdown 因此初始落
-        // 文本视图，其余落 Monaco 并定位）。Edit 卡片链接不带行号。
+        // 全文档，其余落 Monaco 并定位）。Edit 卡片链接不带行号。
         target,
       );
     } catch (err) {
@@ -608,7 +594,7 @@ export class ElectronUIHost implements UIHost {
         });
         return;
       }
-      // 远程 Markdown 链接与本地同一预览窗口（US-38 验收 1）：渲染 / 文本切换，
+      // 远程 Markdown 链接与本地同一预览窗口（US-38 验收 1）：全文 / 变更 / 渲染三态，
       // 行号定位语义一致
       if (classifyFileForOpen(name) === 'markdown') {
         await this.openMarkdownPreviewWindow({
@@ -1056,7 +1042,7 @@ export class ElectronUIHost implements UIHost {
     if (kind === 'markdown' && content.kind === 'text') {
       const bodyHtml = await getMarkdownPreviewBodyHtml(content.text);
       if (win.isDestroyed()) return;
-      // text 一并下发：预览窗口可切到文本视图（原始源文），刷新两种视图都要跟着走
+      // text 一并下发：预览窗口可切到全文档 / 变更两档（原始源文），刷新三档都要跟着走
       win.webContents.send('markdown-refresh', { bodyHtml, text: content.text });
       return;
     }
@@ -1114,27 +1100,27 @@ export class ElectronUIHost implements UIHost {
    * 页面是 `dist/monaco/markdown.html`（与 Monaco 查看器同一 vite 工程的多入口，
    * 共享一份 Monaco bundle）：渲染视图的 HTML 由主进程纯函数
    * （`src/host/markdownHtml.ts`）渲染并净化后经 `markdown-init` 下发、随
-   * `markdown-refresh` 跟随刷新；文本视图是页内只读 Monaco（markdown 语法着色），
-   * 旧的 `<pre>` 源文视图废弃。带 `selectedLines`（聊天链接定位行号）打开时渲染
-   * 视图对应不了源行号，初始即文本视图并定位选中行。
+   * `markdown-refresh` 跟随刷新；全文档 / 变更两档是页内只读 Monaco（markdown 语法
+   * 着色 / 相对 HEAD 的 DiffEditor），旧的 `<pre>` 源文视图废弃。带 `selectedLines`
+   * （聊天链接定位行号）打开时渲染视图对应不了源行号，初始即全文档并定位选中行。
    *
-   * 窗口带自绘标题栏（非 macOS 去系统边框）：页面绘制「渲染 / 文本」切换按钮与
-   * 最小化-最大化-关闭按钮（切换按钮在最小化左侧），窗口控制经
-   * `markdown-window-control` 回主进程执行（发送方校验在主进程）；macOS 保留系统
-   * 红绿灯，页面只注入切换按钮。按钮文案经 markdown-init 下发，页面不感知宿主环境。
-   * 内容在生成侧就净化（原生 HTML 片段转义、危险协议链接降级为纯文本），渲染器对
-   * 文件内容零信任；页面 CSP 拦内联脚本兜底（markdown.html meta）。
+   * 窗口带自绘标题栏（非 macOS 去系统边框）：页面绘制全文 / 变更 / 渲染三个状态按钮
+   * （当前状态高亮，specs/040 FR-002）与最小化-最大化-关闭按钮（渲染档在最小化
+   * 左侧），窗口控制经 `markdown-window-control` 回主进程执行（发送方校验在主进程）；
+   * macOS 保留系统红绿灯，页面只注入状态按钮。按钮文案经 markdown-init 下发，页面
+   * 不感知宿主环境。内容在生成侧就净化（原生 HTML 片段转义、危险协议链接降级为
+   * 纯文本），渲染器对文件内容零信任；页面 CSP 拦内联脚本兜底（markdown.html meta）。
    */
   async openMarkdownPreviewWindow(init: {
     title: string;
     content: string;
     watchTarget: ViewerWatchTarget | null;
     selectedLines?: { start: number; end: number };
-    /** 初始视图（specs/040 FR-003 / AC-8）：`changes` 且非新增时先落变更视图 */
+    /** 初始视图（specs/040 FR-003 / AC-8）：`changes` 且非新增时先落变更档 */
     initialView: InitialView;
     /** 变更视图的取数来源；`null` = 没有 git 上下文（虚拟文档 / 非 git 工作区） */
     diffSource: DiffSource | null;
-    /** 是否可切换变更视图（非 git 工作区为 false，按钮置灰；AC-9） */
+    /** 是否可切换变更档（非 git 工作区为 false，按钮置灰；AC-9） */
     canDiff: boolean;
   }): Promise<void> {
     // 页面产物缺失时不占名额（不顶替已有查看器窗口），与 Monaco 窗口同一约定
@@ -1172,21 +1158,22 @@ export class ElectronUIHost implements UIHost {
     win.on('closed', () => {
       if (this.markdownPreviewSender === previewSender) this.markdownPreviewSender = undefined;
     });
-    // 渲染 HTML 在主进程生成并净化；源文一并下发供文本视图（页内 Monaco）展示，
-    // 两种视图都由页面维护。loadFile 完成后页面已挂上消息监听，发送不丢
+    // 渲染 HTML 在主进程生成并净化；源文一并下发供全文档 / 变更两档（页内 Monaco）展示，
+    // 三档视图都由页面维护。loadFile 完成后页面已挂上消息监听，发送不丢
     win.webContents.send('markdown-init', {
       title,
       bodyHtml: await getMarkdownPreviewBodyHtml(init.content),
       text: init.content,
       selectedLines: init.selectedLines ?? null,
-      // 两组开关（specs/040 FR-002）：渲染初值由 initialView 决定；`canDiff` 为假时
-      // 变更按钮置灰（非 git 工作区，AC-9）
-      initialSourceMode: resolveInitialViewSource(init),
+      // 初始状态（specs/040 FR-002 / AC-8）：`changes` 且可切换时页面直接落变更档；
+      // `canDiff` 为假时变更按钮置灰（非 git 工作区，AC-9）
+      initialView: init.initialView,
       canDiff: init.canDiff,
       windowControls: !isMac,
       labels: {
+        full: tt('全文', 'Full text'),
+        changes: tt('变更', 'Changes'),
         rendered: tt('渲染', 'Rendered'),
-        text: tt('文本', 'Text'),
         minimize: tt('最小化', 'Minimize'),
         maximize: tt('最大化', 'Maximize'),
         close: tt('关闭', 'Close'),
@@ -1312,7 +1299,7 @@ export class ElectronUIHost implements UIHost {
     const data: Record<string, unknown> = {
       ...monacoInit,
       // 变更视图（specs/040 FR-001）：页面按 initialView 决定先落哪一档；canDiff 为假
-      // 时切换按钮不渲染（虚拟文档 / 非 git 工作区）
+      // 时变更按钮置灰（非 git 工作区）；虚拟文档与前后对比不注入状态按钮
       initialView: init.initialView,
       canDiff: init.canDiff,
     };

@@ -1,5 +1,6 @@
 /*
- * Markdown 预览窗口（markdown.html）样式：自绘标题栏 + 渲染视图 + 文本视图容器。
+ * Markdown 预览窗口（markdown.html）样式：自绘标题栏 + 渲染视图 + 全文档 / 变更
+ * 共用的只读 Monaco 容器。
  *
  * 配色两套深浅色取自原 markdownHtml.ts 的页内模板（暗色底与 Monaco 的 #1e1e1e
  * 一致，避免加载期闪色），改由 prefers-color-scheme 驱动（主进程 nativeTheme.
@@ -16,6 +17,7 @@
   --code-bg: rgba(129, 139, 152, 0.14);
   --pre-bg: #f6f8fa;
   --accent: #0969da;
+  --accent-soft: rgba(9, 105, 218, 0.12);
   --quote-border: #d1d9e0;
 }
 
@@ -29,6 +31,7 @@
     --code-bg: rgba(255, 255, 255, 0.09);
     --pre-bg: #26262b;
     --accent: #6cb6ff;
+    --accent-soft: rgba(108, 182, 255, 0.16);
     --quote-border: #52525b;
   }
 }
@@ -80,6 +83,15 @@ body { padding-top: var(--bar-height); }
   border-left: 1px solid var(--border);
 }
 #markdown-titlebar .view-toggle:hover { background: var(--hover); }
+/* 当前状态高亮（specs/040 FR-002 三态单选）：强调色文字 + 浅底色 + 底部指示条 */
+#markdown-titlebar .view-toggle[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+#markdown-titlebar .view-toggle[aria-pressed='true']:hover { background: var(--accent-soft); }
+#markdown-titlebar .view-toggle:disabled { opacity: 0.45; cursor: default; }
+#markdown-titlebar .view-toggle:disabled:hover { background: transparent; }
 #markdown-titlebar .wc { width: 46px; }
 #markdown-titlebar .wc svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1; }
 #markdown-titlebar .wc:hover { background: var(--hover); }
@@ -128,7 +140,7 @@ body { padding-top: var(--bar-height); }
 .markdown-body li { margin: 4px 0; }
 .markdown-body li input[type="checkbox"] { margin-right: 6px; }
 
-/* ── 文本视图：只读 Monaco 容器（填满标题栏以下区域） ── */
+/* ── 全文档 / 变更两档共用的只读 Monaco 容器（填满标题栏以下区域） ── */
 
 #markdown-source-view {
   position: fixed; top: var(--bar-height); left: 0; right: 0; bottom: 0;

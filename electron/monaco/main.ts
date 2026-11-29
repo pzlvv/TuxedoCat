@@ -50,6 +50,8 @@ const emptyState = document.getElementById('empty-state') as HTMLElement;
 
 /** 变更视图状态（specs/040 FR-001）：`view` 全文 / `diff` 相对 HEAD 的对比 / `empty` 无改动 */
 type SourceView = 'view' | 'diff' | 'empty' | 'error';
+/** 标题栏两个状态按钮的取值（specs/040 FR-002 的单选） */
+type SourceMode = 'full' | 'changes';
 const state = {
   /** 全文内容（view 档；刷新时整份替换） */
   fullText: '',
@@ -67,7 +69,8 @@ const state = {
   lastDiff: null as DiffReply | null,
 };
 
-let sourceToggleButton: HTMLButtonElement | null = null;
+/** 标题栏的两个状态按钮（DOM 顺序：全文 / 变更）；虚拟文档与前后的对比不注入 */
+const modeButtons = new Map<SourceMode, HTMLButtonElement>();
 
 // 主题跟随 prefers-color-scheme 的实现在 monacoSetup.ts（两入口共享）
 function applyTheme(): void {
@@ -146,9 +149,12 @@ function onInit(data: MonacoInitData): void {
   state.viewStates.clear();
   state.lastDiff = null;
   buildTitlebar();
-  // 打开时的初始视图（specs/040 FR-003）：`changes` 且可切换时直接落变更档
+  // 打开时的初始视图（specs/040 FR-003）：`changes` 且可切换时直接落变更档。
+  // 高亮先落到变更档（等应答期间不闪「全文」），正文区在应答到达后由 DiffEditor 填充
   const startInDiff = state.canDiff && data.initialView === 'changes';
   if (data.mode === 'view' && startInDiff) {
+    state.sourceView = 'diff';
+    applySourceView();
     requestDiff();
     return;
   }
@@ -181,46 +187,61 @@ function disposeEditor(): void {
 
 // ==================== 变更视图（specs/040 FR-001） ====================
 
-/** 标题栏：文件名 + 「全文 / 变更」切换按钮（标签是切换目标，与 Markdown 预览同款） */
+/** 标题栏：文件名 + 全文 / 变更两个状态按钮（specs/040 FR-002 的单选，当前档高亮）。
+ *
+ * 只有 `view` 模式有两档可切：虚拟文档（`content`）与工具卡片的前后对比（`diff`）
+ * 没有「相对 HEAD」这一档，标题栏不注入状态按钮。 */
 function buildTitlebar(): void {
   docTitle.textContent = document.title;
-  if (sourceToggleButton) {
-    sourceToggleButton.disabled = !state.canDiff;
-    return;
+  if (currentMode !== 'view' || modeButtons.size > 0) return;
+  const makeModeButton = (mode: SourceMode): HTMLButtonElement => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'mode-toggle';
+    button.dataset.mode = mode;
+    button.textContent = mode === 'full' ? '全文' : '变更';
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => selectSourceView(mode));
+    return button;
+  };
+  // 顺序：全文 / 变更
+  for (const mode of ['full', 'changes'] as const) {
+    const button = makeModeButton(mode);
+    modeButtons.set(mode, button);
+    controls.appendChild(button);
   }
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.id = 'source-toggle';
-  button.addEventListener('click', () => toggleSourceView());
-  controls.appendChild(button);
-  sourceToggleButton = button;
-  button.disabled = !state.canDiff;
-  // `canDiff` 为假（非 git 工作区 / 虚拟文档）时按钮置灰并给出原因（AC-9）
-  button.title = state.canDiff ? '切换全文 / 变更' : '不在 git 仓库内，无法显示变更';
+  updateModeButtons();
 }
 
 /** 三档状态的 DOM 表现：全文 / diff 共用 `#container`；空态与错误态换成提示行（AC-2） */
 function applySourceView(): void {
-  if (!sourceToggleButton) return;
-  const inDiff = state.sourceView === 'diff' || state.sourceView === 'empty' || state.sourceView === 'error';
-  // diff 与全文都渲染在 `#container` 里（渲染实现只有一份编辑器容器），只有空态 / 错误态
-  // 把它换成一整块提示
   const showHint = state.sourceView === 'empty' || state.sourceView === 'error';
   container.hidden = showHint;
   emptyState.hidden = !showHint;
-  sourceToggleButton.textContent = inDiff ? '全文' : '变更';
-  sourceToggleButton.setAttribute('aria-pressed', inDiff ? 'true' : 'false');
-  sourceToggleButton.classList.toggle('active', inDiff);
+  updateModeButtons();
   if (state.sourceView === 'empty') emptyState.textContent = '没有改动';
   if (state.sourceView === 'error') emptyState.textContent = '无法读取变更，请重试';
 }
 
-/** 点按钮：全文 ⇄ 变更。变更档首次进入要按需索取两侧原文（不预取） */
-function toggleSourceView(): void {
-  if (!state.canDiff) return;
-  if (state.sourceView === 'view') {
+/** 两个状态按钮的高亮与可点性：变更档不可用（非 git 工作区）时置灰并给出原因（AC-9） */
+function updateModeButtons(): void {
+  const inDiff = state.sourceView !== 'view';
+  for (const [mode, button] of modeButtons) {
+    const active = mode === 'changes' ? inDiff : !inDiff;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (mode !== 'changes') continue;
+    button.disabled = !state.canDiff;
+    button.title = state.canDiff ? '' : '不在 git 仓库内，无法显示变更';
+  }
+}
+
+/** 点状态按钮：两档互斥，当前档再点是空操作 */
+function selectSourceView(mode: SourceMode): void {
+  if (mode === 'changes') {
+    if (!state.canDiff || state.sourceView !== 'view') return;
     const viewState = (editor as monaco.editor.IStandaloneCodeEditor | null)?.saveViewState?.() ?? null;
-    state.viewStates.set('view', viewState ?? null);
+    if (viewState) state.viewStates.set('view', viewState);
     if (state.lastDiff) {
       applyDiffReply(state.lastDiff);
       return;
@@ -228,6 +249,7 @@ function toggleSourceView(): void {
     requestDiff();
     return;
   }
+  if (state.sourceView === 'view') return;
   showFullView();
 }
 

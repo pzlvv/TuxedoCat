@@ -3,17 +3,19 @@
  *
  * 与 Monaco 查看窗口同一 vite 工程的多入口（共享一份 Monaco bundle 与装配，见
  * monacoSetup.ts）。数据流：main 进程渲染并净化 HTML（`src/host/markdownHtml.ts`）
- * 后经 preload 桥接发 markdown-init / markdown-refresh，本页维护两个视图：
- * - 渲染视图：`article.markdown-body`，innerHTML 注入（内容在生成侧零信任，
+ * 后经 preload 桥接发 markdown-init / markdown-refresh，本页维护三档互斥的视图状态
+ * （`DocMode`）：
+ * - `rendered`：`article.markdown-body`，innerHTML 注入（内容在生成侧零信任，
  *   页面 CSP 拦内联脚本兜底）；
- * - 文本视图：页内只读 Monaco（markdown 语法着色）只读展示原始源文——旧的
- *   `<pre>` 源文视图废弃。
+ * - `full`：页内只读 Monaco（markdown 语法着色）展示原始源文——旧的 `<pre>` 源文
+ *   视图废弃；
+ * - `changes`：相对 git HEAD 的只读 DiffEditor（specs/040）。
  *
- * 自绘标题栏由本页绘制（非 macOS 去系统边框）：「渲染 / 文本」切换按钮与
- * 最小化-最大化-关闭按钮，窗口控制经 window message → preload →
+ * 自绘标题栏由本页绘制（非 macOS 去系统边框）：全文 / 变更 / 渲染三个状态按钮与
+ * 最小化-最大化-关闭按钮，当前状态高亮；窗口控制经 window message → preload →
  * `markdown-window-control` 回主进程执行（发送方校验在主进程）；macOS 保留系统
- * 红绿灯，只注入切换按钮。初始模式：带 selectedLines（聊天链接定位行号）落文本
- * 视图并定位——渲染视图对应不了源行号；否则默认渲染视图。
+ * 红绿灯，只注入状态按钮。初始状态：带 selectedLines（聊天链接定位行号）落全文档
+ * 并定位——渲染视图对应不了源行号；变更入口（非新增文件）落变更档；其余落渲染。
  */
 
 import * as monaco from 'monaco-editor';
@@ -25,15 +27,21 @@ import {
   revealLines,
 } from './monacoSetup';
 
-type ViewMode = 'rendered' | 'text';
+/**
+ * 预览窗口的视图状态（specs/040 FR-002 的三态单选）。
+ *
+ * 三个状态互斥、标题栏各有一个按钮，当前状态高亮：一个字段而不是「内容模式 ×
+ * 源文模式」两个正交字段——「文本」不是独立状态，它就是「全文」（同一个状态
+ * 两个名字正是这次要拆掉的）。
+ */
+type DocMode = 'full' | 'changes' | 'rendered';
 type WindowControlAction = 'minimize' | 'toggle-maximize' | 'close';
 
 interface LabelSet {
-  rendered: string;
-  text: string;
-  /** 源文侧两组开关（specs/040 FR-002） */
+  /** 三个状态按钮（specs/040 FR-002）：全文 / 变更 / 渲染 */
   full: string;
   changes: string;
+  rendered: string;
   minimize: string;
   maximize: string;
   close: string;
@@ -52,32 +60,27 @@ interface MarkdownInitData {
   selectedLines?: unknown;
   windowControls?: unknown;
   labels?: Partial<Record<keyof LabelSet, unknown>>;
-  /** 初始源文档（specs/040 FR-003 / AC-8） */
-  initialSourceMode?: unknown;
-  /** 是否可切换变更视图（非 git 工作区为 false，AC-9） */
+  /** 初始视图（specs/040 FR-003 / AC-8）：`changes` 且可切换时先落变更档 */
+  initialView?: unknown;
+  /** 是否可切换变更档（非 git 工作区为 false，AC-9） */
   canDiff?: unknown;
 }
 
 // ==================== 状态 ====================
 
 const DEFAULT_LABELS: LabelSet = {
-  rendered: '渲染',
-  text: '文本',
   full: '全文',
   changes: '变更',
+  rendered: '渲染',
   minimize: 'Minimize',
   maximize: 'Maximize',
   close: 'Close',
 };
 
-/** 源文侧开关（specs/040 FR-002）：全文 / 相对 HEAD 的变更对比。只在文本视图下生效 */
-type SourceMode = 'full' | 'changes';
-
 const state = {
-  mode: 'rendered' as ViewMode,
-  /** 源文侧的正交开关（spec FR-002）：渲染态忽略它，切回文本时取值保留（AC-4） */
-  sourceMode: 'full' as SourceMode,
-  /** 是否可切换变更视图（非 git 工作区为 false，按钮置灰；AC-9） */
+  /** 当前视图状态（三个状态按钮的单选值） */
+  mode: 'rendered' as DocMode,
+  /** 是否可切换变更档（非 git 工作区为 false，按钮置灰；AC-9） */
   canDiff: false,
   sourceText: '',
   bodyHtml: '',
@@ -96,79 +99,54 @@ const titlebar = document.getElementById('markdown-titlebar') as HTMLElement;
 const docTitle = titlebar.querySelector('.doc-title') as HTMLElement;
 const controls = titlebar.querySelector('.controls') as HTMLElement;
 
-let toggleButton: HTMLButtonElement | null = null;
-let fullToggleButton: HTMLButtonElement | null = null;
-let changesToggleButton: HTMLButtonElement | null = null;
+/** 三个状态按钮（DOM 顺序：全文 / 变更 / 渲染） */
+const modeButtons = new Map<DocMode, HTMLButtonElement>();
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let diffEditor: monaco.editor.IStandaloneDiffEditor | null = null;
 
 // ==================== 视图切换 ====================
 
+/** 把 `state.mode` 落到 DOM：三个按钮的高亮 + 主区域显示哪一档 */
 function applyMode(): void {
-  if (!toggleButton) return;
-  const textMode = state.mode === 'text';
-  article.hidden = textMode;
-  editorContainer.hidden = !textMode;
-  // 按钮标签是**切换目标**（当前在渲染视图 → 显示「文本」），点按即到达
-  toggleButton.textContent = textMode ? state.labels.rendered : state.labels.text;
-  toggleButton.setAttribute(
-    'aria-label',
-    textMode ? `${state.labels.rendered} view` : `${state.labels.text} view`,
-  );
-  // 源文侧开关（specs/040 FR-002）：渲染态下按钮仍在但变更档不参与显示（AC-4：
-  // 「渲染」忽略变更开关，切回「文本」时取值仍保留）
-  updateSourceToggle();
-  if (textMode) {
-    if (state.sourceMode === 'changes') {
-      showChangesView();
-    } else {
-      ensureEditor();
-    }
-  }
-}
-
-function toggleMode(): void {
-  state.mode = state.mode === 'rendered' ? 'text' : 'rendered';
-  applyMode();
-}
-
-/** 源文侧「全文 / 变更」按钮的状态（标签是切换目标；`canDiff` 为假时置灰） */
-function updateSourceToggle(): void {
-  if (!fullToggleButton || !changesToggleButton) return;
-  fullToggleButton.classList.toggle('active', state.sourceMode === 'full');
-  fullToggleButton.setAttribute('aria-pressed', state.sourceMode === 'full' ? 'true' : 'false');
-  changesToggleButton.classList.toggle('active', state.sourceMode === 'changes');
-  changesToggleButton.setAttribute('aria-pressed', state.sourceMode === 'changes' ? 'true' : 'false');
-  // 可点性只由 canDiff 决定（AC-3 / AC-4）：渲染态下点「变更」会自动切到文本视图
-  // 看 diff，而不是把按钮禁掉（禁掉会让用户以为「这个文件没法看变更」）
-  fullToggleButton.disabled = !state.canDiff;
-  changesToggleButton.disabled = !state.canDiff;
-  const reason = state.canDiff ? '切换全文 / 变更' : '不在 git 仓库内，无法显示变更';
-  fullToggleButton.title = reason;
-  changesToggleButton.title = reason;
-}
-
-/** 切到「全文」：回到只读全文编辑器 */
-function showFullView(): void {
-  state.sourceMode = 'full';
-  disposeSourceEditor();
-  ensureEditor();
-  applyMode();
-}
-
-/** 切到「变更」：按需索取两侧原文（首次进入才请求）。
- *
- * 变更档只存在于文本视图（spec FR-002）：点「变更」时自动切到文本视图，否则渲染视图
- * 会把 diff 容器藏起来（用户看到的是「点了没反应」）。 */
-function showChangesView(): void {
-  state.sourceMode = 'changes';
-  state.mode = 'text';
-  if (state.lastDiff) {
-    renderDiffReply(state.lastDiff);
-    updateSourceToggle();
+  updateModeButtons();
+  const rendered = state.mode === 'rendered';
+  article.hidden = !rendered;
+  editorContainer.hidden = rendered;
+  if (rendered) return;
+  if (state.mode === 'changes') {
+    // 已建好 diff 视图就不重建（切走再切回不丢两侧内容与滚动位置）
+    if (diffEditor) return;
+    if (state.lastDiff) renderDiffReply(state.lastDiff);
+    else requestDiff();
     return;
   }
-  requestDiff();
+  // 全文档：从 diff 回来时容器里还是 DiffEditor，先释放再建只读编辑器；空态 / 错误态
+  // 往容器里写过提示行（此时没有编辑器），一并清掉，否则会和编辑器 DOM 叠加
+  if (diffEditor) disposeSourceEditor();
+  else if (!editor) editorContainer.textContent = '';
+  ensureEditor();
+}
+
+/** 点状态按钮：三个状态互斥，当前状态再点是空操作（与侧栏分段 switch 同一口径） */
+function selectMode(mode: DocMode): void {
+  if (state.mode === mode) return;
+  // 变更档依赖 git 上下文（AC-9）：按钮本身已置灰，这里再挡一次（键盘 / 脚本触发）
+  if (mode === 'changes' && !state.canDiff) return;
+  state.mode = mode;
+  applyMode();
+}
+
+/** 三个状态按钮的高亮与可点性（specs/040 FR-002 / AC-9） */
+function updateModeButtons(): void {
+  for (const [mode, button] of modeButtons) {
+    const active = state.mode === mode;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    if (mode !== 'changes') continue;
+    // 可点性只由 canDiff 决定：不可用时置灰并说明原因，而不是让用户点出一片空白
+    button.disabled = !state.canDiff;
+    button.title = state.canDiff ? '' : '不在 git 仓库内，无法显示变更';
+  }
 }
 
 /** 变更档的编辑器容器：与全文共用同一个容器（渲染实现只有一份 DiffEditor） */
@@ -227,6 +205,7 @@ function disposeSourceEditor(): void {
  * 已有在途请求时不重复发：`applyMode()` 与按钮 handler 都会走到这里，重复发会让
  * 后一个 requestId 覆盖前一个，先回的那份被当成过期丢弃（表现为「点了没反应」）。 */
 function requestDiff(): void {
+  if (state.pendingDiffRequest) return;
   const bridge = (window as unknown as { monacoDiffBridge?: { request(requestId: string): void } }).monacoDiffBridge;
   if (!bridge) {
     renderDiffReply({ kind: 'error' });
@@ -237,7 +216,7 @@ function requestDiff(): void {
   bridge.request(requestId);
 }
 
-// ==================== 文本视图 ====================
+// ==================== 全文档视图 ====================
 
 /** 只读 Monaco 懒创建：默认渲染视图，不为源文预付编辑器创建成本 */
 function ensureEditor(): void {
@@ -258,20 +237,20 @@ function ensureEditor(): void {
     wordWrap: 'on',
     unicodeHighlight: UNICODE_HIGHLIGHT_OFF,
   });
-  // 聊天链接带行号定位（US-38 验收 1）：初始即文本视图时定位到选中行
+  // 聊天链接带行号定位（US-38 验收 1）：初始即全文档时定位到选中行
   const lines = state.selectedLines;
   if (lines) {
     requestAnimationFrame(() => revealLines(editor as monaco.editor.IStandaloneCodeEditor, lines));
   }
 }
 
-// ==================== 刷新（specs/018：两种视图都跟随源文件刷新） ====================
+// ==================== 刷新（specs/018：三档视图都跟随源文件刷新） ====================
 
 function onRefresh(data: { bodyHtml?: unknown; text?: unknown }): void {
   if (typeof data.bodyHtml === 'string') state.bodyHtml = data.bodyHtml;
   if (typeof data.text === 'string') state.sourceText = data.text;
-  // 渲染区始终同步（文本模式刷新后切回不看过期内容）；滚动位置只在渲染视图恢复
-  // （文本视图由编辑器自己持有光标与滚动）
+  // 渲染区始终同步（文本档刷新后切回不看过期内容）；滚动位置只在渲染视图恢复
+  // （全文档由编辑器自己持有光标与滚动）
   const scrolling = document.scrollingElement;
   const scrollTop = scrolling?.scrollTop ?? window.scrollY;
   article.innerHTML = state.bodyHtml;
@@ -279,9 +258,11 @@ function onRefresh(data: { bodyHtml?: unknown; text?: unknown }): void {
     if (scrolling) scrolling.scrollTop = scrollTop;
     else window.scrollTo(0, scrollTop);
   }
-  if (state.mode === 'text' && state.sourceMode === 'changes') {
-    // 变更档：两侧原文都要重取（spec 边界第 2 条）
+  if (state.mode === 'changes') {
+    // 变更档：两侧原文都要重取（spec 边界第 2 条）。在途请求作废（应答按 requestId
+    // 丢弃），否则新内容会被旧回包盖回去
     state.lastDiff = null;
+    state.pendingDiffRequest = null;
     requestDiff();
     return;
   }
@@ -319,45 +300,28 @@ function windowControlButton(glyph: string, label: string, action: WindowControl
   return button;
 }
 
-/** 只在 init 到达时执行一次；toggleButton 非空即已建过 */
+/** 只在 init 到达时执行一次；状态按钮已建过即跳过 */
 function buildTitlebar(): void {
-  if (toggleButton) return;
+  if (modeButtons.size > 0) return;
   docTitle.textContent = document.title;
-  const makeToggle = (): HTMLButtonElement => {
+  /** 状态按钮（specs/040 FR-002 三态单选）：文案随 init 下发，当前档由 aria-pressed + .active 高亮 */
+  const makeModeButton = (mode: DocMode): HTMLButtonElement => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'view-toggle';
-    button.addEventListener('click', toggleMode);
-    return button;
-  };
-  /** 源文侧的单选按钮（specs/040 FR-002）：两组正交，各自 aria-pressed */
-  const makeSourceToggle = (label: string, mode: SourceMode): HTMLButtonElement => {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'view-toggle source-toggle';
-    button.dataset.sourceMode = mode;
-    button.textContent = label;
+    button.dataset.mode = mode;
+    button.textContent = state.labels[mode];
     button.setAttribute('aria-pressed', 'false');
-    button.addEventListener('click', () => {
-      if (state.sourceMode === mode) return;
-      if (mode === 'full') showFullView();
-      else {
-        state.mode = 'text';
-        showChangesView();
-        applyMode();
-      }
-    });
+    button.addEventListener('click', () => selectMode(mode));
     return button;
   };
-  // 两组开关的顺序（AC-3）：「全文 / 变更」在「渲染 / 文本」**左侧**
-  fullToggleButton = makeSourceToggle(state.labels.full, 'full');
-  changesToggleButton = makeSourceToggle(state.labels.changes, 'changes');
-  controls.appendChild(fullToggleButton);
-  controls.appendChild(changesToggleButton);
+  // 顺序：全文 / 变更 / 渲染——渲染档在最小化左侧，紧邻窗口控制
+  for (const mode of ['full', 'changes', 'rendered'] as const) {
+    const button = makeModeButton(mode);
+    modeButtons.set(mode, button);
+    controls.appendChild(button);
+  }
   if (state.windowControls) {
-    // 切换按钮在最小化左侧（需求定位：窗口控制行内、紧邻最小化）
-    toggleButton = makeToggle();
-    controls.appendChild(toggleButton);
     controls.appendChild(windowControlButton(GLYPH_MINIMIZE, state.labels.minimize, 'minimize'));
     controls.appendChild(windowControlButton(GLYPH_MAXIMIZE, state.labels.maximize, 'toggle-maximize'));
     controls.appendChild(windowControlButton(GLYPH_CLOSE, state.labels.close, 'close'));
@@ -366,10 +330,6 @@ function buildTitlebar(): void {
       if ((event.target as HTMLElement).closest('.controls')) return;
       sendWindowControl('toggle-maximize');
     });
-  } else {
-    // macOS：系统红绿灯承担窗口控制，只注入切换按钮（右侧、无边框分栏）
-    toggleButton = makeToggle();
-    controls.appendChild(toggleButton);
   }
 }
 
@@ -389,10 +349,9 @@ function parseSelectedLines(value: unknown): { start: number; end: number } | nu
 function onInit(data: MarkdownInitData): void {
   state.windowControls = data.windowControls === true;
   state.labels = {
-    rendered: asString(data.labels?.rendered, state.labels.rendered),
-    text: asString(data.labels?.text, state.labels.text),
     full: asString(data.labels?.full, state.labels.full),
     changes: asString(data.labels?.changes, state.labels.changes),
+    rendered: asString(data.labels?.rendered, state.labels.rendered),
     minimize: asString(data.labels?.minimize, state.labels.minimize),
     maximize: asString(data.labels?.maximize, state.labels.maximize),
     close: asString(data.labels?.close, state.labels.close),
@@ -401,20 +360,15 @@ function onInit(data: MarkdownInitData): void {
   state.bodyHtml = typeof data.bodyHtml === 'string' ? data.bodyHtml : '';
   state.selectedLines = parseSelectedLines(data.selectedLines);
   state.canDiff = data.canDiff === true;
-  // 初始源文档（specs/040 FR-003 / AC-8）：`changes` 且非新增时跳过渲染视图直接落变更；
-  // 行号定位优先（聊天链接想看的是那一行的源文）
-  state.sourceMode = data.initialSourceMode === 'changes' && state.canDiff && !state.selectedLines
-    ? 'changes'
-    : 'full';
+  // 初始状态（specs/040 FR-003 / AC-8）：行号定位优先落全文档（聊天链接想看的是那一行
+  // 的源文，渲染视图对应不了源行号）；变更入口且可切换时直接落变更档；其余落渲染
+  state.mode = state.selectedLines
+    ? 'full'
+    : (data.initialView === 'changes' && state.canDiff ? 'changes' : 'rendered');
   // 窗口标题随打开对象变化：构建期 <title> 只是兜底，文档标题在这里落定
   if (typeof data.title === 'string' && data.title) document.title = data.title;
   buildTitlebar();
   article.innerHTML = state.bodyHtml;
-  if (state.sourceMode === 'changes') {
-    state.mode = 'text';
-  } else if (state.selectedLines) {
-    state.mode = 'text';
-  }
   applyMode();
 }
 
@@ -455,9 +409,10 @@ function applyDiffReply(reply: DiffReply): void {
   if (reply.requestId !== null && reply.requestId !== state.pendingDiffRequest) return;
   state.pendingDiffRequest = null;
   state.lastDiff = reply;
-  if (state.mode !== 'text' || state.sourceMode !== 'changes') return;
+  // 应答回来时用户可能已经切到别的档：只记下结果，切回变更档时直接用
+  if (state.mode !== 'changes') return;
   renderDiffReply(reply);
-  updateSourceToggle();
+  updateModeButtons();
 }
 
 followSystemEditorTheme();
