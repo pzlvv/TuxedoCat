@@ -47,12 +47,12 @@ last_reviewed: 2026-10-18
 | `electron/ElectronUIHost.ts` | `UIHost` 的 Electron 实现 |
 | `src/VSCodeSpinDesign.ts` / `electron/ElectronSpinDesign.ts` | `SpinDesign` 的两个实现（构造注入 `UIHost`） |
 | `src/VSCodeConversationManager.ts` / `electron/ElectronConversationManager.ts` | `ConversationManager` 的两个实现；空闲会话回收（计时 / 巡检 / 关闭动作）只在 VS Code 侧 |
+| `src/shared/menuSeparators.ts` | 菜单分隔线守护（纯函数，Electron 主进程与 webview 共用同一份口径）。每个菜单装配点渲染前体检「头线 / 尾线 / 重复线」并违例即抛错，不静默补删：`electron/main.ts` 的 `setupMenu` 原生与自绘两路、托盘、标题栏「加号」、标签页右键，以及 webview 输入区功能菜单（`src/webview/InputArea.tsx` 的 `makeDivider` 以 `separator: true` 标记自绘分隔线）；口径由 `src/test/menuSeparators.test.ts` 锁定 |
 | `electron/shortcut.ts` | Electron 专属：Electron accelerator 解析与规范化（唤醒快捷键）；core 不读不写 |
 | `electron/diagnostics.ts` | Electron 专属：主进程诊断出口 `diag(level, component, ...args)`——一条诊断同时走 `console`（开发期终端）与 `fileLogger`（落盘 `<configDir>/logs/`）；打包态没有 console，崩溃 / OOM / 未响应 / 加载失败只能靠它事后查（组件名 `launch` / `main` / `chat-view`） |
 | `electron/preferenceDialogHtml.ts` + `electron/preferencePreload.ts` | Electron 专属：偏好设置窗口（菜单「偏好设置...」，见[docs/architecture/contracts.md 第 5 节](contracts.md#5-宿主侧入口动作翻译为-uievent)）。承载主题 / 唤醒快捷键 / 提示音三块宿主本地偏好 |
 | `electron/titlebar/` + `electron/titlebarPreload.ts` | Electron 专属：自绘标题栏（左侧品牌区 + 单一菜单图标 + 工作目录标签页区；右侧置顶钉 / 模式切换 / 最小化-最大化-关闭，两个图标按钮与窗口按钮同宽同高），替代系统默认标题栏与系统菜单栏 |
 | `electron/titlebarMenuHtml.ts` + `electron/titlebarMenuPreload.ts` | Electron 专属：标题栏下拉菜单。菜单由独立 `WebContentsView` 承载（标题栏视图只有 38px 高，自身 bounds 会裁掉向下展开的菜单），首次打开测量尺寸后缓存，再次打开直接摆位显示；子菜单（「打开最近的工作区」）渲染成右侧飞出面板，默认收起 |
-| `electron/menuSeparators.ts` | Electron 专属：菜单分隔线守护（纯函数）。每个菜单装配点（`electron/main.ts` 的 `setupMenu` 原生与自绘两路、托盘、标题栏「加号」、标签页右键）渲染前体检「头线 / 尾线 / 重复线」并违例即抛错，不静默补删；口径由 `src/test/menuSeparators.test.ts` 锁定 |
 | `electron/sidebar/` + `electron/sidebarPreload.ts` | Electron 专属：原生侧栏（头部搜索框 + 新对话按钮；对话列表；空态「打开本地工作区」+ 最近工作目录；底部可折叠的文件浏览器分区，`electron/sidebarFiles.ts` 提供路径校验与目录读取；`electron/sidebarDocView.ts` 文档视图取数、`electron/sidebarDocWatch.ts` git 哨兵监听、`electron/toolResultSideEffects.ts` Write 新建的旁路观察，specs/030；`src/shared/workspaceMeta.ts` 是 `workspace.meta.json` 的宿主侧只读库） |
 | `src/extension.ts` / `electron/main.ts` | 各自的 bootstrap：构造三契约与宿主句柄 → 调用共享骨架 `bootstrapCore` → 执行宿主专属接线（[docs/hosts/host-bootstrap.md 第 1 节](../hosts/host-bootstrap.md#1-宿主接线)） |
 | `tui-rs/` | TUI 宿主实现（第三个宿主，纯 Rust，[docs/hosts/tui.md](../hosts/tui.md)）：直连 Standalone Core 的 stdio 帧通道；`host.rs` 译层（core 帧 ↔ 渲染动作，WebViewUI 行为的移植）；`store.rs` 纯 reducer（Action → 唯一渲染事实）；`settings.rs` 配置快照（`settings.json` / `mcp.json` 规范化 + 模型注册表）；`core_root.rs` Core 产物定位；`app.rs` ratatui 渲染与键盘路由；`composer.rs` / `markdown.rs` / `diffview.rs` 纯函数子集 |
