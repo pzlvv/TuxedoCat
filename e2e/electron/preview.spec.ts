@@ -97,19 +97,26 @@ test('US-38 Read 卡片路径点击打开 Monaco 预览窗口', async () => {
   await expect(monacoPage.locator('.view-lines')).toContainText('更新后', { timeout: 10_000 });
 });
 
-test('US-38 md 文件链接打开 Markdown 预览窗口（默认渲染视图，可切文本）', async () => {
+test('US-38 md 文件链接打开 Markdown 预览窗口（默认渲染视图）', async () => {
   await readViaLlm('README.md');
 
   // md 链接与侧栏双击同一预览窗口（US-38 验收 1）：无行号定位默认渲染视图，
-  // 标题栏带「渲染 / 文本」切换按钮
+  // 标题栏是全文 / 变更 / 渲染三个状态按钮（specs/040 FR-002）
   const previewPage = await app.waitForPage('monaco/markdown.html', 20_000);
   await expect(previewPage.locator('article.markdown-body h1')).toHaveText('工作区', { timeout: 20_000 });
-  // 控制行最右的「渲染 / 文本」切换按钮（specs/040 在它左侧加了两组「全文 / 变更」）
-  await expect(previewPage.locator('#markdown-titlebar .view-toggle').last()).toHaveText(/文本|Text/, { timeout: 10_000 });
+  const modes = previewPage.locator('#markdown-titlebar .view-toggle');
+  await expect(modes).toHaveCount(3, { timeout: 10_000 });
+  await expect(modes.nth(0)).toHaveText(/全文|Full text/);
+  await expect(modes.nth(1)).toHaveText(/变更|Changes/);
+  await expect(modes.nth(2)).toHaveText(/渲染|Rendered/);
+  // 默认档是渲染：只有它高亮（「文本」不再是独立状态）
+  await expect(modes.nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await expect(modes.nth(0)).toHaveAttribute('aria-pressed', 'false');
+  await expect(modes.nth(1)).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('US-38 md 链接带行号定位默认文本视图', async () => {
-  // 部分读取的 Read 卡片带 selectedLines：渲染视图对应不了源行号，初始落文本视图
+test('US-38 md 链接带行号定位默认全文档', async () => {
+  // 部分读取的 Read 卡片带 selectedLines：渲染视图对应不了源行号，初始落全文档
   await readViaLlm('README.md', { offset: 2, limit: 1 });
 
   const previewPage = await app.waitForPage('monaco/markdown.html', 20_000);
@@ -142,22 +149,24 @@ test('US-38 本地 Markdown 刷新保持滚动并显示删除标记', async () =
   await expect(previewPage).toHaveTitle(/文件已删除|file deleted/, { timeout: 10_000 });
 });
 
-test('Markdown 预览自绘标题栏：渲染/文本切换按钮在最小化左侧', async () => {
+test('Markdown 预览自绘标题栏：三个状态按钮在最小化左侧，点击后高亮跟随', async () => {
   await openFromSidebar('README.md');
 
   const previewPage = await app.waitForPage('monaco/markdown.html', 20_000);
   await expect(previewPage.locator('article.markdown-body h1')).toHaveText('工作区', { timeout: 20_000 });
 
-  // 初始为渲染视图；控制行最右的「渲染 / 文本」切换按钮标签是切换目标
-  // （specs/040 FR-002 在它左侧加了两组「全文 / 变更」，因此取最后一个 .view-toggle）
-  const toggle = previewPage.locator('#markdown-titlebar .view-toggle').last();
-  await expect(toggle).toBeVisible({ timeout: 10_000 });
-  await expect(toggle).toHaveText(/文本|Text/);
+  // 初始为渲染档：三个状态按钮里只有「渲染」高亮（specs/040 FR-002 单选）
+  const full = previewPage.locator('#markdown-titlebar .view-toggle[data-mode="full"]');
+  const changes = previewPage.locator('#markdown-titlebar .view-toggle[data-mode="changes"]');
+  const rendered = previewPage.locator('#markdown-titlebar .view-toggle[data-mode="rendered"]');
+  await expect(rendered).toBeVisible({ timeout: 10_000 });
+  await expect(rendered).toHaveAttribute('aria-pressed', 'true');
+  await expect(full).toHaveAttribute('aria-pressed', 'false');
 
-  // 几何断言：切换按钮整体位于最小化按钮左侧（同一控制行内）
+  // 几何断言：状态按钮整体位于最小化按钮左侧（同一控制行内）
   const ordering = await previewPage.evaluate(() => {
     const buttons = [...document.querySelectorAll('#markdown-titlebar .controls button')];
-    // 控制行顺序：[全文][变更][渲染/文本][最小化][最大化][关闭]
+    // 控制行顺序：[全文][变更][渲染][最小化][最大化][关闭]
     const toggleRect = buttons[buttons.length - 4].getBoundingClientRect();
     const minimizeRect = buttons[buttons.length - 3].getBoundingClientRect();
     return {
@@ -170,18 +179,32 @@ test('Markdown 预览自绘标题栏：渲染/文本切换按钮在最小化左�
   // 相邻按钮存在亚像素取整（边界差 <0.001px），留 1px 容差
   expect(ordering.toggleRight).toBeLessThanOrEqual(ordering.minimizeLeft + 1);
 
-  // 切到文本视图：渲染区隐藏，原始源文在只读编辑器（页内 Monaco）展示
-  await toggle.click();
+  // 点「全文」：渲染区隐藏，原始源文在只读编辑器（页内 Monaco）展示，高亮跟到全文
+  await full.click();
   await expect(previewPage.locator('article.markdown-body')).toBeHidden();
   const sourceView = previewPage.locator('#markdown-source-view');
   await expect(sourceView).toBeVisible();
   await expect(sourceView.locator('.view-lines')).toContainText('# 工作区', { timeout: 10_000 });
+  await expect(full).toHaveAttribute('aria-pressed', 'true');
+  await expect(rendered).toHaveAttribute('aria-pressed', 'false');
 
-  // 切回渲染视图
-  await expect(toggle).toHaveText(/渲染|Rendered/);
-  await toggle.click();
+  // 高亮是可见的（不是只有 aria）：当前档的底色与未选中的不同
+  const highlight = await previewPage.evaluate(() => {
+    const active = document.querySelector('#markdown-titlebar .view-toggle[data-mode="full"]') as HTMLElement;
+    const idle = document.querySelector('#markdown-titlebar .view-toggle[data-mode="rendered"]') as HTMLElement;
+    return {
+      activeBg: getComputedStyle(active).backgroundColor,
+      idleBg: getComputedStyle(idle).backgroundColor,
+    };
+  });
+  expect(highlight.activeBg).not.toBe(highlight.idleBg);
+
+  // 点「渲染」切回渲染视图
+  await rendered.click();
   await expect(previewPage.locator('article.markdown-body h1')).toBeVisible();
   await expect(previewPage.locator('#markdown-source-view')).toBeHidden();
+  await expect(rendered).toHaveAttribute('aria-pressed', 'true');
+  await expect(full).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('US-38 本地图片刷新保持缩放', async () => {
@@ -382,9 +405,12 @@ test('US-38 specs/040 AC-1/FR-001 文本文件变更视图：文件树打开落�
 
   await openFromSidebar('notes.py');
   const page = await app.waitForPage('monaco/index.html', 20_000);
-  // 文件树来源恒落全文视图：切换按钮标签是切换目标（当前全文 → 显示「变更」）
-  const toggle = page.locator('#source-toggle');
-  await expect(toggle).toHaveText(/变更|Changes/, { timeout: 15_000 });
+  // 文件树来源恒落全文档：两个状态按钮里「全文」高亮（specs/040 FR-002 单选）
+  const full = page.locator('#editor-titlebar .mode-toggle[data-mode="full"]');
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+  await expect(full).toHaveAttribute('aria-pressed', 'true');
+  await expect(changes).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#container')).toBeVisible();
 
   // 正文区占满标题栏以下的全部高度：空态是 `hidden` 的初始态，它一旦参与布局就会
@@ -407,14 +433,26 @@ test('US-38 specs/040 AC-1/FR-001 文本文件变更视图：文件树打开落�
   expect(Math.abs(layout.containerTop - layout.barBottom)).toBeLessThanOrEqual(1);
   expect(Math.abs(layout.containerBottom - layout.viewportHeight)).toBeLessThanOrEqual(1);
 
-  // 点「变更」→ 主进程取两侧原文，页面建 DiffEditor
-  await toggle.click();
+  // 点「变更」→ 主进程取两侧原文，页面建 DiffEditor；高亮跟到变更
+  await changes.click();
   await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('#container')).toBeVisible();
-  // 切回全文
-  await expect(toggle).toHaveText(/全文|Full/);
-  await toggle.click();
+  await expect(changes).toHaveAttribute('aria-pressed', 'true');
+  await expect(full).toHaveAttribute('aria-pressed', 'false');
+  // 高亮是可见的（不是只有 aria）：当前档的底色与未选中的不同
+  const highlight = await page.evaluate(() => {
+    const active = document.querySelector('#editor-titlebar .mode-toggle[data-mode="changes"]') as HTMLElement;
+    const idle = document.querySelector('#editor-titlebar .mode-toggle[data-mode="full"]') as HTMLElement;
+    return {
+      activeBg: getComputedStyle(active).backgroundColor,
+      idleBg: getComputedStyle(idle).backgroundColor,
+    };
+  });
+  expect(highlight.activeBg).not.toBe(highlight.idleBg);
+  // 点「全文」切回
+  await full.click();
   await expect(page.locator('.monaco-diff-editor')).toHaveCount(0, { timeout: 15_000 });
+  await expect(full).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('US-38 specs/040 AC-2/FR-001 没有改动的文件点变更显示空态（不是空白编辑器）', async () => {
@@ -422,19 +460,19 @@ test('US-38 specs/040 AC-2/FR-001 没有改动的文件点变更显示空态（�
   // README.md 未改动（基线就是工作区当前内容）
   await openFromSidebar('README.md');
   const page = await app.waitForPage('monaco/markdown.html', 20_000);
-  const fullToggle = page.locator('.source-toggle').first();
-  const changesToggle = page.locator('.source-toggle').last();
-  await expect(changesToggle).toBeVisible({ timeout: 15_000 });
-  await changesToggle.click();
+  const full = page.locator('#markdown-titlebar .view-toggle[data-mode="full"]');
+  const changes = page.locator('#markdown-titlebar .view-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+  await changes.click();
   // Markdown 的变更档：正文区换 diff，没有改动时给「没有改动」
   await expect(page.locator('#markdown-source-view')).toContainText('没有改动', { timeout: 20_000 });
-  // 「全文」是源文侧开关，只在文本档生效：点它回到源文全文，不停留在变更档
-  await fullToggle.click();
+  // 「全文」是另一个状态：点它离开变更档回到源文全文
+  await full.click();
   await expect(page.locator('#markdown-source-view')).not.toContainText('没有改动', { timeout: 20_000 });
   await expect(page.locator('#markdown-source-view .view-lines')).toContainText('# 工作区', { timeout: 20_000 });
 });
 
-test('US-38 specs/040 AC-3/AC-4/FR-002 Markdown 两组开关正交：全文/变更在渲染/文本左侧，渲染态忽略变更取值', async () => {
+test('US-38 specs/040 AC-3/AC-4/FR-002 Markdown 三态单选：全文 / 变更 / 渲染互斥，当前档高亮', async () => {
   await initGitRepoForPreview();
   // 制造真实改动：干净文件在变更档会走空态，看不到 DiffEditor
   await fs.promises.writeFile(path.join(workspaceDir, 'README.md'), '# 工作区\n\n改过的内容。\n');
@@ -442,23 +480,41 @@ test('US-38 specs/040 AC-3/AC-4/FR-002 Markdown 两组开关正交：全文/变�
   const page = await app.waitForPage('monaco/markdown.html', 20_000);
   await expect(page.locator('article.markdown-body h1')).toBeVisible({ timeout: 20_000 });
 
-  // 顺序（AC-3）：全文、变更、渲染/文本 三个按钮从左到右
+  // 顺序（AC-3）：全文、变更、渲染 三个状态按钮从左到右
   const order = await page.evaluate(() =>
     [...document.querySelectorAll('#markdown-titlebar .controls button')].slice(0, 3).map((b) => b.textContent ?? ''));
-  expect(order[0]).toMatch(/全文|Full/);
+  expect(order[0]).toMatch(/全文|Full text/);
   expect(order[1]).toMatch(/变更|Changes/);
-  expect(order[2]).toMatch(/文本|Text/);
+  expect(order[2]).toMatch(/渲染|Rendered/);
 
-  // 进文本 + 变更档，再切渲染：渲染态不显示 diff（AC-4）
-  await page.locator('#markdown-titlebar .view-toggle').last().click(); // 渲染 → 文本
-  await page.locator('.source-toggle').last().click();                   // 全文 → 变更
+  const full = page.locator('#markdown-titlebar .view-toggle[data-mode="full"]');
+  const changes = page.locator('#markdown-titlebar .view-toggle[data-mode="changes"]');
+  const rendered = page.locator('#markdown-titlebar .view-toggle[data-mode="rendered"]');
+  // 任何时刻恰好一个按钮高亮（单选）
+  const pressed = async (): Promise<string[]> => page.evaluate(() =>
+    [...document.querySelectorAll('#markdown-titlebar .view-toggle')]
+      .filter((b) => b.getAttribute('aria-pressed') === 'true')
+      .map((b) => (b as HTMLElement).dataset.mode ?? ''));
+  expect(await pressed()).toEqual(['rendered']);
+
+  // 点「变更」→ 变更档（diff），高亮只有变更
+  await changes.click();
   await expect(page.locator('#markdown-source-view .monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
-  await page.locator('#markdown-titlebar .view-toggle').last().click(); // 文本 → 渲染
+  expect(await pressed()).toEqual(['changes']);
+
+  // 点「渲染」→ 渲染视图，diff 容器藏起来（同一份 diff 事实不再参与显示）
+  await rendered.click();
   await expect(page.locator('article.markdown-body h1')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('#markdown-source-view')).toBeHidden();
-  // 再切回文本：变更取值仍保留（diff 直接出现，不需要再点变更）
-  await page.locator('#markdown-titlebar .view-toggle').last().click();
+  expect(await pressed()).toEqual(['rendered']);
+
+  // 点「全文」→ 全文档；点「变更」仍直接回到 diff（应答已缓存，不重新请求）
+  await full.click();
+  await expect(page.locator('#markdown-source-view .view-lines')).toContainText('# 工作区', { timeout: 20_000 });
+  expect(await pressed()).toEqual(['full']);
+  await changes.click();
   await expect(page.locator('#markdown-source-view .monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  expect(await pressed()).toEqual(['changes']);
 });
 
 test('US-38 specs/040 AC-5/AC-7/FR-003 打开来源决定初始视图：文件树落全文，新增文件亦全文', async () => {
@@ -467,21 +523,25 @@ test('US-38 specs/040 AC-5/AC-7/FR-003 打开来源决定初始视图：文件�
   await fs.promises.writeFile(path.join(workspaceDir, 'brand-new.py'), 'print(1)\n');
   await openFromSidebar('brand-new.py');
   const page = await app.waitForPage('monaco/index.html', 20_000);
-  const toggle = page.locator('#source-toggle');
-  await expect(toggle).toHaveText(/变更|Changes/, { timeout: 15_000 });
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+  await expect(changes).toBeEnabled();
   // 全文视图已渲染（没有直接进 diff）
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="full"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
   await expect(page.locator('#container')).toBeVisible();
 });
 
-test('US-38 specs/040 AC-9/FR-004 非 git 工作区：变更切换按钮置灰并给出原因', async () => {
+test('US-38 specs/040 AC-9/FR-004 非 git 工作区：变更状态按钮置灰并给出原因', async () => {
   // beforeEach 的工作区不是 git 仓
   await openFromSidebar('notes.py');
   const page = await app.waitForPage('monaco/index.html', 20_000);
-  const toggle = page.locator('#source-toggle');
-  await expect(toggle).toBeVisible({ timeout: 15_000 });
-  await expect(toggle).toBeDisabled();
-  await expect(toggle).toHaveAttribute('title', /不在 git 仓库内/);
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  await expect(changes).toBeVisible({ timeout: 15_000 });
+  await expect(changes).toBeDisabled();
+  await expect(changes).toHaveAttribute('title', /不在 git 仓库内/);
+  // 全文档不依赖 git，照常可点
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="full"]')).toBeEnabled();
 });
 
 

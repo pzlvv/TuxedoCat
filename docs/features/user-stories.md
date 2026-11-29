@@ -59,7 +59,7 @@ last_reviewed: 2026-11-29
 | `e2e/electron/fileExplorer.spec.ts` | US-42、US-43、US-44、US-61、US-62、US-63 | Electron 整应用 |
 | `e2e/electron/desktopShell.spec.ts` | US-27、US-31、US-32、US-33、US-34、US-37、US-39、US-53（录制改键与菜单展示） | Electron 整应用 |
 | `e2e/electron/skillReloadAfterCompact.spec.ts` | US-27（压缩后已调用技能仍对模型可见：重挂来自磁盘 / 重复压缩跨代继承 / 技能删除后点名） | Electron 整应用 |
-| `e2e/electron/preview.spec.ts` | US-14、US-38（文件预览窗口：Monaco / Markdown 渲染 / 文本切换） | Electron 整应用 |
+| `e2e/electron/preview.spec.ts` | US-14、US-38（文件预览窗口：Monaco 全文 / 变更，Markdown 全文 / 变更 / 渲染三态） | Electron 整应用 |
 | `e2e/electron/backgroundBash.spec.ts` | US-45 | Electron 整应用 |
 | `e2e/electron/subagentConcurrency.spec.ts` | US-49 | Electron 整应用 |
 | `e2e/electron/subagentExplorer.spec.ts` | US-51（工具四件套 / 执行侧拒绝 / 视图置灰） | Electron 整应用 |

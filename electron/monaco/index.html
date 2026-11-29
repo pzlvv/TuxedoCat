@@ -7,8 +7,9 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <!-- 自绘标题栏（specs/040 FR-001）：文件名 + 「全文 / 变更」切换按钮。
-         `canDiff` 为假时不渲染按钮（虚拟文档 / 非 git 工作区）。 -->
+    <!-- 自绘标题栏（specs/040 FR-001）：文件名 + 全文 / 变更两个状态按钮（当前档高亮）。
+         虚拟文档（`content`）与工具卡片的前后对比（`diff`）没有可切换的两档，
+         不注入状态按钮。 -->
     <header id="editor-titlebar">
       <span class="doc-title"></span>
       <div class="drag-filler"></div>

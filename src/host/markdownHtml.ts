@@ -2,7 +2,7 @@
  * Markdown 预览正文渲染（纯函数风格，无宿主依赖），由
  * `ElectronUIHost.openMarkdownPreviewWindow` 调用：渲染结果经 `markdown-init` /
  * `markdown-refresh` 下发给 `dist/monaco/markdown.html` 页面注入 `.markdown-body`
- * （页面自带标题栏 / 文本视图 / 深浅色样式——`electron/monaco/markdown.css`）。
+ * （页面自带标题栏 / 全文档与变更两档编辑器 / 深浅色样式——`electron/monaco/markdown.css`）。
  *
  * 内容对渲染器零信任（md 文件可能来自任意仓库）：
  * - 原生 HTML 片段按字面转义展示，不执行脚本、不保留内联事件——与 VS Code

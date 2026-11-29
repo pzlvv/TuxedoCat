@@ -24,7 +24,7 @@ import { createChecker, runTests } from './helpers/harness';
  * - `openLocalWorkspaceFile` / `openRemoteWorkspaceFile`：Markdown 走
  *   `openMarkdownViewer`，文本 / 图片 / 系统应用分流不回归，远程二进制仍拒绝；
  * - `getMarkdownPreviewBodyHtml`：GFM 渲染 + 内容净化（原生 HTML 转义、危险协议
- *   链接降级、安全链接带 noopener）。页面样式（标题栏 / 文本视图 / 配色）归
+ *   链接降级、安全链接带 noopener）。页面样式（标题栏 / 三档状态按钮 / 配色）归
  *   `electron/monaco/markdown.css`，不在本模块。
  *
  * 运行方式：npm run test:all -- fileOpen
