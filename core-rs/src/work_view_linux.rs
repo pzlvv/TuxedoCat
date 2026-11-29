@@ -159,11 +159,17 @@ impl WorkView {
     }
 
     /// 真实工作区路径
+    ///
+    /// 诊断与文档用；当前无调用方（工具侧经 `WorkViewHandle::workspace` 取工作区）。
+    #[allow(dead_code)]
     pub fn workspace(&self) -> &Path {
         &self.workspace
     }
 
     /// 视图根目录（`upper` / `work` 的父目录）
+    ///
+    /// 诊断与文档用；当前无调用方。
+    #[allow(dead_code)]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -204,6 +210,11 @@ impl WorkViewHandle {
         })
     }
 
+    /// 视图所有者（诊断用）。
+    ///
+    /// 跨平台接口成员（`work_view_unsupported.rs` 有同名占位）；当前只被
+    /// `work_view_tests.rs` 用来断言「句柄记的是视图所有者」，非 test 构建无调用方。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
@@ -220,7 +231,9 @@ impl WorkViewHandle {
     /// 视图根目录（`upper` / `work` 的父目录）。
     ///
     /// 父子共用一份视图的判据取自它：`isolated` 的本地子代理解析到所有者后拿到的是
-    /// **同一个**根目录（specs/058 FR-002）。
+    /// **同一个**根目录（specs/058 FR-002）。该判据在 `of` 内直接读 `self.root` 字段落地；
+    /// 本公开访问器目前只被 `work_view_tests.rs` 用来观察视图根，非 test 构建无调用方。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -412,11 +425,16 @@ fn session_key(workspace: &str, session_id: &str) -> String {
 /// 完成（见 `mount-proxy-rs/src/privilege.rs`），因此这里没有对应实现。
 ///
 /// 保留常量式的文档说明而不是空实现，避免调用点悄悄编译通过后又静默不生效。
+#[allow(dead_code)]
 pub fn bind_view_onto_workspace(_mount_point: &Path, _workspace: &Path) -> Result<(), String> {
     Err("Core 不再自己 bind 视图：视图的 bind 由常驻挂载代理在特权阶段完成".to_string())
 }
 
 /// 历史遗留符号：旧形态由 Core 在启动早期 `unshare`，新形态不存在这一步。
+///
+/// 只被 `work_view_tests.rs` 经 `work_view::enter` 重导出调用（跨平台接口对齐），非 test
+/// 构建无调用方。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn enter() {}
 
 // ==================== 视图文件 IO（specs/056 FR-002 / FR-003）====================

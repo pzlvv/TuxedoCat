@@ -79,6 +79,11 @@ pub fn session_proxy(session_id: &str, paths: ViewPaths) -> Result<Arc<SessionPr
 }
 
 /// 已登记的代理（不拉起）；工具与视图取数用它在「该会话没有代理」时明确报错。
+///
+/// 跨平台对外接口成员（`unsupported.rs` 有同名占位，经 `mount_proxy.rs` 成组重导出）。
+/// 生产取数走 `WorkView` 的登记表，本函数目前只被 `client` 的测试用来断言「未使用的会话
+/// 没有代理」，非 test 构建因此无调用方。
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn existing_proxy(session_id: &str) -> Option<Arc<SessionProxy>> {
     sessions()
         .lock()
@@ -167,6 +172,11 @@ fn kernel_has_overlay() -> bool {
 }
 
 /// 挂载代理的状态（供 `Capabilities` 的 `mountProxy` 字段用）
+///
+/// 跨平台对外接口成员（`unsupported.rs` 有同名占位，经 `mount_proxy.rs` 成组重导出）：
+/// 当前能力推导走 `mount_proxy::capabilities_from`（它直接从 `CapabilityProbe` 判
+/// `Ready`/`Absent`），本函数暂无调用方，保留以对齐两侧接口。
+#[allow(dead_code)]
 pub fn state_of(probe: &CapabilityProbe) -> MountProxyState {
     if probe.ready && probe.overlay_ok {
         MountProxyState::Ready
@@ -176,6 +186,10 @@ pub fn state_of(probe: &CapabilityProbe) -> MountProxyState {
 }
 
 /// 诊断用：代理的安装位点
+///
+/// 与 `mount_proxy::installed_path` 同体的平台侧版本；对外只暴露顶层那一份，本函数暂无
+/// 调用方，保留作平台侧诊断入口。
+#[allow(dead_code)]
 pub fn installed_path() -> String {
     format!("{PROXY_DIR}/{PROXY_NAME}")
 }

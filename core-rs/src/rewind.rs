@@ -22,6 +22,10 @@ pub struct RewindOutcome {
     /// 删除的 JSONL 行数
     pub removed: usize,
     /// 目标节点 uuid
+    ///
+    /// `conversationRewoundDone` 的 `targetUuid` 由调用方直接取自入参 `target_uuid`，
+    /// 这里冗余保存一份供结果自描述（目前无读取方）。
+    #[allow(dead_code)]
     pub target: String,
     /// 已恢复的文件（`ok: false` 时带错误文案）
     pub files: Vec<RewindFile>,

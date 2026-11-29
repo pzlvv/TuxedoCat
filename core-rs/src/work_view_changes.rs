@@ -29,6 +29,10 @@
 //!
 //! `git show HEAD:./<rel>` 用相对 cwd 的路径写法，在仓库根与子目录两种工作区下都成立
 //! （实测），不必自己拼仓库前缀。
+//!
+//! 非 Linux 上这里的取数与编排整体没有调用方（视图层一律回不可用），整组按死代码放行；
+//! Linux 上这些函数是活代码，保持告警有效。
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -509,6 +513,9 @@ impl<'a> Runner<'a> {
 }
 
 /// 读管道：与子进程并发读，避免大输出时双方互等（与 `rg` 同一口径）。
+///
+/// 供「起子进程 + 双流并发读」的取数形态使用；当前各取数点都走单次 `output()`，暂无调用方。
+#[allow(dead_code)]
 fn read_async(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
     std::thread::spawn(move || {
         let mut buffer = Vec::new();
@@ -517,6 +524,8 @@ fn read_async(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<V
     })
 }
 
+/// 收 `read_async` 起的读线程，把它攒到的字节翻成文本（线程 panic 时回空串）。
+#[allow(dead_code)]
 fn join_reader(handle: Option<std::thread::JoinHandle<Vec<u8>>>) -> String {
     let bytes = handle.and_then(|h| h.join().ok()).unwrap_or_default();
     String::from_utf8_lossy(&bytes).to_string()

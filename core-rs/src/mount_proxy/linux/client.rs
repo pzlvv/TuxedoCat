@@ -75,6 +75,9 @@ impl Frame {
         self
     }
 
+    /// 通用取键赋值 builder；生产路径经 `request` 直接填 `fields`，本方法只在测试里
+    /// 构造帧，非 test 构建无调用方。
+    #[cfg_attr(not(test), allow(dead_code))]
     fn with(mut self, key: &str, value: serde_json::Value) -> Self {
         self.fields.insert(key.to_string(), value);
         self
@@ -161,12 +164,16 @@ struct PendingReply {
 /// 内部结构：读线程独占读端、把每条应答按 `id` 送进 pending 表；写端由一把锁串行化
 /// （两条应答的字节不能交错，但两条**请求**可以同时在途）。
 pub struct SessionProxy {
+    /// 会话 id（诊断与文档用；代执行不需要它）——仅 `session_id()` 读它，而该访问器暂无
+    /// 调用方，故字段随之下线。
+    #[allow(dead_code)]
     session_id: String,
     child: Mutex<Child>,
     writer: Mutex<UnixStream>,
     state: Arc<(Mutex<ProxyState>, Condvar)>,
     next_id: AtomicU64,
-    /// 视图的挂载点（诊断与文档用；代执行不需要它）
+    /// 视图的挂载点（诊断与文档用；代执行不需要它）——仅 `mount_point()` 读它，同理下线。
+    #[allow(dead_code)]
     merged: PathBuf,
 }
 
@@ -178,10 +185,16 @@ struct ProxyState {
 }
 
 impl SessionProxy {
+    /// 会话 id 访问器（诊断与文档用）；跨平台接口成员（`unsupported.rs` 有同名占位），
+    /// 当前无调用方。
+    #[allow(dead_code)]
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
 
+    /// 挂载点访问器（诊断与文档用）；跨平台接口成员，当前无调用方（工具经代执行取数，
+    /// 不需要知道挂载点）。
+    #[allow(dead_code)]
     pub fn mount_point(&self) -> &Path {
         &self.merged
     }
@@ -242,6 +255,10 @@ impl SessionProxy {
     }
 
     /// 等某条请求收尾（`exit` 到达或超时）
+    ///
+    /// 一次性 op 现由 `call` 内联自己的等待循环，本通用等待器暂无调用方，保留以备流式
+    /// 收尾（`spawn` 的多帧应答）复用同一等待语义。
+    #[allow(dead_code)]
     fn wait_reply(&self, id: u64, timeout: Duration) -> Result<PendingReply, String> {
         let deadline = std::time::Instant::now() + timeout;
         let (lock, cvar) = &*self.state;
@@ -525,6 +542,10 @@ impl SessionProxy {
     }
 
     /// `git show`：拿到某个 rev 下某文件的字节内容
+    ///
+    /// 跨平台接口成员（`unsupported.rs` 有同名占位）；git 取数现走视图外的索引副本 + 真实
+    /// `git`（`work_view_changes.rs`），不经代理，本方法暂无调用方。
+    #[allow(dead_code)]
     pub fn git_show(&self, repo: &Path, rev: &str, path: &str) -> Result<Vec<u8>, String> {
         let mut fields = serde_json::Map::new();
         fields.insert(
@@ -950,11 +971,11 @@ pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// 帧长上限常量在编解码里用；测试也读它
-#[cfg_attr(not(test), allow(dead_code))]
+/// 帧长上限的对外别名（与代理侧同值）：协议对拍与诊断的引用点，暂时无读取方。
+#[allow(dead_code)]
 pub const FRAME_LIMIT: usize = MAX_FRAME;
-/// 单块上限常量；测试读它
-#[cfg_attr(not(test), allow(dead_code))]
+/// 单块上限的对外别名：同 `FRAME_LIMIT`，引用点暂无，保留为协议常量出入口。
+#[allow(dead_code)]
 pub const CHUNK_LIMIT: usize = MAX_CHUNK;
 
 impl Drop for SessionProxy {
