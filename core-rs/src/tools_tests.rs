@@ -3086,6 +3086,43 @@ fn ask_user_question_reports_an_error_without_a_callback() {
 }
 
 #[test]
+fn ask_user_question_cancel_marks_the_session_cancel_and_returns_canceled() {
+    let sandbox = Sandbox::new("tools-ask-canceled");
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cancel_flag = std::sync::Arc::clone(&cancel);
+    let ctx = ToolContext {
+        session_id: "s-ask-canceled".to_string(),
+        tool_use_id: None,
+        pause: None,
+        cwd: sandbox.workspace.to_string_lossy().to_string(),
+        on_progress: None,
+        cancel: Some(cancel),
+        user_choice: Some(std::sync::Arc::new(move |_options: &Value| {
+            Err(crate::engine::UserChoiceFailure::Canceled)
+        })),
+        background: None,
+        subagent: None,
+        transfer: None,
+        work_view: crate::tools::WorkViewState::Workspace,
+    };
+    let outcome = execute(
+        "AskUserQuestion",
+        &json!({ "questions": [{ "id": "q", "question": "hi" }] }),
+        &ctx,
+    );
+    assert!(
+        matches!(outcome, ToolOutcome::Canceled(_)),
+        "取消应产出 Canceled 而不是答案：{}",
+        text(&outcome)
+    );
+    assert!(
+        cancel_flag.load(std::sync::atomic::Ordering::Relaxed),
+        "取消必须置会话取消标记，轮次才能按中断收尾"
+    );
+    assert_eq!(text(&outcome), "Command was interrupted");
+}
+
+#[test]
 fn ask_user_question_returns_the_answers_payload() {
     let sandbox = Sandbox::new("tools-ask-choice");
     let ctx = ask_context(

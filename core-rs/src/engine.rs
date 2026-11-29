@@ -3443,9 +3443,14 @@ impl Core {
                     terminate: false,
                 };
             }
-            // 中止 / 请求没能发出：沿用既有语义（终止本轮，*User Interrupted* 由
-            // 既有中止路径产出）
-            Err(UserChoiceFailure::Aborted | UserChoiceFailure::Unavailable) => {
+            // 用户取消 / 中止 / 请求没能发出：沿用既有否定语义（终止本轮，
+            // *User Interrupted* 由既有中止路径产出）。权限确认的取消是「拒绝」，
+            // 与提问取消的中断口径区分开（`docs/features/ask-user-question.md` FR-003）。
+            Err(
+                UserChoiceFailure::Canceled
+                | UserChoiceFailure::Aborted
+                | UserChoiceFailure::Unavailable,
+            ) => {
                 return PermissionOutcome::Denied {
                     message: "用户拒绝操作".to_string(),
                     terminate: true,
@@ -3579,6 +3584,10 @@ impl Core {
         }
         self.emit_runtime();
         match response {
+            // 宿主以 `ok:false` 拒答这次请求（用户点取消 / 请求被同会话的新请求替换 /
+            // 宿主放弃该请求）：这不是「用户答了」，按取消收敛。宿主拒绝的载荷形状固定
+            // 为 `{ error }`（`CoreRequestResultMap` 的正常结果没有这个字段）。
+            Some(value) if value.get("error").is_some() => Err(UserChoiceFailure::Canceled),
             Some(value) => Ok(value),
             None => {
                 // 两个来源收敛动作完全相同，但工具结果的口径不同，所以原因必须准。
@@ -3706,6 +3715,10 @@ pub enum UserChoiceFailure {
     TimedOut,
     /// 会话被 abort 中止
     Aborted,
+    /// 宿主拒答了这次请求（用户点取消 / 请求被替换 / 视图释放）：
+    /// `AskUserQuestion` 按中断收尾，权限确认按拒绝收尾
+    /// （`docs/features/ask-user-question.md` FR-003）。
+    Canceled,
     /// 请求没能发出（总线未接线 / 写帧失败）
     Unavailable,
 }
@@ -4520,13 +4533,12 @@ fn run_turn(
     user_message: Option<QueuedUserMessage>,
 ) -> Result<(), String> {
     let project = core.project_of(session_id)?;
-    let (agent_mode, model, provider) = {
+    // 询问模式不在这里取快照：它是会话事实，工具权限按**该次调用时刻**的
+    // `SessionState.agent_mode` 加工（`docs/core/standalone-core.md` 第 4 节）——
+    // 查询进行中把模式切到「从不」后，随后发出的 AskUserQuestion 必须立刻按新值拒绝。
+    let (model, provider) = {
         let state = state.lock().unwrap();
-        (
-            state.agent_mode.clone(),
-            state.model.clone(),
-            state.provider.clone(),
-        )
+        (state.model.clone(), state.provider.clone())
     };
     let mut provider_config = config::resolve_provider(provider.as_deref(), model.as_deref())?;
     // 会话级覆盖（消息随带 / 配置事件）优先于全局 settings
@@ -4550,14 +4562,7 @@ fn run_turn(
     // `queryBegin` / `queryEnd` 归消费循环（`run_consumer`）所有：一轮用户消息里
     // 可能包含多个 LLM 轮次（含 reminder 追问），它们同属一次 consumer，只发一对。
     let messages_before_query = state.lock().unwrap().messages.len();
-    let result = run_query_loop(
-        core,
-        session_id,
-        &project,
-        state,
-        &provider_config,
-        &agent_mode,
-    );
+    let result = run_query_loop(core, session_id, &project, state, &provider_config);
     // 对齐 `QueryEngine.runQuery` 收尾：本轮最后一条 assistant 回复「像话没说完」时，
     // 记一条 pendingReminder，下一轮消费循环把它作为 silent 用户消息注入。
     if result.is_ok() {
@@ -4811,7 +4816,10 @@ fn update_pending_reminder(state: &Arc<Mutex<SessionState>>, messages_before_que
 }
 
 /// 被中断的工具结果文案
-const INTERRUPTED_MESSAGE: &str = "Command was interrupted";
+///
+/// `AskUserQuestion` 被用户取消时也复用它（`docs/features/ask-user-question.md` FR-003）：
+/// 取消是「本轮中断」而不是工具失败，文案与其它中断结果同一份。
+pub(crate) const INTERRUPTED_MESSAGE: &str = "Command was interrupted";
 
 /// 用户中断文案
 const USER_INTERRUPTED_MESSAGE: &str = "*User Interrupted*";
@@ -5366,7 +5374,6 @@ fn run_query_loop(
     project: &str,
     state: &Arc<Mutex<SessionState>>,
     provider: &config::ProviderConfig,
-    agent_mode: &str,
 ) -> Result<(), String> {
     // 工具清单 = 内置工具 + 该会话启用列表里的 MCP 服务器工具。
     // 联网搜索生效值（会话覆盖 → settings 默认，已并入 `provider.web_search`）
@@ -5816,13 +5823,14 @@ fn run_query_loop(
                         // `toolPermissionRequested`（`permResult` 恒 allow，只为上架
                         // 卡片），`displayArgs` 与正常授权路径同一份展开实现——重放
                         // 路径产出的卡片形状因此与实时路径一致。
+                        let agent_mode = state.lock().unwrap().agent_mode.clone();
                         core.request_tool_permission(
                             session_id,
                             &tool_use_id,
                             &tool_name,
                             &json!({ "behavior": "allow" }),
                             &permission::display_args_for_unknown(&tool_name, &raw_input, project),
-                            agent_mode,
+                            &agent_mode,
                         );
                         core.emit(json!({
                             "type": "toolResult",
@@ -5882,6 +5890,10 @@ fn run_query_loop(
                 .unwrap_or("")
                 .to_string();
             let raw_input = tool_use.get("input").cloned().unwrap_or(json!({}));
+            // 询问模式按**该次调用时刻**的会话值加工，不在轮次开始时取快照：
+            // 查询进行中切到「从不」之后，随后这次 AskUserQuestion 必须立刻拒绝，
+            // 而不是沿用本轮的旧模式弹框（`docs/core/standalone-core.md` 第 4 节）。
+            let agent_mode = state.lock().unwrap().agent_mode.clone();
 
             // 工具不存在：
             // 不执行、不弹确认框；仍发一次 `toolPermissionRequested`（`permResult`
@@ -5898,7 +5910,7 @@ fn run_query_loop(
                     &tool_name,
                     &json!({ "behavior": "allow" }),
                     &permission::display_args_for_unknown(&tool_name, &raw_input, project),
-                    agent_mode,
+                    &agent_mode,
                 );
                 let message = format!("Error: Tool \"{tool_name}\" not found");
                 core.emit(json!({
@@ -5979,7 +5991,7 @@ fn run_query_loop(
                 let (perm_result, display_args) = permission::resolve_tool_permission(
                     &tool_name,
                     &input,
-                    agent_mode,
+                    &agent_mode,
                     project,
                     session_id,
                     &core.ensure_work_view(session_id),
@@ -5992,7 +6004,7 @@ fn run_query_loop(
                     &tool_name,
                     &perm_result,
                     &display_args,
-                    agent_mode,
+                    &agent_mode,
                 );
                 let message = format!("InputValidationError: {validation_message}");
                 core.emit(json!({
@@ -6036,7 +6048,7 @@ fn run_query_loop(
                 &tool_use_id,
                 &tool_name,
                 &input,
-                agent_mode,
+                &agent_mode,
                 project,
                 &perm_files,
             ) {

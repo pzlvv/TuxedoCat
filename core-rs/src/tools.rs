@@ -5564,8 +5564,9 @@ fn run_ask_user_question(input: &Value, ctx: &ToolContext) -> ToolOutcome {
         "questions": questions,
     });
 
-    // 没等到回答一律走 `ToolOutcome::Error`，最终产出
-    // `Error executing AskUserQuestion: ...`；超时与中止的文案分开（specs/050 FR-006）。
+    // 超时 / 请求没能发出走 `ToolOutcome::Error`，最终产出
+    // `Error executing AskUserQuestion: ...`；用户取消则按中断收尾（不产出部分答案，
+    // `docs/features/ask-user-question.md` FR-003）。
     let Some(callback) = ctx.user_choice.as_ref() else {
         return ToolOutcome::Error("Failed to request user choice".to_string());
     };
@@ -5575,6 +5576,15 @@ fn run_ask_user_question(input: &Value, ctx: &ToolContext) -> ToolOutcome {
             return ToolOutcome::Error(
                 "AskUserQuestion timed out waiting for the user's reply".to_string(),
             );
+        }
+        // 用户主动取消提问 = 中断本轮（`docs/features/ask-user-question.md` FR-003）：
+        // 置会话取消标记让轮次收尾走 `*User Interrupted*`，工具结果按「取消」产出
+        // （UI error + tool_result `is_canceled: true`），不给出任何部分答案。
+        Err(crate::engine::UserChoiceFailure::Canceled) => {
+            if let Some(cancel) = ctx.cancel.as_ref() {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            return ToolOutcome::Canceled(crate::engine::INTERRUPTED_MESSAGE.to_string());
         }
         Err(_) => {
             return ToolOutcome::Error("Failed to request user choice".to_string());

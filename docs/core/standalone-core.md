@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-11-24
+last_reviewed: 2026-11-29
 ---
 
 # 规格：Standalone Core（Rust）
@@ -343,9 +343,9 @@ Linux 两份均取 `unknown-linux-musl` 静态链接目标。
 - Core 实现 core 侧：发 `CoreEvent` 与 `CoreRequest`，收 `UiEvent`，
   回 `CoreRequestResultMap` 的结果。
 - 用户消息进入 core 的唯一入口是 `UiEvent.userMessageSubmitted`；宿主不直接调用会话引擎。
-- 工具权限按会话的 agentMode 加工：`manual` 保持工具自身判定（只读直接放行、写操作询问）、
-  `risk` 危险操作仍询问而普通操作放行、`auto` 把询问放行——但 `AskUserQuestion` 在 `auto`
-  下直接拒绝（提问框不可用，拒绝文案由权限对照表锁定）。危险操作口径（破坏性命令 / Bash detach 逃生）见 [bash-detach.md 第 2 节](../features/bash-detach.md#2-功能需求)。
+- 工具权限按**该次工具调用时刻**的会话 agentMode 加工（不在查询开始时取快照）：`manual` 保持工具自身
+  判定、`risk` 危险操作仍询问而普通操作放行、`auto` 把询问放行——但 `AskUserQuestion` 在 `auto`
+  下直接拒绝；取消语义见 [ask-user-question.md FR-003](../features/ask-user-question.md#fr-003逐页选择框)，危险操作口径见 [bash-detach.md 第 2 节](../features/bash-detach.md#2-功能需求)。
   `ask` 表示「需要弹确认框」，由 Core 再发一次 `CoreRequest.userChoice` 取用户选择；
   权限结果的语义是「保持询问」而不是「拒绝」。
 - 载荷字段名与 TypeScript 类型逐项一致（`camelCase` 原样）。

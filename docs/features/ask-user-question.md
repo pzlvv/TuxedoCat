@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-10-25
+last_reviewed: 2026-11-29
 ---
 
 # 规格：AskUserQuestion 逐题提问
@@ -32,6 +32,10 @@ last_reviewed: 2026-10-25
 - 场景 5：非法入参
   - **AC-9**（FR-006）：GIVEN `questions` 为空数组 WHEN 执行该工具 THEN 产出 `InputValidationError`，不弹选择框、不标记会话 waiting。
   - **AC-10**（FR-006）：GIVEN 两个问题的 `id` 相同 WHEN 执行该工具 THEN 产出 `InputValidationError`。
+- 场景 6：询问模式与取消
+  - **AC-14**（FR-007）：GIVEN 会话询问模式为 `auto`（从不） WHEN 模型调用 `AskUserQuestion` THEN 不弹选择框，工具结果回传「auto 模式不可用、请自行决策」的拒绝文案，本轮继续交回模型。
+  - **AC-15**（FR-007）：GIVEN 查询进行中用户把询问模式切到 `auto` WHEN 模型随后调用 `AskUserQuestion` THEN 权限按切换后的值判定，走 AC-14 的拒绝路径。
+  - **AC-16**（FR-003）：GIVEN 用户在逐页提问中点了取消或按 Esc WHEN 宿主回传取消 THEN 工具结果为已取消（`is_canceled: true`），本轮以 `*User Interrupted*` 收尾且不再回到模型，不产出部分答案。
 
 ## 功能需求
 
@@ -67,7 +71,10 @@ schema 完整写出 `questions` 与 `options` 的元素形状、`minItems` / `ma
 `question` 与选项；`multi_select: true` 用多选控件，其余为单选。多问题时提供
 「上一页」「下一页」与进度（如 `1/3`），最后一页显示「提交」；单问题只显示该页与
 「提交」，不显示导航。逐页选择框与权限确认框都提供「取消」入口（Esc 等效）：
-取消即放弃这次请求，不产出部分答案（specs/050 FR-004）。
+取消即放弃这次请求，不产出部分答案。**提问的取消按中断收尾**——工具结果是
+`Command was interrupted` 且 `is_canceled: true`，本轮收尾上报 `*User Interrupted*`，
+不再回到模型；**权限确认的取消仍按拒绝收尾**（`is_canceled: false`，本轮终止），
+两者共用取消入口但语义分开（[docs/core/standalone-core.md 第 4 节](../core/standalone-core.md#4-契约)）。
 
 ### FR-004：其他项与输入框
 
@@ -93,6 +100,18 @@ checkbox 置灰，普通选项全部置灰——已勾选保持勾选、未勾�
 - 同一问题内的 option `label` 必须唯一。
 - 未知字段（顶层与元素级）报 `unrecognized_keys`。
 - 校验失败只产出 `InputValidationError` 工具结果，不弹选择框、不标记会话 waiting。
+
+### FR-007：询问模式与可用性
+
+工具权限按**该次调用时刻**的会话 `agentMode` 加工，不在查询开始时取快照：
+查询进行中切换询问模式，随后发出的工具调用立刻按新值判定。
+
+- `manual` / `risk`：`AskUserQuestion` 自身判定为放行，照常弹提问框。
+- `auto`（从不）：`AskUserQuestion` 直接拒绝——不弹提问框、不标记会话 waiting，
+  一条 `error` 状态的工具结果回传固定文案
+  `AskUserQuestion is unavailable in Auto mode. Please analyze the situation and make a reasonable decision on your own.`，
+  本轮继续交回模型自行决策。拒绝文案与权限对照表逐字一致
+  （[docs/core/standalone-core.md 第 4 节](../core/standalone-core.md#4-契约)）。
 
 ## 行为规格
 
@@ -132,11 +151,13 @@ checkbox 置灰，普通选项全部置灰——已勾选保持勾选、未勾�
 | `options` 超过 9 项 | `InputValidationError` |
 | `options` 元素缺 `label` 或 `label` 重复 | `InputValidationError` |
 | 未知字段 | `InputValidationError`（`unrecognized_keys`） |
-| 用户关闭会话 / 视图销毁 | 挂起的请求被拒绝，工具产出错误；不残留 waiting |
+| 用户关闭会话 / 视图销毁 | 挂起的请求被宿主拒答，`AskUserQuestion` 按中断收尾、本轮终止；不残留 waiting |
 | 回复超时（`llm.userChoiceTimeoutSeconds`，缺省 1800 秒） | core 发 `userChoiceCanceled` 宣告作废并收框；工具产出点明超时的错误，不产出部分答案；本轮继续（specs/050 FR-006） |
-| 会话被 abort 而提问在途 | core 主动打断等待并宣告作废（`reason: 'aborted'`），工具按取消收尾，不残留 waiting（specs/050 FR-001） |
+| 会话被 abort 而提问在途 | core 主动打断等待并宣告作废（`reason: 'aborted'`），工具按中断收尾（`is_canceled: true` + `*User Interrupted*`），不残留 waiting（specs/050 FR-001） |
 | 发起工具已收尾（成功或失败） | webview 按 `toolUseId` 收回该次提问的选择框，不再等用户（specs/050 FR-003） |
-| 用户点取消 / 按 Esc | 一次性收起并恢复主输入框；宿主以「请求得到否定答复」回给 core，工具按失败收敛且不产出部分答案（specs/050 FR-004） |
+| 用户点取消 / 按 Esc（提问） | 一次性收起并恢复主输入框；宿主以取消回给 core，工具结果 `is_canceled: true`、本轮以 `*User Interrupted*` 收尾且不再回到模型，不产出部分答案（FR-003 / AC-16） |
+| 用户点取消 / 按 Esc（权限确认） | 一次性收起并恢复主输入框；按拒绝收敛（`is_canceled: false`，本轮终止），与提问取消的中断口径区分（FR-003） |
+| 询问模式为 `auto`（从不）时调用 | 权限层直接拒绝：不弹提问框、不标记 waiting，工具结果回传自行决策文案，本轮继续（FR-007 / AC-14） |
 | 全部问题都跳过 | 合法回复：每条 `selected: []`，工具正常返回 |
 
 ## 非目标
@@ -156,9 +177,10 @@ checkbox 置灰，普通选项全部置灰——已勾选保持勾选、未勾�
 - [docs/hosts/webview-ui.md](../hosts/webview-ui.md) [第 9 节 生命周期：dropSession](../hosts/webview-ui.md#9-生命周期dropsession)：
   `AskUserQuestion` 的回复形状。
 - [docs/core/standalone-core.md](../core/standalone-core.md) [第 4 节 契约](../core/standalone-core.md#4-契约)：
-  `userChoice` 契约。
+  `userChoice` 契约与 `AskUserQuestion` 在 `auto` 下的拒绝口径（按工具调用时刻的
+  `agentMode` 判定）。
 - [docs/features/user-stories/messages.md](user-stories/messages.md) [EP-4 权限与用户确认](user-stories/messages.md#ep-4-权限与用户确认)：
-  新增 US-58。
+  US-58 的验收标准补取消提问按中断收尾。
 
 ## 追溯矩阵
 
@@ -166,7 +188,8 @@ checkbox 置灰，普通选项全部置灰——已勾选保持勾选、未勾�
 | --- | --- | --- | --- |
 | FR-001 | `core-rs/src/tools.rs` 的 `definitions()`、`core-rs/src/tool_input.rs` 的 `check_questions` | `core-rs/src/tools_tests.rs`、`core-rs/fixtures/toolInputValidation.json` | 自动 |
 | FR-002 | `src/shared/UserChoiceQueue.ts`、`src/host/ui/webviewMessageHandler.ts` | `src/test/userChoiceDelivery.test.ts`、`src/test/userChoiceQueue.test.ts` | 自动 |
-| FR-003 | `src/webview/QuestionOverlay.tsx` | 无自动覆盖 + 现有 webview 无渲染单测车道 | 无自动覆盖 + 渲染层 |
-| FR-004 | `src/webview/QuestionOverlay.tsx` | 无自动覆盖 + 同上 | 无自动覆盖 + 渲染层 |
+| FR-003 | `src/webview/QuestionOverlay.tsx`、`core-rs/src/tools.rs` 的 `run_ask_user_question`、`core-rs/src/engine.rs` 的 `waiting_request` | `core-rs/src/engine_tests.rs` 的 `user_cancel_of_ask_user_question_interrupts_the_round`、`core-rs/src/tools_tests.rs` 的 `ask_user_question_cancel_marks_the_session_cancel_and_returns_canceled`、`e2e/webview/userChoiceCancellation.spec.ts` | 自动 |
+| FR-004 | `src/webview/QuestionOverlay.tsx` | 无自动覆盖 + 现有 webview 无渲染单测车道 | 无自动覆盖 + 渲染层 |
 | FR-005 | `core-rs/src/tools.rs` 的 `run_ask_user_question` | `core-rs/src/tools_tests.rs` | 自动 |
 | FR-006 | `core-rs/src/tool_input.rs` | `core-rs/src/tools_tests.rs`、`core-rs/src/engine_tests.rs` | 自动 |
+| FR-007 | `core-rs/src/permission.rs` 的 `resolve_tool_permission`、`core-rs/src/engine.rs` 的 `run_query_loop` | `core-rs/src/permission_tests.rs` 的 `ask_user_question_denied_in_auto_mode`、`core-rs/src/engine_tests.rs` 的 `ask_user_question_is_denied_in_auto_mode` 与 `ask_user_question_follows_the_agent_mode_at_call_time` | 自动 |

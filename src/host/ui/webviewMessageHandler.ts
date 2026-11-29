@@ -1614,7 +1614,8 @@ export class WebviewMessageHandler {
     this.userChoiceManager.pendingUserChoices.delete(message.choiceId);
 
     // 用户主动取消（specs/050 FR-004）：按「请求得到否定答复」收敛，不产出部分答案。
-    // 权限确认视为拒绝；AskUserQuestion 视为工具失败。
+    // 权限确认视为拒绝；AskUserQuestion 由 core 按中断收尾
+    // （docs/features/ask-user-question.md FR-003）。
     if (message.canceled === true) {
       const reason = new Error('User canceled the choice');
       userChoiceQueue.cancel(pending.choiceRequestId, reason);
