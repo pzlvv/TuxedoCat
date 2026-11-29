@@ -30,6 +30,7 @@ import {
   TITLEBAR_SUBMENU_WIDTH,
   type TitlebarMenuNode,
 } from './titlebarMenuHtml.js';
+import { assertMenuSeparators } from './menuSeparators.js';
 import { ElectronUIHost } from './ElectronUIHost.js';
 import { ElectronSpinDesign } from './ElectronSpinDesign.js';
 import { showStyledMessageBox } from './styledMessageBox.js';
@@ -1549,7 +1550,7 @@ function trayTooltip(status: TrayStatus): string {
  * `onHostLocaleChanged` 订阅重建（见 main 的接线），不能只在创建时定一次。
  */
 function buildTrayMenu(): Electron.Menu {
-  return Menu.buildFromTemplate([
+  const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: tt(`显示 ${PRODUCT_NAME}`, `Show ${PRODUCT_NAME}`),
       click: () => showMainWindowFromTray(),
@@ -1559,7 +1560,10 @@ function buildTrayMenu(): Electron.Menu {
       label: tt('退出', 'Quit'),
       click: () => app.quit(),
     },
-  ]);
+  ];
+  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  assertMenuSeparators(template, '托盘菜单');
+  return Menu.buildFromTemplate(template);
 }
 
 /** 按当前宿主语言刷新托盘提示与右键菜单（语言变化时调用） */
@@ -3151,11 +3155,22 @@ function setupMenu(): void {
   }
   titlebarMenuActions = actions;
   titlebarMenuAccelerators = accelerators;
-  titlebarMenuSections = sections.map((section) => ({
+  const titlebarSections: TitlebarMenuSection[] = sections.map((section) => ({
     id: section.id,
     label: section.label,
     items: toTitlebarMenuNodes(section.items),
   }));
+
+  // 分隔线守护（electron/menuSeparators.ts）：原生菜单按定义渲染，自绘菜单还会丢掉没有
+  // id 的条目，同一份定义在两条路上各自可能出「头线 / 尾线 / 重复线」——挂载前两处都
+  // 体检，违例直接抛错（装配写错就在开发期炸，不静默渲染坏菜单）
+  for (const section of sections) {
+    assertMenuSeparators(section.items, `菜单 #${section.id}（原生）`);
+  }
+  for (const section of titlebarSections) {
+    assertMenuSeparators(section.items, `菜单 #${section.id}（自绘）`);
+  }
+  titlebarMenuSections = titlebarSections;
 
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
@@ -3401,7 +3416,7 @@ function popupWorkspaceMenu(): void {
         label: refDisplay(ref),
         click: () => { addWorkspaceRefs([ref]); },
       }));
-  const menu = Menu.buildFromTemplate([
+  const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: tt('打开本地工作区...', 'Open Local Workspace...'),
       click: () => { void openWorkspaceDialog(); },
@@ -3415,7 +3430,10 @@ function popupWorkspaceMenu(): void {
       label: tt('打开最近的工作区', 'Open Recent Workspace'),
       submenu: recentItems,
     },
-  ]);
+  ];
+  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  assertMenuSeparators(template, '标题栏加号菜单');
+  const menu = Menu.buildFromTemplate(template);
   menu.popup({ window: mainWindow, callback: clearTitlebarHover });
 }
 
@@ -3510,7 +3528,7 @@ async function closeAllIdleConversations(): Promise<void> {
  */
 function popupTabContextMenu(ref: WorkspaceRef): void {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const menu = Menu.buildFromTemplate([
+  const template: Electron.MenuItemConstructorOptions[] = [
     {
       label: tt('关闭', 'Close'),
       click: () => { void closeWorkspace(refKey(ref)); },
@@ -3575,7 +3593,10 @@ function popupTabContextMenu(ref: WorkspaceRef): void {
           accelerator: readShortcutValueSync('openTerminal'),
           click: () => { openRemoteTerminalFor(ref); },
         },
-  ]);
+  ];
+  // 分隔线守护（口径同 setupMenu，见 electron/menuSeparators.ts）
+  assertMenuSeparators(template, '标签页右键菜单');
+  const menu = Menu.buildFromTemplate(template);
   // 右键菜单关闭后同样丢掉标签页残留的 hover 高亮（与加号菜单同一处理）
   menu.popup({ window: mainWindow, callback: clearTitlebarHover });
 }
