@@ -10629,3 +10629,187 @@ fn user_choice_timeout_cancels_the_request_and_keeps_the_turn_going() {
 
     crate::settings::reset_settings_snapshot();
 }
+
+#[test]
+fn ask_user_question_is_denied_in_auto_mode() {
+    // FR-007 / AC-14：auto（从不）下直接拒绝，不弹提问框；拒绝文案交回模型自行决策。
+    let sandbox = Sandbox::new("engine-ask-auto-denied");
+    let llm = FakeLlm::start(|index, _| {
+        if index == 0 {
+            openai_tool_sse(
+                "call_1",
+                "AskUserQuestion",
+                r#"{"questions":[{"id":"q","question":"选哪个？","options":[{"label":"A"},{"label":"B"}]}]}"#,
+            )
+        } else {
+            openai_text_sse(&["自行决定"])
+        }
+    });
+    prepare(&sandbox, &llm.base_url, "auto");
+
+    let harness = EngineHarness::start(|_request| Some(json!({})));
+    submit(&harness, "s1", "问个问题", "u-1");
+    assert!(harness.wait_query_end());
+
+    assert!(
+        harness.sink.requests_of("userChoice").is_empty(),
+        "auto 模式不应弹提问框"
+    );
+    let result = harness.sink.event_of("toolResult").expect("toolResult");
+    assert_eq!(result["status"], "error");
+    assert!(
+        result["output"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Auto mode"),
+        "拒绝文案应提示模型自行决策: {}",
+        result["output"]
+    );
+    assert_eq!(
+        harness.sink.events_of("aiBegin").len(),
+        2,
+        "拒绝后仍回到 LLM 收尾"
+    );
+}
+
+#[test]
+fn ask_user_question_follows_the_agent_mode_at_call_time() {
+    // L2 变更：询问模式不是轮次开始时的快照——查询进行中切到「从不」后，随后这次
+    // AskUserQuestion 必须立刻按新值拒绝（不弹提问框），并回传自行决策提示
+    // （docs/features/ask-user-question.md FR-007 / AC-14）。
+    let sandbox = Sandbox::new("engine-agent-mode-at-call-time");
+    let llm = FakeLlm::start(|index, _| match index {
+        0 => openai_tool_sse(
+            "call_bash",
+            "Bash",
+            r#"{"command":"touch marker.txt", "description": "test command"}"#,
+        ),
+        1 => openai_tool_sse(
+            "call_ask",
+            "AskUserQuestion",
+            r#"{"questions":[{"id":"q","question":"选哪个？","options":[{"label":"A"},{"label":"B"}]}]}"#,
+        ),
+        _ => openai_text_sse(&["自行决定"]),
+    });
+    prepare(&sandbox, &llm.base_url, "manual");
+
+    let slot: Arc<std::sync::Mutex<Option<Arc<Core>>>> = Arc::new(std::sync::Mutex::new(None));
+    let responder_slot = Arc::clone(&slot);
+    let harness = EngineHarness::start(move |request| match request["type"].as_str().unwrap() {
+        "toolPermissionRequested" => Some(request["permResult"].clone()),
+        "userChoice" => {
+            // 用户在这轮查询进行中把询问模式切到「从不」：权限判定必须立刻读新值。
+            if request["options"]["toolName"] == "Bash" {
+                if let Some(core) = responder_slot.lock().unwrap().as_ref() {
+                    core.on_session_config_changed(
+                        "s1",
+                        &json!({ "key": "agentMode", "value": "auto" }),
+                    );
+                }
+                Some(json!({ "index": 0 }))
+            } else {
+                panic!("切到「从不」后不应再弹提问框");
+            }
+        }
+        _ => Some(json!({})),
+    });
+    *slot.lock().unwrap() = Some(Arc::clone(&harness.core));
+
+    submit(&harness, "s1", "跑一下", "u-1");
+    assert!(harness.wait_query_end());
+
+    // 提问框只弹过一次（Bash 的权限确认），AskUserQuestion 没有 userChoice
+    let choices = harness.sink.requests_of("userChoice");
+    assert_eq!(choices.len(), 1, "只有 Bash 的确认框：{choices:?}");
+    assert_eq!(choices[0]["options"]["toolName"], "Bash");
+
+    // 拒绝文案进 tool_result，模型据此自行决策；本轮继续回到 LLM
+    let ask_result = harness
+        .sink
+        .events_of("toolResult")
+        .into_iter()
+        .find(|event| event["toolUseId"] == "call_ask")
+        .expect("AskUserQuestion toolResult");
+    assert_eq!(ask_result["status"], "error");
+    assert!(
+        ask_result["output"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Auto mode"),
+        "拒绝文案应提示模型自行决策: {}",
+        ask_result["output"]
+    );
+    // 权限载荷里的 agentMode 也是切换后的值（与判定同源）
+    let ask_permission = harness
+        .sink
+        .requests_of("toolPermissionRequested")
+        .into_iter()
+        .find(|request| request["toolUseId"] == "call_ask")
+        .expect("AskUserQuestion permission request");
+    assert_eq!(ask_permission["agentMode"], "auto");
+    assert_eq!(ask_permission["permResult"]["behavior"], "deny");
+    assert_eq!(
+        harness.sink.events_of("aiBegin").len(),
+        3,
+        "拒绝后仍回到 LLM 收尾"
+    );
+}
+
+#[test]
+fn user_cancel_of_ask_user_question_interrupts_the_round() {
+    // L2 变更：用户点取消 / Esc 收起提问框 → AskUserQuestion 按中断收尾：
+    // tool_result 的 is_canceled 为真、不再回 LLM，并上报 *User Interrupted*；
+    // 不产出部分答案（修复前会以 {"answers":[]} 成功收尾并继续下一轮）。
+    let sandbox = Sandbox::new("engine-user-cancel-question");
+    let llm = FakeLlm::start(|index, _| {
+        if index == 0 {
+            openai_tool_sse(
+                "call_1",
+                "AskUserQuestion",
+                r#"{"questions":[{"id":"q","question":"选哪个？","options":[{"label":"A"},{"label":"B"}]}]}"#,
+            )
+        } else {
+            openai_text_sse(&["不该被调用"])
+        }
+    });
+    prepare(&sandbox, &llm.base_url, "manual");
+
+    // 宿主以 ok:false 拒答提问（webview 的取消按钮 / Esc 走同一条应答路径）
+    let harness = EngineHarness::start(|request| match request["type"].as_str().unwrap() {
+        "toolPermissionRequested" => Some(request["permResult"].clone()),
+        "userChoice" => None,
+        _ => Some(json!({})),
+    });
+    submit(&harness, "s1", "问个问题", "u-1");
+    assert!(harness.wait_query_end());
+
+    let result = harness.sink.event_of("toolResult").expect("toolResult");
+    assert_eq!(result["status"], "error");
+    assert_eq!(result["output"], "Command was interrupted");
+    assert_eq!(
+        harness.sink.events_of("aiBegin").len(),
+        1,
+        "取消后不应再发起 LLM 请求"
+    );
+    let interrupted = harness.sink.events_of("message").iter().any(|event| {
+        event["data"]["role"] == "system" && event["data"]["content"] == "*User Interrupted*"
+    });
+    assert!(interrupted, "应当上报 *User Interrupted* 系统消息");
+
+    // 落盘 tool_result：is_canceled=true，且没有任何「答案」形状
+    let messages = crate::history::load_messages("s1", &sandbox.workspace.to_string_lossy());
+    let block = messages
+        .iter()
+        .find_map(|message| {
+            let content = message.get("message")?.get("content")?.as_array()?;
+            content
+                .iter()
+                .find(|block| block.get("tool_use_id").and_then(Value::as_str) == Some("call_1"))
+                .cloned()
+        })
+        .expect("应当落盘 tool_result");
+    assert_eq!(block["type"], "tool_result");
+    assert_eq!(block["is_canceled"], true);
+    assert_eq!(block["exit_code"], -1);
+    assert_eq!(block["content"], "Command was interrupted");
+}

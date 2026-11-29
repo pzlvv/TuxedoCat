@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-10-20
+last_reviewed: 2026-11-29
 ---
 
 # 用户故事分册：消息呈现与确认
@@ -117,6 +117,8 @@ last_reviewed: 2026-10-20
 5. 提交后宿主收到 `respondUserChoice`（choiceId + answers），answers 按 `id` 回传每题的
    `selected` / `custom`；未作答的题按 `selected: []`、无 `custom` 处理。
 6. 进度条上已答页为蓝色、已跳过页为黄色、当前页未作答保持灰色。
+7. 取消提问是中断本轮：未提交的草稿不落盘，工具结果标记为已取消，时间线末位显示
+   `*User Interrupted*`，本轮不再把 tool_result 交回模型继续生成。
 
 ## EP-11 通知与国际化
 

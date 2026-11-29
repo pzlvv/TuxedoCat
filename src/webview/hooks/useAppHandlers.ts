@@ -748,7 +748,8 @@ export function useAppHandlers(props: UseAppHandlersProps): UseAppHandlersReturn
    * 用户主动放弃这次选择（specs/050 FR-004）。
    *
    * 与提交走同一条清理路径，区别是给宿主发 `canceled` 而不是答案：宿主以「请求得到
-   * 否定答复」收敛（权限确认按拒绝、AskUserQuestion 按工具失败，且不产出部分答案）。
+   * 否定答复」收敛（权限确认按拒绝、AskUserQuestion 按中断收尾，且不产出部分答案；
+   * `docs/features/ask-user-question.md` FR-003）。
    */
   const handleUserChoiceCancel = useCallback(() => {
     const currentRequest = props.userChoiceRequestRef.current;

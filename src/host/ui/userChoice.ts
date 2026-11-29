@@ -272,8 +272,10 @@ export class UserChoiceManager {
           emitUserChoicePending(sessionID, false);
           resolve(value);
         },
-        // 作废（超时 / abort / 用户取消）走 reject：等待方按失败收敛，
-        // 不能当成「用户答了」。waiting 的解除由 Core 的作废宣告负责，这里不重复发。
+        // 作废（超时 / abort / 用户取消）走 reject：等待方按取消 / 失败收敛，
+        // 不能当成「用户答了」（提问取消在 Core 侧按中断收尾，
+        // docs/features/ask-user-question.md FR-003）。waiting 的解除由 Core 的
+        // 作废宣告负责，这里不重复发。
         reject: (reason: unknown) => {
           this.closePreview();
           reject(reason);

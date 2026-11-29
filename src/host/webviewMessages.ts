@@ -1071,7 +1071,8 @@ export type WebviewToHostMessage = (
    * 用户主动取消这次选择（specs/050 FR-004）。
    *
    * `true` 时 `index` / `reply` / `answers` 一律忽略：宿主以「请求得到否定答复」收敛，
-   * 权限确认视为拒绝、`AskUserQuestion` 视为工具失败且不产出部分答案。
+   * 权限确认视为拒绝、`AskUserQuestion` 按中断收尾且不产出部分答案
+   * （`docs/features/ask-user-question.md` FR-003）。
    * 与 `choiceId` 找不到对应 pending 时的处理一致（作废后取消是 no-op）。
    */
   canceled?: boolean;
