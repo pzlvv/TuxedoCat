@@ -44,6 +44,15 @@ export interface FakeHostInitOptions {
  * 按宿主能力生成注入脚本。默认形态（FAKE_HOST_INIT）是 VS Code 单视图；
  * Electron 浮窗（多视图 + 列表在顶栏，顶栏多出「关闭」按钮）等非默认形态
  * 用例传入对应能力。
+ *
+ * 返回的字符串本身**就是要注入页面的脚本**：往里写注释等于把注释发进浏览器，
+ * 而且注释里出现反引号会终结外层模板串（整条 e2e 直接编译失败）。长说明写在本函数的
+ * JSDoc 里，模板串内只留一行一句的短注释。
+ *
+ * `window.logoUri` 必须是**路径形态**（与 Electron preload 注入的 './logo1.png' 一致）：
+ * webview 侧靠「截出它的目录再拼文件名」定位同目录资源（空态背景图、thinking 帧动画的
+ * sprite，见 `src/webview/webviewEnv.ts` 的 `assetUri`）。注入 data URL 会让目录截出垃圾，
+ * 那些资源在 e2e 里全部加载失败，而失败表现为「画面空白」而不是报错。
  */
 export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions = {}): string {
   return `
@@ -53,11 +62,12 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
   window.__initialTheme = 'dark';
   window.__uiLocale = 'zh';
   window.__uiFontSize = 'medium';
+  // thinking 动画风格：与宿主默认值同值（SettingsStore.DEFAULT_UI_THINKING_ANIMATION）；
+  // 用例可通过 setUiThinkingAnimationForTest 改它，验证「首帧即正确」这条注入路径
+  window.__uiThinkingAnimation = 'frames';
   window.__hasWorkspace = true;
   window.__highlightLanguages = [];
-  window.logoUri = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#555"/></svg>'
-  );
+  window.logoUri = './logo1.png';
 
   const state = {
     // conversationsData / sessionRuntimeStates / conversationSpacesData 的应答数据（测试可改写）
@@ -68,6 +78,8 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     turn: { thinking: '', text: '', chunkDelayMs: 40, usage: null },
     // 界面语言（saveLLMConfig 后更新并随 llmConfigSaved 回传，驱动 US-41 立即生效）
     language: 'zh',
+    // thinking 动画风格（同上口径：保存后更新并回传，驱动 specs/062 的「保存即生效」）
+    thinkingAnimation: 'frames',
     // expandCompact 的应答数据：完整展开序列 + 每代起始下标（压缩历史逐层展开场景）
     expandedMessages: [],
     expandedGenerationStarts: [],
@@ -526,6 +538,9 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           ...state.settingsDefaults,
           language: 'zh',
           fontSize: 'medium',
+          // thinking 动画风格：读 state（初值与宿主 SettingsStore 的默认值同值），
+          // 保存后重开面板要拿到保存值，不能恒返回 'frames'
+          thinkingAnimation: state.thinkingAnimation,
           providerConfigured: true,
         });
         break;
@@ -534,6 +549,10 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         // 并在默认值与当前对话不一致时弹「是否应用到当前对话」对话框。
         const before = { ...state.settingsDefaults };
         if (typeof msg.language === 'string') state.language = msg.language;
+        // 取值清单外的值不记录也不回传（与真实宿主 llmConfigSave 的白名单同口径）
+        if (msg.thinkingAnimation === 'frames' || msg.thinkingAnimation === 'text') {
+          state.thinkingAnimation = msg.thinkingAnimation;
+        }
         if (typeof msg.thinkingEffort === 'string') state.settingsDefaults.thinkingMode = msg.thinkingEffort;
         if (typeof msg.defaultAgentMode === 'string') state.settingsDefaults.agentMode = msg.defaultAgentMode;
         if (typeof msg.webSearch === 'boolean') state.settingsDefaults.webSearch = msg.webSearch;
@@ -582,6 +601,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           currentProviderDefaultModel: next.model,
           currentProviderDefaultModelChanged: next.model !== before.model,
           language: state.language,
+          thinkingAnimation: state.thinkingAnimation,
           ...mcpFacts,
           activeProvider: next.provider,
           closeAfterSave: !!msg.closeAfterSave,
@@ -627,6 +647,9 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           webSearch: false,
           language: 'zh',
           fontSize: 'medium',
+          // thinking 动画风格：读 state（初值与宿主 SettingsStore 的默认值同值），
+          // 保存后重开面板要拿到保存值，不能恒返回 'frames'
+          thinkingAnimation: state.thinkingAnimation,
           // 设置面板「默认配置」编辑的是全局默认启用列表
           mcpServers: mcpInfo(state.mcpDefaults),
         });

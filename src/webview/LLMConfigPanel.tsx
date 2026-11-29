@@ -10,6 +10,9 @@ import type { Colors, ThinkingMode, AgentMode } from './types';
 import type { McpServerInfo } from '../shared/webviewTypes';
 import { t } from './i18n';
 import { uiFontSizePx, type UiFontSize } from './fontSize';
+import type { UiThinkingAnimation } from './thinkingAnimationStyle';
+import { ThinkingAnimation } from './ThinkingAnimation';
+import { ThinkingFrames } from './ThinkingFrames';
 import { Icon } from './Icon';
 
 /** 一个模型的草稿（模型名 + 该模型使用的 API 协议 + 多模态开关 + 限值显式值） */
@@ -72,6 +75,8 @@ interface LLMConfigPanelProps {
   initialLanguage: 'auto' | 'zh' | 'en';
   /** 已保存的界面字号档位（medium | large | xlarge） */
   initialFontSize: UiFontSize;
+  /** 已保存的 thinking 动画风格（frames | text）；specs/062 FR-001 */
+  initialThinkingAnimation: UiThinkingAnimation;
   /** 已保存的 Provider 列表（settings.json 的 llm.providers，apiType 在 modelConfigs 里） */
   initialProviders: Array<{
     key: string;
@@ -474,6 +479,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   initialApiKey,
   initialLanguage,
   initialFontSize,
+  initialThinkingAnimation,
   initialProviders,
   initialActiveProvider,
   initialMcpServers,
@@ -537,6 +543,8 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   const [language, setLanguage] = useState<'auto' | 'zh' | 'en'>(initialLanguage);
   /** 界面字号档位（保存时写回全局 settings.json 的 uiFontSize） */
   const [fontSize, setFontSize] = useState<UiFontSize>(initialFontSize);
+  /** thinking 动画风格草稿（specs/062 FR-001 / FR-005：只有保存才生效，取消即丢弃） */
+  const [thinkingAnimation, setThinkingAnimation] = useState<UiThinkingAnimation>(initialThinkingAnimation);
   /** MCP 默认启用草稿（保存时把勾选项写回全局 settings.json 的 mcp.enabled） */
   const [mcpServers, setMcpServers] = useState<McpServerInfo[]>(initialMcpServers);
   const [apiKeyError, setApiKeyError] = useState<string | null>(null);
@@ -661,7 +669,8 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     thinkingEffort !== initialThinkingEffort ||
     defaultAgentMode !== initialDefaultAgentMode ||
     language !== initialLanguage ||
-    fontSize !== initialFontSize;
+    fontSize !== initialFontSize ||
+    thinkingAnimation !== initialThinkingAnimation;
 
   const updateProvider = (id: string, patch: Partial<ProviderDraft>) => {
     setProviders((prev) => prev.map((p) => (p.id === id ? { ...p, ...patch } : p)));
@@ -1008,6 +1017,10 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
     }
     if (fontSize !== initialFontSize) {
       presetPayload.fontSize = fontSize;
+    }
+    // thinking 动画风格：只在改动时上送（与字号同口径，避免每次保存都回写 settings.json）
+    if (thinkingAnimation !== initialThinkingAnimation) {
+      presetPayload.thinkingAnimation = thinkingAnimation;
     }
     // MCP 默认启用列表：只在用户实际改动过时才发送，避免每次保存都覆盖
     const enabledNamesKey = (list: McpServerInfo[]): string =>
@@ -2033,6 +2046,47 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
             />
             <div className="ui-fs-11 mt-1" style={{ color: colors.textSystem }}>
               {t('llmConfig.fontSizeHint')}
+            </div>
+          </div>
+
+          {/* thinking 动画风格（specs/062-thinking-animation-style）*/}
+          <div className="mt-4">
+            <label
+              className="block ui-fs-12 font-medium mb-1.5"
+              style={{ color: colors.textSystem }}
+            >
+              {t('llmConfig.thinkingAnimationLabel')}
+            </label>
+            <SegmentControl
+              segments={[
+                { key: 'frames' as const, label: t('llmConfig.thinkingAnimationFrames') },
+                { key: 'text' as const, label: t('llmConfig.thinkingAnimationText') },
+              ]}
+              value={thinkingAnimation}
+              onChange={setThinkingAnimation}
+              colors={colors}
+            />
+            {/* 预览两格都用**真组件**渲染（FR-004：同一份画法，不在面板里重画一份）：
+                帧动画走 ThinkingFrames 的流内居中形态，文字动画沿用消息区那层
+                .thinking-animation-wrapper，字号同为 uiFontSizePx(13)。
+                整块 aria-hidden：ThinkingFrames 带 role="img" + aria-label="正在思考"
+                ——那是消息区用来报状态的，放进面板会被读屏念成「正在思考」，而面板里
+                没有任何思考在进行（AC-9）。祖先上的 aria-hidden 会带走整棵子树，
+                所以不需要给组件加「预览专用」标签入参。 */}
+            {/* 预览不带说明文字：两格就是两种画法本身，再写「帧动画预览 / 文字动画预览」
+                只是把已经画在眼前的东西复述一遍。 */}
+            <div className="thinking-preview" aria-hidden="true">
+              <div className="thinking-preview-cell">
+                <ThinkingFrames placement="centered" hidden={false} isDark={isDark} />
+              </div>
+              <div className="thinking-preview-cell">
+                <div
+                  className="thinking-animation-wrapper"
+                  style={{ color: colors.textSystem, fontSize: uiFontSizePx(13) }}
+                >
+                  <ThinkingAnimation isVisible isDark mode="thinking" />
+                </div>
+              </div>
             </div>
           </div>
         </SectionGroup>

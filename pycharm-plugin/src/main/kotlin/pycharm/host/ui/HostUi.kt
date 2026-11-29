@@ -572,6 +572,7 @@ class HostUi(
             put("webSearch", (llm["webSearch"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() ?: true)
             put("language", settingsStore.readUiLanguage())
             put("fontSize", settingsStore.readUiFontSize())
+            put("thinkingAnimation", settingsStore.readUiThinkingAnimation())
             put("providerConfigured", activeKey.isNotEmpty() && !(provider?.get("apiKey")?.jsonPrimitive?.contentOrNull.isNullOrEmpty()))
         }
     }
@@ -594,6 +595,8 @@ class HostUi(
             put("activeProvider", activeKey)
             put("language", settingsStore.readUiLanguage())
             put("fontSize", settingsStore.readUiFontSize())
+            // thinking 动画风格：面板载荷字段必选，缺它 webview 不打开面板
+            put("thinkingAnimation", settingsStore.readUiThinkingAnimation())
         }
         return message
     }

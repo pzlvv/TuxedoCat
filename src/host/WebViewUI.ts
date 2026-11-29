@@ -46,7 +46,7 @@ import { WebviewMessageHandler, type WebviewRequestContext } from './ui/webviewM
 
 import { pushToolProgress } from './queryActivity.js';
 import { buildConversationLoadedPayload } from './conversationPayload.js';
-import { readUiLanguage, readUiFontSize, requestBalance, requestSpinDesign } from './coreFacts.js';
+import { readUiLanguage, readUiFontSize, readUiThinkingAnimation, requestBalance, requestSpinDesign } from './coreFacts.js';
 import { markCoreReady } from './coreReadiness.js';
 import { isTemporarySessionId } from '../shared/sessionResources.js';
 import {
@@ -1121,6 +1121,7 @@ export class WebViewUI implements WebViewUiPort {
         mcpServers: readMcpServersForDefaults(snapshot, getSettingsStore().getMcpServers()),
         language: readUiLanguage(),
         fontSize: readUiFontSize(),
+        thinkingAnimation: readUiThinkingAnimation(),
       };
     } catch (err) {
       // 读取失败无法判断「是否真的未配置」，也无法给出面板载荷。载荷字段全部必选

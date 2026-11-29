@@ -56,6 +56,9 @@ runTests('webviewFacts', () => {
     { field: 'thinkingEffort', fieldRe: /thinking/i, fallbackRe: /(?:\?\?|\|\|)\s*'(?:off|low|high|max)'/ },
     { field: 'agentMode', fieldRe: /agentmode/i, fallbackRe: /(?:\?\?|\|\|)\s*'(?:manual|risk|auto)'/ },
     { field: 'uiLanguage', fieldRe: /language/i, fallbackRe: /(?:\?\?|\|\|)\s*'(?:auto|zh|en)'/ },
+    // thinking 动画风格（specs/062-thinking-animation-style FR-006）：默认值只在宿主
+    // SettingsStore 一处，webview 侧写 `?? 'frames'` 就是把它抄成第二份
+    { field: 'uiThinkingAnimation', fieldRe: /thinkinganimation/i, fallbackRe: /(?:\?\?|\|\|)\s*'(?:frames|text)'/ },
   ];
   for (const { field, fieldRe, fallbackRe } of literalPatterns) {
     const hits: string[] = [];

@@ -455,6 +455,9 @@ export function missingPanelFields(payload: LlmConfigPanelPayload): string[] {
   if (payload.fontSize !== 'medium' && payload.fontSize !== 'large' && payload.fontSize !== 'xlarge') {
     problems.push('fontSize');
   }
+  if (payload.thinkingAnimation !== 'frames' && payload.thinkingAnimation !== 'text') {
+    problems.push('thinkingAnimation');
+  }
   return problems;
 }
 

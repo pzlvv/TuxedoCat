@@ -66,6 +66,7 @@ class PanelController(private val project: Project) {
             uiLocale = settingsStore.readUiLanguage(),
             ideLocale = java.util.Locale.getDefault().toLanguageTag(),
             uiFontSize = settingsStore.readUiFontSize(),
+            uiThinkingAnimation = settingsStore.readUiThinkingAnimation(),
         )
         val bus = createBus()
         // 编辑器当前文件与选区联动（对齐 VS Code 宿主的 setCurrentFile 推送）；

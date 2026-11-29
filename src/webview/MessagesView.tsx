@@ -6,6 +6,9 @@ import rehypeRaw from 'rehype-raw';
 import rehypeKatex from 'rehype-katex';
 import { Icon } from './Icon';
 import { ThinkingAnimation } from './ThinkingAnimation';
+import { ThinkingFrames } from './ThinkingFrames';
+import { thinkingUsesFrames } from './thinkingFramesParams';
+import { useUiThinkingAnimation, type UiThinkingAnimation } from './thinkingAnimationStyle';
 import { ConversationLoading } from './ConversationLoading';
 import InlineCode from './components/InlineCode';
 import { measureTruncation, releaseTruncation } from './hooks/measureTruncation';
@@ -1784,25 +1787,37 @@ const SegmentTimeline = memo(function SegmentTimeline({
   onExpandToggle?: (isOpen: boolean) => void;
   onBeforePreviewRender?: () => void;
 }) {
+  // thinking 动画风格是全局 UI 事实（宿主注入 + 保存回执），不是本组件的状态：
+  // 订阅它，改了才就地换画法。规格 specs/062-thinking-animation-style/spec.md FR-001 / FR-002。
+  const thinkingAnimation = useUiThinkingAnimation();
   // ── 使用稳定的 ref 缓存 thinkingItem 的 Timeline item 对象 ─────────
   // 核心思路：即使 SegmentTimeline 因为 nonUserMsgs 变化而重新渲染，
   // thinkingItem 的 JSX 元素引用也保持不变，避免 ThinkingAnimation 被卸载/重建。
-  // 仅当 showThinkingAnimation / animationMode / isDark / isLastSegment 中任一
-  // 真正变化时才用 useEffect 重建缓存。
+  // 仅当 showThinkingAnimation / animationMode / isDark / thinkingAnimation / isLastSegment
+  // 中任一真正变化时才用 useEffect 重建缓存——少了 thinkingAnimation 这一项，
+  // 改了风格不会重绘，就是「设置生效了但画面不动」那类缺陷。
   const thinkingItemCacheRef = useRef<{
     isLastSegment: boolean;
     showThinkingAnimation: boolean;
     animationMode: 'thinking' | 'compacting';
     isDark: boolean;
+    thinkingAnimation: UiThinkingAnimation;
     item: any;
   } | null>(null);
 
   const buildThinkingItem = useCallback(() => {
     if (!isLastSegment) return null;
+    // thinking 用帧动画（顶掉涟漪圆点与轮换文案）还是文字动画，由判据一处决定：
+    // `thinkingFramesParams.ts` 的 `thinkingUsesFrames(mode, style)`——compacting 恒用文案，
+    // 其余看用户选的风格。主题不参与判定，但决定用哪一张 sprite（light 黑线 / dark 白线），
+    // 所以 isDark 仍是这里的重建触发条件。
+    const frames = thinkingUsesFrames(animationMode, thinkingAnimation);
     return {
       key: 'thinking-animation',
       color: 'transparent' as const,
-      dot: (
+      dot: frames ? (
+        <ThinkingFrames placement="timeline" hidden={!showThinkingAnimation} isDark={isDark} />
+      ) : (
         <div className="ripple-dot-container msg-timeline-custom-dot" data-hidden={!showThinkingAnimation ? '' : undefined}>
           <div className="ripple-center" style={{
             backgroundColor: isDark ? 'rgba(167, 139, 250, 0.9)' : 'rgba(99, 102, 241, 0.8)',
@@ -1819,12 +1834,14 @@ const SegmentTimeline = memo(function SegmentTimeline({
         </div>
       ),
       children: (
+        // 帧动画挂在 dot 位（绝对定位），行高仍由这个占位撑住：它的 min-height / 负 margin
+        // 是上面那套「隐藏态补到 36px」算式的分母，换成帧动画后不能一起删掉。
         <div className="thinking-animation-wrapper" data-hidden={!showThinkingAnimation ? '' : undefined}>
-          <ThinkingAnimation isVisible={showThinkingAnimation} isDark={isDark} mode={animationMode} />
+          {frames ? null : <ThinkingAnimation isVisible={showThinkingAnimation} isDark={isDark} mode={animationMode} />}
         </div>
       ),
     };
-  }, [isLastSegment, showThinkingAnimation, animationMode, isDark]);
+  }, [isLastSegment, showThinkingAnimation, animationMode, isDark, thinkingAnimation]);
 
   // 校验缓存是否过期，过期则重建
   const cached = thinkingItemCacheRef.current;
@@ -1832,7 +1849,8 @@ const SegmentTimeline = memo(function SegmentTimeline({
     && cached.isLastSegment === isLastSegment
     && cached.showThinkingAnimation === showThinkingAnimation
     && cached.animationMode === animationMode
-    && cached.isDark === isDark;
+    && cached.isDark === isDark
+    && cached.thinkingAnimation === thinkingAnimation;
 
   if (!cacheValid) {
     thinkingItemCacheRef.current = {
@@ -1840,6 +1858,7 @@ const SegmentTimeline = memo(function SegmentTimeline({
       showThinkingAnimation,
       animationMode,
       isDark,
+      thinkingAnimation,
       item: buildThinkingItem(),
     };
   }
@@ -2063,6 +2082,9 @@ const MessagesView = memo(({
   onRewindRequest,
   sessionIdle,
 }: MessagesViewProps) => {
+  // 空态那一处的 thinking 画法与时间线共用同一份事实（specs/062 FR-001）：
+  // 两处都订阅它，才不会出现「时间线换了、空态没换」的分裂。
+  const thinkingAnimation = useUiThinkingAnimation();
 /** 整条时间线最后一个可回退节点的 id（spec 039 AC-6：其后没有可删内容时置灰） */
   const lastTimelineNodeId = React.useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -2796,12 +2818,19 @@ const MessagesView = memo(({
         <div className="empty-state-layer">
           <div className="empty-state-stack">
             {showThinkingAnimation ? (
-              <div
-                className="thinking-animation-wrapper"
-                style={{ color: colors.textSystem, fontSize: uiFontSizePx(13) }}
-              >
-                <ThinkingAnimation isVisible={showThinkingAnimation} isDark={isDark} mode={animationMode} />
-              </div>
+              // thinking 用帧动画顶掉这行轮换文案（判定见 thinkingFramesParams.ts 的
+              // thinkingUsesFrames）；compacting 维持文案。主题只决定用哪一张 sprite。
+              // 横条在流内居中，`.empty-state-entry` 照它的下沿定位——与撤掉文案前同一套关系。
+              thinkingUsesFrames(animationMode, thinkingAnimation) ? (
+                <ThinkingFrames placement="centered" hidden={false} isDark={isDark} />
+              ) : (
+                <div
+                  className="thinking-animation-wrapper"
+                  style={{ color: colors.textSystem, fontSize: uiFontSizePx(13) }}
+                >
+                  <ThinkingAnimation isVisible={showThinkingAnimation} isDark={isDark} mode={animationMode} />
+                </div>
+              )
             ) : (
               <DecorativeLogo src={getPlaceholderLogoUri()} variant="empty" opacity={0.8} />
             )}

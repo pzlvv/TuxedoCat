@@ -90,6 +90,9 @@ test('US-23 旧配置键不带端口：面板可正常保存，键按当前规�
     webSearch: false,
     language: 'zh',
     fontSize: 'medium',
+    // 面板载荷字段全部必选（specs/062 新增 thinkingAnimation）：手拼载荷的用例要一起给，
+    // 缺字段即协议错误、面板不打开——这正是本用例曾经踩到的那条
+    thinkingAnimation: 'frames',
     mcpServers: [],
   });
   await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
@@ -696,4 +699,144 @@ test('US-25 缺失目录很多时列表滚动，按钮固定在滚动区外', as
   const viewport = page.viewportSize();
   expect(dialogWidth).not.toBeNull();
   expect(dialogWidth!).toBeLessThanOrEqual((viewport!.width * 0.8) + 1);
+});
+
+// ── US-80：thinking 动画风格（specs/062-thinking-animation-style）──────────────
+
+test('US-80 thinking 动画风格随保存提交，宿主回传后即时生效', async () => {
+  const { page, host } = handle;
+  await host.send({ type: 'setTheme', theme: 'light' });
+  await openSettings(page);
+  // openSettings 返回的是 h1 的父节点（只盖住 header 行），面板内容区在它外面——
+  // 本文件其余用例都是按页面级定位的，这里跟同一口径
+  // AC-1：默认选中「帧动画」。分段控件没暴露 checked 语义，选中态只有背景色可观察——
+  // 用 harness 色判定，并反向确认另一格不是该色（否则这条断言会恒真）。
+  const framesBtn = page.getByRole('button', { name: '帧动画', exact: true });
+  const textBtn = page.getByRole('button', { name: '文字动画', exact: true });
+  await expect(framesBtn).toHaveCSS('background-color', 'rgb(99, 102, 241)');
+  await expect(textBtn).not.toHaveCSS('background-color', 'rgb(99, 102, 241)');
+
+  // AC-11：什么都没改就保存 → 载荷不带该字段（否则每次保存都回写一次 settings.json）。
+  // 「保存」固定 closeAfterSave=true（`handleSave` 传死），所以保存后面板已关：
+  // 第二次要重开面板，不能再点原来那个按钮。
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await host.waitForSent('saveLLMConfig', 15_000);
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+  const firstSave = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig').at(-1);
+  expect(firstSave?.thinkingAnimation, '未改动时不该上送该字段').toBeUndefined();
+
+  // AC-2：重开改成「文字动画」再保存 → 载荷带该值
+  await openSettings(page);
+  await textBtn.click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect
+    .poll(
+      async () => (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig').length,
+      '第二次保存要落地',
+    )
+    .toBe(2);
+  const saves = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig');
+  expect(saves[1].thinkingAnimation).toBe('text');
+
+  // AC-3：宿主（fakeHost）保存成功后回传 llmConfigSaved，thinking 随之换画法——
+  // 走真实回执而不是手发一条，才测得到「回传即生效」这条链本身
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+
+  const started = await host.waitForSent('startNewConversation');
+  const sessionId = started.sessionId as string;
+  await host.send({ type: 'addMessage', sessionId, role: 'user', content: '让时间线不为空的一条消息' });
+  await host.send({ type: 'showThinkingAnimation', sessionId, show: true });
+  await expect(page.locator('.msg-timeline-item .thinking-frames')).toHaveCount(0);
+  await expect(page.locator('.ripple-dot-container')).toHaveCount(1);
+  await expect(page.locator('.thinking-cursor-wrapper')).toHaveCount(1);
+});
+
+test('US-80 预览两格是真渲染：随主题换素材、都在播、不进读屏顺序', async () => {
+  const { page, host } = handle;
+  await host.send({ type: 'setTheme', theme: 'light' });
+  // openSettings 的返回值只覆盖 header 行，面板内容区在它外面：一律页面级定位
+  await openSettings(page);
+
+  const preview = page.locator('.thinking-preview');
+  // AC-9：整块 aria-hidden——ThinkingFrames 的 aria-label 是「正在思考」，那是消息区用来
+  // 报状态的；面板里没有任何思考在进行，念出来就是谎报。
+  await expect(preview).toHaveAttribute('aria-hidden', 'true');
+  await expect(preview.locator('.thinking-preview-cell')).toHaveCount(2);
+
+  const frames = preview.locator('.thinking-frames');
+  await expect(frames).toHaveCount(1);
+  const read = () => frames.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { bg: cs.backgroundImage, anim: cs.animationName, w: Math.round(el.getBoundingClientRect().width) };
+  });
+  const shot = await read();
+  expect(shot.bg, '浅色主题的预览要取浅色素材').toContain('light_sprite.png');
+  // AC-6/FR-004：预览与消息区是同一份渲染实现 → 同一个显示帧宽（200px）与同两条动画
+  expect(shot.w).toBe(200);
+  expect(shot.anim).toContain('thinking-frames');
+  // 文字动画那一格也是真组件在跑（JS 逐字符扫描 + 光标块），不是画出来的示意图
+  await expect(preview.locator('.thinking-cursor-wrapper')).toHaveCount(1);
+
+  // AC-7：改草稿取值不改变预览的内容与播放状态——选中态只在选项控件上
+  await page.getByRole('button', { name: '文字动画', exact: true }).click();
+  const afterToggle = await read();
+  expect(afterToggle.bg).toBe(shot.bg);
+  expect(afterToggle.anim).toBe(shot.anim);
+
+  // AC-8：主题切换 → 预览跟着换素材（与消息区拿同一张图）
+  await host.send({ type: 'setTheme', theme: 'dark' });
+  await expect.poll(async () => (await read()).bg, '深色主题的预览要取深色素材')
+    .toContain('dark_sprite.png');
+});
+
+test('US-80 只改 thinking 动画风格：计入脏改动，放弃后重开仍是保存前的值', async () => {
+  const { page, host } = handle;
+  await openSettings(page);
+  await page.getByRole('button', { name: '文字动画', exact: true }).click();
+
+  // 这一项漏进 isDirty 的话，关闭不弹确认、用户的选择被静默丢掉
+  await page.locator('button[title="关闭"]').click();
+  await expect(page.getByText('放弃修改？')).toBeVisible();
+  await page.getByRole('button', { name: '放弃修改' }).click();
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+  const saves = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig');
+  expect(saves, '放弃改动不该发出保存').toHaveLength(0);
+
+  // 重开：草稿回到保存前的取值（帧动画仍是选中态）
+  await openSettings(page);
+  await expect(page.getByRole('button', { name: '帧动画', exact: true }))
+    .toHaveCSS('background-color', 'rgb(99, 102, 241)');
+});
+
+test('US-80 面板载荷里风格取值非法：不打开面板，修正后照常打开', async () => {
+  const { page, host } = handle;
+  const payload = {
+    type: 'showLLMConfig' as const,
+    baseURL: 'http://alpha.local:9/v1',
+    apiKey: 'sk-test',
+    webSearch: false,
+    thinkingEffort: 'high',
+    defaultAgentMode: 'risk',
+    language: 'zh',
+    fontSize: 'medium',
+    activeProvider: 'alpha.local:9',
+    providers: [{
+      key: 'alpha.local:9',
+      baseURL: 'http://alpha.local:9/v1',
+      apiKey: 'sk-test',
+      models: ['mock-model'],
+      defaultModel: 'mock-model',
+      modelConfigs: { 'mock-model': { apiType: 'OpenAI', context: 1024000, output: 128000 } },
+    }],
+    mcpServers: [],
+  };
+
+  // 非法取值：载荷字段必选且要在清单内，否则是协议错误——不打开面板，也不猜值渲染
+  // （`docs/hosts/webview-facts.md` 第 6 节）
+  await host.send({ ...payload, thinkingAnimation: 'wobble' });
+  await expect(page.locator('h1', { hasText: '设置' })).toHaveCount(0);
+
+  // 同一条载荷只把取值改对 → 面板打开。反证上一步不是「环境没准备好」造成的空白。
+  await host.send({ ...payload, thinkingAnimation: 'frames' });
+  await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
 });

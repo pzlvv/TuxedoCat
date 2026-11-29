@@ -34,9 +34,9 @@ import type {
 import type { ConversationSpaceInfo } from '../shared/webviewTypes.js';
 import type { McpServerInfo } from '../shared/webviewTypes.js';
 import type { TodoEntry } from '../shared/types.js';
-import { getSettingsStore, type UiLanguage, type UiFontSize } from './SettingsStore.js';
+import { getSettingsStore, type UiLanguage, type UiFontSize, type UiThinkingAnimation } from './SettingsStore.js';
 
-export type { UiLanguage, UiFontSize };
+export type { UiLanguage, UiFontSize, UiThinkingAnimation };
 
 /**
  * 同步读界面语言（webview 首帧注入用）。
@@ -56,6 +56,18 @@ export function readUiLanguage(): UiLanguage {
  */
 export function readUiFontSize(): UiFontSize {
   return getSettingsStore().readUiFontSize();
+}
+
+/**
+ * 同步读 thinking 动画风格（webview 首帧注入用）。
+ *
+ * 与 `uiFontSize` 同口径：只有 UI 消费、不进快照，读宿主自己的 `settings.json`（经
+ * `SettingsStore`）。走同步注入而不是异步下发，是因为 thinking 指示的首次绘制就可能落在
+ * 「事实未到达」的窗口里——那时只能猜一个值或让指示缺席，两者都不做
+ * （`specs/062-thinking-animation-style/plan.md` 的「被否决的替代方案」）。
+ */
+export function readUiThinkingAnimation(): UiThinkingAnimation {
+  return getSettingsStore().readUiThinkingAnimation();
 }
 
 /**

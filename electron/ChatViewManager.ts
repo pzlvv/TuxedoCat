@@ -17,6 +17,7 @@
 import { BrowserWindow, WebContents, WebContentsView, Rectangle, nativeTheme } from 'electron';
 import * as path from 'path';
 import type { WebviewMessage } from '../src/host/webviewMessages.js';
+import { DEFAULT_UI_THINKING_ANIMATION } from '../src/host/SettingsStore.js';
 import { requireEventBus } from '../src/shared/AssistantEventBus.js';
 import { guardViewNavigation } from './viewNavigation.js';
 import { diag } from './diagnostics.js';
@@ -44,10 +45,11 @@ export function chatViewBackgroundColor(isDark: boolean = nativeTheme.shouldUseD
   return isDark ? CHAT_VIEW_BACKGROUND : CHAT_VIEW_BACKGROUND_LIGHT;
 }
 
-/** 语言 / 字号档位（readUiPreferences 的回包） */
+/** 语言 / 字号档位 / thinking 动画风格（readUiPreferences 的回包） */
 interface UiFontPrefs {
   uiLanguage?: 'auto' | 'zh' | 'en';
   uiFontSize?: 'medium' | 'large' | 'xlarge';
+  uiThinkingAnimation?: 'frames' | 'text';
 }
 
 export interface ChatViewManagerOptions {
@@ -1079,6 +1081,9 @@ export class ChatViewManager {
           // （启动期 opts 值只作读盘失败时的回退）
           `--uiLanguage=${this.opts.readUiPreferences?.()?.uiLanguage ?? this.opts.uiLanguage ?? 'auto'}`,
           `--uiFontSize=${this.opts.readUiPreferences?.()?.uiFontSize ?? this.opts.uiFontSize ?? 'medium'}`,
+          // thinking 动画风格：实时读取优先；读不到时兜到 SettingsStore 导出的那份默认值——
+          // 不在这里再抄一遍 'frames' 字面量（`uiFontSize` 的现状是抄了三处，新字段不沿袭）
+          `--uiThinkingAnimation=${this.opts.readUiPreferences?.()?.uiThinkingAnimation ?? DEFAULT_UI_THINKING_ANIMATION}`,
           `--highlightLanguages=${(this.opts.highlightLanguages || []).join(',')}`,
           `--conversationListOwner=${this.opts.conversationListOwner ?? 'host'}`,
           `--theme=${initialTheme}`,

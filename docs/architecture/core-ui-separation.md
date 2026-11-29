@@ -252,8 +252,9 @@ Core 的日志出口在 Core 侧。UI 需要展示日志时经 `CoreEvent` 接�
 - **服务商身份与「DeepSeek 官方域名匹配」是两个口径**：余额与 Web Search 取
   `api.deepseek.com` 那家服务商的 Key 时按**域名**判定（不看端口），
   [docs/features/web-search.md 第 3 节](../features/web-search.md#3-行为规格)。
-- 快照**不含** `uiLanguage`、`uiFontSize` 与 `highlightLanguages`：这三个字段只有 UI 消费
-  （第 4.8、4.10 节）。
+- 快照**不含** `uiLanguage`、`uiFontSize`、`highlightLanguages` 与 `uiThinkingAnimation`：
+  这些字段只有 UI 消费（第 4.8、4.10 节）。`uiThinkingAnimation` 决定 thinking 指示用哪种画法，
+  Core 既不需要也不知道它（[specs/062 归档](../archive/specs/062-thinking-animation-style/spec.md) FR-006）。
 - 快照**不含** endpoint 与凭证：那是 Connection 的配置，不是 Core 的
   （[docs/core/client-connection.md 第 4 节](../core/client-connection.md#4-工作区引用)）。
 
@@ -302,6 +303,10 @@ UI 推快照的时机只有三处，全部收敛到 `SettingsStore`：
 - 写盘完成后重新构造快照并推给所有已就绪的 Connection。
 - 写入口唯一：`SettingsStore.updateSettings`（宿主侧）；Core 侧没有写入口，
   也没有「保存配置」这条请求/事件。
+- **UI-only 字段等于默认值时删键而不写键**：`uiLanguage` = `auto`、`uiFontSize` = `medium`、
+  `uiThinkingAnimation` = `frames` 都走「删掉该键」（`src/host/llmConfigSave.ts`）。磁盘上只留
+  用户显式改过的值，默认值的唯一出处仍是 `SettingsStore` 的 `DEFAULT_*` 常量——再落一份就变成
+  两处默认值，改一处漏一处。取值清单外的入参**不写**（不静默降级成默认）。
 - 推快照由 `bootstrapCore` 在 `SettingsStore` 上订阅一次完成，不在各个写调用点手工触发。
 
 **共享文件的写安全**（`settings.json` 是「同一台机器上多个宿主进程共写」的文件）：

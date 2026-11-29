@@ -28,6 +28,8 @@ export interface LlmConfigSavePayload {
   language?: unknown;
   /** 界面字号（顶层 `uiFontSize`）；只有 UI 消费，不进配置快照 */
   fontSize?: unknown;
+  /** thinking 动画风格（顶层 `uiThinkingAnimation`）；只有 UI 消费，不进配置快照 */
+  thinkingAnimation?: unknown;
   /** 是否写入 provider 表（编辑模型列表 / API 配置 / 显式选择 provider 时为 true） */
   saveProviders?: unknown;
   /** provider 表（`saveProviders` 为 true 时使用） */
@@ -54,6 +56,7 @@ interface PanelProvider {
 const API_TYPES = new Set(['Responses', 'OpenAI', 'Anthropic']);
 const UI_LANGUAGES = new Set(['auto', 'zh', 'en']);
 const UI_FONT_SIZES = new Set(['medium', 'large', 'xlarge']);
+const UI_THINKING_ANIMATIONS = new Set(['frames', 'text']);
 
 /**
  * 取 provider 的既有磁盘条目（用于保留用户手填的 `modelConfigs` 限值）。
@@ -231,6 +234,16 @@ export function applyLlmConfigSave(cfg: Record<string, any>, payload: LlmConfigS
       delete cfg.uiFontSize;
     } else {
       cfg.uiFontSize = payload.fontSize;
+    }
+  }
+  // thinking 动画风格：清单外的取值不写（与字号同口径），等于默认值时删键——
+  // 默认值的唯一来源是 SettingsStore 的 DEFAULT_UI_THINKING_ANIMATION，不在磁盘上重复一份。
+  if (typeof payload.thinkingAnimation === 'string' && UI_THINKING_ANIMATIONS.has(payload.thinkingAnimation)
+    && cfg.uiThinkingAnimation !== payload.thinkingAnimation) {
+    if (payload.thinkingAnimation === 'frames') {
+      delete cfg.uiThinkingAnimation;
+    } else {
+      cfg.uiThinkingAnimation = payload.thinkingAnimation;
     }
   }
 
