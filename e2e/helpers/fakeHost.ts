@@ -123,6 +123,10 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     // 对话切换锁（specs/059 FR-007）：webview 上报的锁事实，用例断言发送前 / 确认框期间的值
     conversationSwitchLocked: false,
     conversationSwitchLockReason: '',
+    // 扣住 submitMessage 的受理回执（缺陷 startup-timer-rekeys-view-over-pending-submit）：
+    // true 时宿主不回 userMessageAccepted，等 releaseAcceptance 再补——用例借此把
+    // 「受理回执到达」挪到挂载后 500ms 启动定时器之后，确定性复现「提交在途跨越定时器」
+    submitAcceptHold: false,
     // ── 自动获取模型（specs/060）──
     // 阶段一回包的模型列表与已知协议（用例可改写；缺省两个模型、都未设协议）
     fetchModelResults: ['probe-model', 'probe-model-pro'],
@@ -143,6 +147,22 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
 
   // webview → 宿主 的全部上行消息（追加写，测试轮询断言）
   const sent = [];
+  // 每条上行的 performance.now() 时刻（与 sent 一一对应）：竞态用例据此断言
+  // 「上行落在挂载后 500ms 窗口内」这类时序前提
+  const sentTimes = [];
+  // 扣住的受理回执载荷（submitAcceptHold 为 true 时记录，releaseAcceptance 释放）
+  let heldAccept = null;
+  // 输入框首次出现的时刻 ≈ React App 挂载提交：启动定时器（挂载后 500ms）与它
+  // 同一次 commit，竞态用例以它为时序原点；null = 尚未挂载
+  let tMount = null;
+  const mountObserver = new MutationObserver(() => {
+    if (tMount !== null) return;
+    if (document.querySelector('.input-textarea')) {
+      tMount = performance.now();
+      mountObserver.disconnect();
+    }
+  });
+  mountObserver.observe(document, { childList: true, subtree: true });
   // 正在流式中的会话（sendMessage 触发，queryEnd/abort 清除）
   const active = new Set();
 
@@ -701,6 +721,12 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           });
           break;
         }
+        // 扣住受理回执（submitAcceptHold）：提交保持未决，等 releaseAcceptance 补发——
+        // 用例借此让受理回执到达时刻落在挂载后 500ms 启动定时器之后
+        if (state.submitAcceptHold) {
+          heldAccept = { submitId: msg.submitId, sessionId: msg.sessionId };
+          break;
+        }
         send({ type: 'userMessageAccepted', submitId: msg.submitId, sessionId: msg.sessionId });
         break;
       case 'conversationSwitchLockChanged':
@@ -786,11 +812,23 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
       // 本来就是「请宿主裁决」的那一条（它必须到达宿主，specs/059 FR-001）；被拦下时宿主
       // 不回受理回执，因此 sendMessage 不会出现——那正是 e2e 断言的事实。
       sent.push(message);
+      sentTimes.push(performance.now());
       window.dispatchEvent(new CustomEvent('towhost', { detail: message }));
     },
   };
 
-  window.__fakeHost = { send, sent, state, turnsDone: 0 };
+  window.__fakeHost = {
+    send, sent, sentTimes, state, turnsDone: 0,
+    get tMount() { return tMount; },
+    // 释放扣住的受理回执（回 userMessageAccepted）；没有扣住中的提交时返回 false
+    releaseAcceptance() {
+      if (heldAccept === null) return false;
+      const accept = heldAccept;
+      heldAccept = null;
+      send({ type: 'userMessageAccepted', submitId: accept.submitId, sessionId: accept.sessionId });
+      return true;
+    },
+  };
 })();
 `;
 }
@@ -1036,6 +1074,41 @@ export class FakeHostDriver {
       host.state.mcpSessionEnabled = [...(s.sessionEnabled ?? s.defaults ?? [])];
       host.state.mcpPinFailed = !!s.pinFailed;
     }, state);
+  }
+
+  /**
+   * 扣住 / 放行 submitMessage 的受理回执（缺陷 startup-timer-rekeys-view-over-pending-submit
+   * 的时序控制）：扣住期间宿主不回 userMessageAccepted，提交保持未决，等
+   * `releaseSubmitAcceptance` 补发——用例借此让受理回执落在挂载后 500ms 定时器之后。
+   */
+  async setSubmitAcceptHold(hold: boolean): Promise<void> {
+    await this.page.evaluate(
+      (h) => { (window as any).__fakeHost.state.submitAcceptHold = h; },
+      hold,
+    );
+  }
+
+  /** 释放扣住的受理回执（回 userMessageAccepted）；没有扣住中的提交时返回 false */
+  async releaseSubmitAcceptance(): Promise<boolean> {
+    return this.page.evaluate(() => (window as any).__fakeHost.releaseAcceptance());
+  }
+
+  /**
+   * 上行时间线（消息与 performance.now() 时刻一一对应）：竞态用例断言
+   * 「上行落在挂载后 500ms 窗口内」这类时序前提时用，不替代 `sentAll`。
+   */
+  async sentTimeline(): Promise<Array<{ msg: Record<string, unknown>; at: number }>> {
+    return this.page.evaluate(() =>
+      (window as any).__fakeHost.sent.map((msg: unknown, i: number) => ({
+        msg,
+        at: (window as any).__fakeHost.sentTimes[i],
+      })),
+    );
+  }
+
+  /** 输入框首次出现（≈ React App 挂载提交）的时刻，null = 尚未挂载 */
+  async mountTime(): Promise<number | null> {
+    return this.page.evaluate(() => (window as any).__fakeHost.tMount);
   }
 
   /** 等待 webview 完成启动初始化（主题已下发、输入框可用） */

@@ -199,6 +199,18 @@ export function useAppHandlers(props: UseAppHandlersProps): UseAppHandlersReturn
     if (props.currentSessionIdRef.current) {
       return;
     }
+    // 两段式提交在途时（specs/059 FR-001）不得生成会话 id：会话 id 已随 submitMessage
+    // 上行、受理（commitSubmit）才写入 currentSessionIdRef——上面的早退守卫在这个窗口
+    // 内读到的是 null，此刻生成第二个 id 并上行 startNewConversation，宿主会据此把视图
+    // 键改到无人使用的会话上，提交会话从此不 open，manual 权限确认停在 pending 永不
+    // 投递（specs/defects/startup-timer-rekeys-view-over-pending-submit.md）。
+    // 推迟而不是丢弃：提交受理后 ref 已写入（重入走上面的早退，与「受理先于定时器」
+    // 的快路径同态）；被拒绝 / 取消后 pending 清空、ref 仍为 null——启动初始化照常
+    // 补做（修复前该路径本来就会完成）。props 里的状态全经 ref 读取，闭包过期无害。
+    if (props.pendingSubmitRef.current !== null) {
+      setTimeout(() => onStartup(), 100);
+      return;
+    }
     props.setConversationTitle(t('app.untitled'));
     props.setParentSessionId(null);
     props.setCreator(null);
