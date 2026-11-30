@@ -38,7 +38,7 @@ pub const SPIN_FILE: &str = "spin.json";
 pub const RESERVED_BUILTIN_VARS: [&str; 2] = ["ROLLOUT_ID", "LINE"];
 
 /// 单个节点的连续失败上限（对齐 `MAX_ATTEMPTS`）
-pub const MAX_ATTEMPTS: u32 = 100;
+pub const MAX_ATTEMPTS: u32 = 16;
 
 /// 流程图中的单个节点（对齐 `SpinNode`）。
 ///
