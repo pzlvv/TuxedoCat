@@ -117,8 +117,15 @@ runTests('thinkingFrames', async () => {
       && /thinking-frames-loop\s+calc/.test(css),
   );
   check(
-    '隐藏态与 reduced-motion 都有交代（停绘制不改布局 / 停在第 0 帧）',
-    /\.thinking-frames\[data-hidden\]/.test(css) && /@media \(prefers-reduced-motion: reduce\)[\s\S]{0,120}\.thinking-frames/.test(css),
+    '隐藏态有交代（停绘制不改布局）',
+    /\.thinking-frames\[data-hidden\]/.test(css),
+  );
+  // 帧动画恒播（docs/adr/0023）：Windows 的「动画效果」开关（VM / RDP 默认关）被 Chromium
+  // 映射成 prefers-reduced-motion: reduce，跟着走会让这批环境的 thinking 停在静止第 0 帧。
+  // 守卫反向钉住：.thinking-frames 不许再出现 reduced-motion 分支（回归即红）。
+  check(
+    '帧动画不跟随 prefers-reduced-motion（恒播，决策见 docs/adr/0023）',
+    !/@media \(prefers-reduced-motion: reduce\)[^@]*\.thinking-frames/.test(css),
   );
 
   // ── 3. 参数自洽：显示帧宽必须是整数 CSS px，否则 steps() 换帧留半像素残影 ──

@@ -29,6 +29,7 @@
 | [0020](0020-spec-only-review-gate.md) | spec 是唯一评审面，plan / tasks / 实施 / 收敛一轮做完 | 已采纳 |
 | [0021](0021-bash-sed-reminder-instead-of-gate.md) | `sed` 读 / 改文件改为工具结果提醒，不再被 `restricted` 闸门拒绝 | 被取代（提醒载体由 [0022](0022-sed-reminder-as-silent-message.md) 取代） |
 | [0022](0022-sed-reminder-as-silent-message.md) | `sed` 的 Reminder 作为独立 silent 消息补发，不混在 Bash 工具结果里 | 已采纳 |
+| [0023](0023-thinking-frames-ignore-reduced-motion.md) | thinking 帧动画恒播，不跟随 prefers-reduced-motion | 已采纳 |
 
 新决策取下一个递增编号；`src/test/docsLint.test.ts` 校验编号连续且唯一、状态取值合法、
 被取代指向的文件存在。

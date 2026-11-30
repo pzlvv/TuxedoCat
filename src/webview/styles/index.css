@@ -830,13 +830,12 @@ textarea::-webkit-scrollbar-thumb:hover {
   pointer-events: none;
 }
 
-/* 关掉动效就停在第 0 帧：静态图也看得出这是个进行中的指示 */
-@media (prefers-reduced-motion: reduce) {
-  .thinking-frames {
-    animation: none;
-  }
-}
-
+/* 刻意不跟 prefers-reduced-motion：Windows 的「动画效果」开关（VM / RDP 默认关）
+   会被 Chromium 映射成 reduce，跟着走会让这批环境里的 thinking 永远停在静止的第 0 帧，
+   表现为「动画坏了」。指示的状态语义由 role="img" + aria-label 传达，动效只是装饰，
+   且只是小幅 background-position 换帧，不属易致眩晕的大面积动效。
+   决策与被否决的替代方案见 docs/adr/0023-thinking-frames-ignore-reduced-motion.md；
+   这条「不得有 reduced-motion 分支」由 src/test/thinkingFrames.test.ts 反向钉住。 */
 
 /* 光标块高度刻意与行高一致（1.2em == .thinking-cursor-wrapper 的 line-height），
    因此必须用 bottom 对齐到「行盒底边」。
