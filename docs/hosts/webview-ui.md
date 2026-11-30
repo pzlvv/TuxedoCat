@@ -312,6 +312,13 @@ export class SessionUiState {
 - 压缩同样夹在这条链上：自动压缩收尾时查询仍在进行，thinking 不得熄灭；手动压缩压缩前
   没有活跃查询，收尾必须熄灭。判据抽成纯函数 `shouldShowThinkingAfterCompact`
   （`src/webview/thinkingVisibility.ts`，输入就是 `preCompressHasActiveQuery` 的恢复值）。
+- **spin 主对话不显示 thinking 动画**：spin 期间父会话的消费循环被 SpinLoop 占用，
+  `queryBegin` / `queryEnd` 照发（消费循环级），但父对话不发起任何 LLM 轮次
+  （[US-39](../features/user-stories/desktop.md#us-39-spin-设计器)）——thinking 表达的
+  「等待 LLM」在主对话上是误报。抑制只有一处渲染口：`App.tsx` 把
+  `showThinkingAnimation` 与 `workMode` 交给纯函数 `shouldShowThinkingForWorkMode`
+  （`src/webview/thinkingVisibility.ts`），spin 恒为假。子对话视图不受影响（子代理
+  真的在跑 LLM 轮次）。
 
 `isQueryActive` 因此有两个消费点：`conversationLoaded.hasActiveQuery`（第 2 节）与上面这个
 「收尾时机」判定。
@@ -350,9 +357,13 @@ abort 按钮的三态（红 / 黄 / 灰）与中止范围由 core 的 `sessionRu
 好处：前台查询结束后、但后台 Bash 或非 idle 子代理还在时，按钮保留为可点的黄色——
 那是「会话仍在收尾」的真实含义，点下去中止的是这些残留工作，而不是再次中止已经停下的查询。
 spin 模式同样归入黄色档：父会话的消费循环被 SpinLoop 占用，快照里的 `queryRunning`
-为真，但跑的**不是** query engine，按钮只用于中止 spin 的子代理。spin 是单向模式：
-循环结束与恢复态 spin 都不退出，空闲时点击为空操作。点下按钮后 Core 侧 `Core::on_abort`
-依据同一份事实决定范围：spin 模式递归中止子代理与后台任务并让 SpinLoop 收尾，常规会话
+为真，但跑的**不是** query engine，按钮只用于中止 spin 的子代理；循环结束 / 中止后
+全部空闲即回灰（spin 单向，`workMode` 不退出）。spin 的子对话（父会话 `workMode`
+为 `spin`）按钮置灰——webview 从对话列表元数据取父会话工作模式注入
+`resolveAbortButtonState`（`docs/features/abort-button.md` FR-002 / FR-003）。
+点下按钮后 Core 侧 `Core::on_abort`
+依据同一份事实决定范围：spin 模式递归中止子代理与后台任务并让 SpinLoop 收尾，以 spin
+会话为创建者的子对话收到 abort 按 no-op 处理，常规会话
 前台有工作只中止前台（`abort_foreground`），前台空闲则中止后台 Bash 任务并递归子代理
 （`abort_background_tasks` + 递归 `abort_session_scope`），两阶段都幂等。
 

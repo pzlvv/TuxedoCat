@@ -60,29 +60,59 @@ async function run(): Promise<void> {
   check('前台优先于后台', true);
 
   // spin 模式没有 query engine：父会话的消费循环被 SpinLoop 占用，快照里的
-  // queryRunning 为真，但按钮归入黄色档，只用于中止 spin 的子代理
-  assert.equal(
-    resolveAbortButtonState(facts({ workMode: 'spin' })),
-    'background',
-    '空闲 spin → 黄色',
-  );
+  // queryRunning 为真，但跑的不是 query engine——归黄色档，只用于中止 spin 的子代理；
+  // 循环结束 / 恢复态全空闲回灰（spin 单向，workMode 不退出）
   assert.equal(
     resolveAbortButtonState(facts({ workMode: 'spin', queryRunning: true })),
     'background',
-    '运行中的 spin 仍是黄色（queryRunning 是 SpinLoop，不是 query engine）',
+    'SpinLoop 占用消费循环 → 黄色（queryRunning 不表达「中止查询」）',
+  );
+  assert.equal(
+    resolveAbortButtonState(facts({ workMode: 'spin', compacting: true })),
+    'background',
+    'spin 且压缩中 → 黄色',
   );
   assert.equal(
     resolveAbortButtonState(facts({ workMode: 'spin', backgroundRunning: true, subAgentRunning: true })),
     'background',
-    'spin 与后台 / 子代理同档',
+    'spin 且有后台 / 子代理 → 黄色',
   );
-  check('spin 模式 → background（黄，只中止子代理）', true);
+  assert.equal(
+    resolveAbortButtonState(facts({ workMode: 'spin' })),
+    'none',
+    '循环结束 / 恢复态全空闲 → 灰色（docs/features/abort-button.md FR-001）',
+  );
+  check('spin 模式：SpinLoop 在跑 → background（黄），全空闲 → none（灰）', true);
+
+  // spin 的子对话不支持 abort（docs/features/abort-button.md FR-002 / FR-003）：
+  // 父会话为 spin 即恒灰，前台在跑也不例外；普通子对话与 parentWorkMode 未到达不受影响
+  assert.equal(
+    resolveAbortButtonState(facts({ queryRunning: true, parentWorkMode: 'spin' })),
+    'none',
+    'spin 子对话前台在跑也置灰',
+  );
+  assert.equal(
+    resolveAbortButtonState(facts({ subAgentRunning: true, parentWorkMode: 'spin' })),
+    'none',
+    'spin 子对话只剩后台 / 子代理同样置灰',
+  );
+  assert.equal(
+    resolveAbortButtonState(facts({ queryRunning: true, parentWorkMode: 'normal' })),
+    'query',
+    '普通子对话不受 parentWorkMode 影响',
+  );
+  assert.equal(
+    resolveAbortButtonState(facts({ queryRunning: true })),
+    'query',
+    'parentWorkMode 未到达（非子对话 / 列表未刷新）不抑制',
+  );
+  check('spin 子对话 → none（灰，parentWorkMode = spin）', true);
 
   // 悬停明细浮层的启用判定（FR-004）：可点（红 / 黄）+ 有明细
   assert.equal(abortHoverTipEnabled('query', true), true, '红色态有后台明细 → 出浮层');
   assert.equal(abortHoverTipEnabled('background', true), true, '黄色态有明细 → 出浮层');
   assert.equal(abortHoverTipEnabled('query', false), false, '红色态无明细 → 不出浮层（保留 title）');
-  assert.equal(abortHoverTipEnabled('background', false), false, '恢复态 spin 无明细 → 不出浮层');
+  assert.equal(abortHoverTipEnabled('background', false), false, '黄色态无明细 → 不出浮层');
   assert.equal(abortHoverTipEnabled('none', true), false, '灰态不可点 → 不出浮层');
   assert.equal(abortHoverTipEnabled('none', false), false, '灰态无明细 → 不出浮层');
   check('悬停明细浮层启用：可点（红 / 黄）且有明细', true);

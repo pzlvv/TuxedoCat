@@ -37,6 +37,7 @@ import { useConversationLoading } from './hooks/useConversationLoading';
 import { useMessageHandler } from './hooks/useMessageHandler';
 import { useAppHandlers } from './hooks/useAppHandlers';
 import { stripOnce } from './hooks/handlers/shared';
+import { shouldShowThinkingForWorkMode } from './thinkingVisibility';
 import { profileLog } from './debug';
 
 // Profiling helper
@@ -539,11 +540,18 @@ const App = () => {
     if (!currentSessionId) return 'none';
     const state = sessionRuntimeStatesRef.current.get(currentSessionId);
     if (!state) return 'none';
+    // 父会话工作模式：spin 的子对话不支持 abort（docs/features/abort-button.md FR-002 / FR-003），
+    // 判据在 resolveAbortButtonState 这一份实现里。事实来源是对话列表元数据（meta.json 的
+    // parentSessionId / workMode），列表尚未刷新到 spin 时按钮可能短暂可点，core 侧 no-op 兜底。
+    const parentWorkMode = parentSessionId
+      ? conversations.find((c) => c.sessionId === parentSessionId)?.workMode
+      : undefined;
     // workMode 来自本组件状态（runtime 快照不携带工作模式）：spin 模式没有 query
-    // engine，归入黄色档（只用于中止子代理；spin 单向不退出）
-    return resolveAbortButtonState({ ...state, workMode });
+    // engine，queryRunning 是 SpinLoop 占用消费循环，归入黄色档（只用于中止子代理）；
+    // 循环结束 / 恢复态全空闲回灰（spin 单向不退出）
+    return resolveAbortButtonState({ ...state, workMode, parentWorkMode });
     // sessionIdleVersion 是 core 推来新状态时的重渲染信号（ref 本身不触发渲染）
-  }, [currentSessionId, sessionIdleVersion, workMode]);
+  }, [currentSessionId, sessionIdleVersion, workMode, parentSessionId, conversations]);
 
   // 任务进度按钮的计数（docs/features/todo-list.md FR-002）：清单由 core 持有，
   // 这里只把当前会话的清单折成 done / total（唯一实现在 src/host/todoProgress.ts）。
@@ -1600,7 +1608,9 @@ onClick={handleNewConversation}
           }
           workViewSelected={workViewSelected}
           onWorkViewChange={handleWorkViewChange}
-          showThinkingAnimation={showThinkingAnimation}
+          // spin 主对话不显示 thinking 动画（父对话不发起 LLM 轮次，US-39；
+          // 判据唯一实现 docs/hosts/webview-ui.md 第 6 节 → thinkingVisibility.ts）
+          showThinkingAnimation={shouldShowThinkingForWorkMode(showThinkingAnimation, workMode)}
           animationMode={animationMode}
           isDark={isDark}
           colors={colors}

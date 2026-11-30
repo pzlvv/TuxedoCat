@@ -25,3 +25,22 @@
 export function shouldShowThinkingAfterCompact(restoredActiveQuery: boolean): boolean {
   return restoredActiveQuery;
 }
+
+/**
+ * spin 主对话是否显示 thinking 动画（docs/hosts/webview-ui.md 第 6 节）。
+ *
+ * spin 期间父会话的消费循环被 SpinLoop 占用，`queryBegin` / `queryEnd` 照发
+ * （消费循环级），但父对话不发起任何 LLM 轮次
+ * （[docs/features/user-stories/desktop.md](../features/user-stories/desktop.md) US-39）——
+ * thinking 表达的「等待 LLM」在主对话上是误报，恒为假。子对话视图不受影响
+ * （子代理真的在跑 LLM 轮次，workMode 是 normal）。
+ *
+ * 与压缩收尾的判定同一分工：spin 的抑制只有这一份实现，`App.tsx` 的渲染口调用它，
+ * 不在组件里另写 `if`。
+ */
+export function shouldShowThinkingForWorkMode(
+  showThinking: boolean,
+  workMode: 'normal' | 'spin',
+): boolean {
+  return showThinking && workMode !== 'spin';
+}

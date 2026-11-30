@@ -15,7 +15,9 @@ export type WorkMode = 'normal' | 'spin';
 /**
  * 推导所需的根事实。`SessionRuntimeState` 结构上满足前四项——这里刻意不 import core 类型，
  * 让本模块零依赖（与 `host/types.ts` 同风格）；`workMode` 单独注入（runtime 快照
- * 不携带工作模式，specs/016 FR-004）。
+ * 不携带工作模式，specs/016 FR-004）；`parentWorkMode` 由 webview 从对话列表元数据取
+ * 当前会话父会话的工作模式注入（本地子对话才有，非子对话 / 未知为 undefined，
+ * `docs/features/abort-button.md` FR-003）。
  */
 export interface AbortButtonFacts {
   queryRunning: boolean;
@@ -23,19 +25,31 @@ export interface AbortButtonFacts {
   backgroundRunning: boolean;
   subAgentRunning: boolean;
   workMode: WorkMode;
+  parentWorkMode?: WorkMode;
 }
 
 /**
  * 由根事实推导按钮状态：
- * - spin 模式 → `background`（黄）。父会话的消费循环被 SpinLoop 占用，快照里的
- *   `queryRunning` 为真，但跑的**不是** query engine；按钮只用于中止 spin 的子代理，
- *   不表达「中止查询」。spin 单向：循环停下后会话仍保持 spin（空闲时点击为空操作）；
+ * - 父会话为 spin 的子对话 → `none`（灰，不可点）。spin 子对话的生命周期由 SpinLoop
+ *   拥有（`docs/features/abort-button.md` FR-002）：单独中止它只会触发 SpinLoop 的
+ *   无 `Reply` 重试、再起一个新子对话，等效于 abort 失效；要停它只能 abort 整个 spin。
+ *   spin 单向，父会话的 `workMode` 停在 spin，因此该置灰不随运行状态变化——spin 结束后
+ *   子对话只剩历史（空闲时本来就该灰）。core 侧对这类 abort 一并 no-op 兜底；
+ * - spin 模式 → 有 SpinLoop 占用消费循环（`queryRunning`，跑的不是 query engine）或
+ *   仍有后台 Bash 任务 / 非 idle 子代理 → `background`（黄）；全部空闲（循环已结束 /
+ *   恢复态 spin）→ `none`（灰，等价于「点击不做任何事」）。spin 单向：`workMode` 不退出；
  * - 前台有工作（查询 / 压缩）→ `query`（红）；
  * - 前台空闲但仍有后台 Bash 任务或非 idle 子代理 → `background`（黄）；
  * - 都为空 → `none`（灰，不可点）。
  */
 export function resolveAbortButtonState(facts: AbortButtonFacts): AbortButtonState {
-  if (facts.workMode === 'spin') return 'background';
+  if (facts.parentWorkMode === 'spin') return 'none';
+  if (facts.workMode === 'spin') {
+    if (facts.queryRunning || facts.compacting || facts.backgroundRunning || facts.subAgentRunning) {
+      return 'background';
+    }
+    return 'none';
+  }
   if (facts.queryRunning || facts.compacting) return 'query';
   if (facts.backgroundRunning || facts.subAgentRunning) return 'background';
   return 'none';

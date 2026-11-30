@@ -24,9 +24,9 @@ webview 侧投影见 [docs/hosts/webview-ui.md 第 8 节](../hosts/webview-ui.md
   - **AC-3**（FR-001）：GIVEN 前台无工作且仍有后台 Bash 任务或非 idle 子代理 WHEN 渲染按钮 THEN 黄色且可点
   - **AC-4**（FR-002）：GIVEN 前台空闲 WHEN 点击 abort THEN 后台 Bash 任务全部终止（结果不再通知 LLM）、已登记子代理递归中止
 - 场景 3：spin 模式
-  - **AC-5**（FR-001）：GIVEN 会话工作模式为 spin WHEN 渲染按钮 THEN 黄色且可点（即使 `queryRunning` 为真也不显示红色）
-  - **AC-6**（FR-002）：GIVEN spin 运行中且有运行中的子代理 WHEN 点击 abort THEN 子代理递归中止，SpinLoop 在下一个检查点停下，会话保持 spin
-  - **AC-7**（FR-002）：GIVEN 恢复态 spin（没有运行中的 SpinLoop）WHEN 点击 abort THEN 不做任何事（spin 单向，不退出、输入框保持禁用）
+  - **AC-5**（FR-001）：GIVEN 会话工作模式为 spin 且 SpinLoop 占用消费循环（或仍有后台 Bash 任务 / 非 idle 子代理）WHEN 渲染按钮 THEN 黄色且可点（`queryRunning` 为真不显示红色）
+  - **AC-6**（FR-002）：GIVEN spin 运行中且有运行中的子代理 WHEN 点击 abort THEN 子代理递归中止，SpinLoop 在下一个检查点停下，会话保持 spin；全部停下后按钮回灰
+  - **AC-7**（FR-002）：GIVEN 恢复态 spin（没有运行中的 SpinLoop，全部空闲）WHEN 渲染按钮 THEN 灰色不可点；点击入口不存在即「不做任何事」（spin 单向，不退出、输入框保持禁用）
 - 场景 4：空闲
   - **AC-8**（FR-001）：GIVEN 全部运行时来源为假 WHEN 渲染按钮 THEN 灰色且不可点，点击无操作（幂等）
 - 场景 5：事实与表现分离
@@ -35,7 +35,7 @@ webview 侧投影见 [docs/hosts/webview-ui.md 第 8 节](../hosts/webview-ui.md
 - 场景 6：悬停运行明细（specs/019 / specs/054，US-52）
   - **AC-11**（FR-004）：GIVEN 按钮可点（红 / 黄）且有运行中的后台任务 / 子代理 WHEN 悬停按钮满 1 秒 THEN 只读浮层逐项列出任务（描述，与命令不同时附命令）与子代理（创建时描述，递归含下层非空闲者），每条都带已执行时间；两态列出的内容与样式一致
   - **AC-12**（FR-004）：GIVEN 悬停未满 1 秒即移出 WHEN 计时到期 THEN 浮层不出现；GIVEN 浮层已显示 WHEN 指针移出、按钮转为灰色、明细清空或切换会话 THEN 浮层立即隐藏
-  - **AC-13**（FR-004）：GIVEN 灰态或按钮可点但两组明细皆空（前台在跑没有任何后台工作、恢复态 spin） WHEN 悬停超过 1 秒 THEN 无浮层，按钮保留 native `title`
+  - **AC-13**（FR-004）：GIVEN 灰态或按钮可点但两组明细皆空（前台在跑没有任何后台工作） WHEN 悬停超过 1 秒 THEN 无浮层，按钮保留 native `title`
   - **AC-14**（FR-004）：GIVEN 浮层显示中 WHEN 点击浮层条目 THEN 不产生任何上行消息；GIVEN 快照更新到达 THEN 浮层内容跟随刷新、两组皆空即关闭
 - 场景 7：被取消的子代理回报创建者
   - **AC-15**（FR-002）：GIVEN 子代理运行中 WHEN 用户 abort 使其停止 THEN 创建者会话收到一条「已被用户取消、不会再 `Reply`」的自动消息（`origin='agent'`、带 From 头），创建者空闲时立刻以它拉起一轮
@@ -56,7 +56,7 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
 | 状态 | 判据 | 颜色 | 可点 |
 | --- | --- | --- | --- |
 | 运行中 | 前台有工作：查询在跑或正在压缩（spin 模式除外） | 红色 | 是 |
-| 收尾中 | 处于 spin 模式，或前台无工作但仍有后台 Bash 任务或非 idle 子代理 | 黄色 | 是 |
+| 收尾中 | spin 模式且 SpinLoop 占用消费循环（或仍有后台 Bash 任务 / 非 idle 子代理），或非 spin 且前台无工作但仍有后台 Bash 任务或非 idle 子代理 | 黄色 | 是 |
 | 空闲 | 前台无工作，且无后台任务、无子代理 | 灰色 | 否 |
 
 - 「前台工作」＝ `sessionRuntime` 的 `query` 或 `compacting` 来源为真。压缩会整体替换
@@ -66,9 +66,11 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
 - 「spin 模式」＝ 会话工作模式为 `spin`（`workMode` 事实单独注入
   `resolveAbortButtonState`，runtime 快照不携带），判定**优先于** `queryRunning`。
   spin 期间父会话的消费循环被 SpinLoop 占用，快照里的 `queryRunning` 为真，但跑的
-  不是 query engine——按钮因此归入黄色档：它只用于中止 spin 的子代理，不表达
-  「中止查询」。spin 是**单向**模式：循环结束（完成 / 中止 / 失败）与应用重启后从
-  `meta.json` 恢复出的 spin 会话都保持黄色，点击不退出 spin（空闲时为空操作）。
+  不是 query engine——`queryRunning` 因此归入黄色档（只用于中止 spin 的子代理），
+  不表达「中止查询」。spin 是**单向**模式，但按钮颜色跟随运行时事实：循环结束
+  （完成 / 中止 / 失败）与应用重启后从 `meta.json` 恢复出的 spin 会话全部空闲时为
+  **灰色**（不可点，等价于「点击不做任何事」）；SpinLoop 在跑或仍有后台任务 /
+  非 idle 子代理时保持黄色可点。
 - 「后台任务」＝ 该会话有运行中的后台 Bash 任务（`background` 来源）。
 - 「子代理」＝ 该会话已登记的子代理中存在非 idle 者；判定递归到子代理自身的查询 /
   压缩 / 后台任务 / 下层子代理（与 `idle` 的递归口径一致）。
@@ -85,6 +87,11 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
    - 该会话的 `cancel` 一并置位，SpinLoop 在下一个检查点停下；`workMode` 保持
      `spin`（单向模式，不写回 `normal`、不广播退出事件）；
    - 恢复态 spin（没有运行中的 SpinLoop 且完全空闲）不做任何事（幂等）。
+   - **spin 子对话不支持 abort**：创建者为 spin 会话的本地子代理，其 abort 按钮
+     置灰（子对话视图的判据见 FR-003）；core 收到以它为目标的 `abortRequested`
+     按 no-op 处理（幂等）——它的生命周期由 SpinLoop 拥有，单独中止只会触发
+     SpinLoop 的无 `Reply` 重试、再起一个新子对话，等效于 abort 失效。要停下它
+     只能 abort 整个 spin（上一条的中止范围已递归含它）。
 2. **前台有工作**（`query` 或 `compacting`）→ 只中止前台：
    - 置该会话的中止标记，使正在消费的查询与后续新建的 LLM 请求立即失效；
    - 被中止的会话本身若是子代理，同样向创建者回报取消（前台已停、不会再有 `Reply`）；
@@ -131,6 +138,10 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
   不进契约。
 - 按钮状态由纯函数 `resolveAbortButtonState`（`src/host/abortButtonState.ts`）从根事实
   推导，只有一份实现，webview 与测试共用它（[principles.md 第 8 节](../architecture/principles.md#8-契约只写现状派生字段从根字段推导)）。
+  spin 子对话的置灰判据也在这一份实现里：`parentWorkMode` 为 `spin` 即灰——
+  webview 从对话列表元数据（`conversationsData`，core 的 `meta.json` 读取，含
+  `parentSessionId` 与 `workMode`）取当前会话父会话的工作模式注入，不新增契约成员；
+  列表尚未刷新到 spin 时按钮可能短暂可点，core 侧的 no-op（FR-002）兜底。
 - 悬停明细的子代理清单由唯一纯函数 `collectRunningSubAgents`
   （`src/shared/sessionRuntime.ts`）按 `parentSessionId` 从全量快照纯派生，并合并所在节点的
   `remoteSubAgents`；webview 与测试共用（specs/019 FR-001、specs/054 FR-004）。
@@ -186,7 +197,7 @@ Core 运行时状态表 ──sessionRuntimeChanged（全量根事实 + 悬停�
 ## 4. 边界与错误路径
 
 - **重复点击**：常规会话的两阶段判定与 spin 的子代理范围都幂等（FR-002），不会误伤已结束的工作。
-- **空闲 spin 点击**：spin 单向，循环结束 / 重启恢复后点击 abort 为空操作，输入框保持禁用。
+- **空闲 spin 点击**：spin 单向，循环结束 / 重启恢复后按钮为灰色（FR-001），点击入口不存在即空操作，输入框保持禁用。
 - **会话关闭 / 删除不走 abort 范围**：清理路径调 `Core::abort_session_scope`，一次停掉
   整棵工作树（前台查询 + 后台任务 + 递归子代理），因为目标是不留下任何在跑的工作。
 - **前台自然结束而后台仍在**：`sessionRuntimeChanged` 快照呈现 `idle=false`、

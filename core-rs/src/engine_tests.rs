@@ -1741,6 +1741,44 @@ fn abort_during_running_spin_aborts_sub_agents() {
     crate::subagent::reset_for_test();
 }
 
+/// spin 子对话不支持 abort（`docs/features/abort-button.md` FR-002）：以 spin 会话为
+/// 创建者的子代理收到 `abortRequested` 按 no-op 处理——它的生命周期由 SpinLoop 拥有，
+/// 单独中止只会触发无 `Reply` 重试、再起一个新子对话，等效 abort 失效。
+#[test]
+fn abort_request_for_spin_sub_agent_is_no_op() {
+    let sandbox = Sandbox::new("engine-abort-spin-sub-agent");
+    let workspace = sandbox.workspace.to_string_lossy().to_string();
+    config::set_active_workspace(Some(workspace.clone()));
+    history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
+
+    let harness = EngineHarness::allow_all();
+    let parent = harness.core.session("s1");
+    parent.lock().unwrap().work_mode = WorkMode::Spin;
+    crate::subagent::register("sub_a", "s1");
+    let child = harness.core.session("sub_a");
+    child.lock().unwrap().running = true;
+
+    harness.core.on_abort("sub_a");
+
+    assert!(
+        !child.lock().unwrap().cancel.load(Ordering::Relaxed),
+        "spin 子对话的 abort 请求被丢弃：子代理不被中止"
+    );
+    assert!(
+        !parent.lock().unwrap().cancel.load(Ordering::Relaxed),
+        "父会话（spin）也不受波及"
+    );
+    assert_eq!(
+        parent.lock().unwrap().work_mode,
+        WorkMode::Spin,
+        "spin 单向：workMode 不变"
+    );
+
+    // 收尾：Harness 的 Drop 会等所有会话深度空闲，别让手工置的 running 拖满超时
+    child.lock().unwrap().running = false;
+    crate::subagent::reset_for_test();
+}
+
 // ==================== 消费循环 ====================
 
 #[test]

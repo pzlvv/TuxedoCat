@@ -2511,7 +2511,7 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
               data-abort-state={abortButtonState}
               className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all ${abortButtonState === 'none' ? '' : 'hover:brightness-110'}`}
               style={{
-                // 红 = 前台查询运行中；黄 = spin 模式或只剩后台任务 / 子代理（docs/features/abort-button.md FR-001）
+                // 红 = 前台查询运行中；黄 = SpinLoop 占用消费循环（spin）或只剩后台任务 / 子代理（docs/features/abort-button.md FR-001）
                 backgroundColor:
                   abortButtonState === 'query'
                     ? '#ef4444'

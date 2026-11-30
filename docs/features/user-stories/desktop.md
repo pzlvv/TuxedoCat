@@ -308,13 +308,13 @@ SSH 远程），以便跨工作区协作时不用手工复制——典型是先�
 2. 保存写回会话所属 Core 所在机器的会话目录（远程工作区即远端；Core 内串行写盘）与导出
    JSON；执行完成后窗口数据自动刷新。
 3. spin 模式**单向**：`/spin` 进入后主输入框永久禁用（placeholder 提示「Spin 模式下不响应
-   用户输入」），完成 / 中止 / 失败都不退出；停止按钮为黄色（spin 没有 query engine），
-   点击只中止运行中的子代理并结束当前 SpinLoop。会话 `meta.json` 落盘 `workMode` 标记，
-   加载时恢复禁用态；应用中断后恢复出的 spin 会话同样不退出。
+   用户输入」），完成 / 中止 / 失败都不退出；SpinLoop 执行期间停止按钮为黄色（spin 没有
+   query engine），点击只中止运行中的子代理并结束当前 SpinLoop，全部停下后按钮回灰；主
+   对话不显示 thinking 动画、子对话 abort 置灰（口径见 [abort-button.md](abort-button.md)）。
 4. `/spin` 执行期间父对话不参与 LLM 循环，完全由 SpinLoop 程序驱动：用户消息在 Core 侧
    也被丢弃，不入队、不触发 LLM。子代理的 Reply 只用于节点结果更新与验收判定；同一子
    代理的 Reply 只响应一次，重复或 Spin 结束后迟到的 Reply 一律忽略，不得触发父对话的
-   LLM 轮次。
+   LLM 轮次。`workMode` 落盘 `meta.json`，应用中断后恢复出的 spin 会话同样不退出。
 
 ## EP-12 侧栏文件浏览器（桌面端）
 
