@@ -8,7 +8,7 @@
  * 运行方式：npm run test:unit -- thinkingVisibility
  */
 
-import { shouldShowThinkingAfterCompact } from '../webview/thinkingVisibility';
+import { shouldShowThinkingAfterCompact, shouldShowThinkingForWorkMode } from '../webview/thinkingVisibility';
 import { createChecker, runTests } from './helpers/harness';
 
 runTests('thinkingVisibility', () => {
@@ -26,6 +26,19 @@ runTests('thinkingVisibility', () => {
     '手动压缩收尾（压缩前无活跃查询）→ 熄灭 thinking'
       + `（实际：${shouldShowThinkingAfterCompact(false)}）`,
     shouldShowThinkingAfterCompact(false) === false,
+  );
+
+  // ── spin 主对话：消费循环被 SpinLoop 占用但父对话不发起 LLM 轮次（US-39），
+  // thinking 是误报，恒为假；普通会话照常显示 ──
+  check(
+    'spin 主对话 → 不显示 thinking（实际：' + `${shouldShowThinkingForWorkMode(true, 'spin')}）`,
+    shouldShowThinkingForWorkMode(true, 'spin') === false,
+  );
+  check(
+    '普通会话 → 照常显示 thinking（实际：'
+      + `${shouldShowThinkingForWorkMode(true, 'normal')} / ${shouldShowThinkingForWorkMode(false, 'normal')}）`,
+    shouldShowThinkingForWorkMode(true, 'normal') === true
+      && shouldShowThinkingForWorkMode(false, 'normal') === false,
   );
 
   finish();

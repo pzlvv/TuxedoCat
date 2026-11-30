@@ -6,7 +6,7 @@
 //! 线程模型：总线由 `Arc<Mutex<CoreBus<Stdout>>>` 共享；查询线程通过
 //! `request()` 拿到应答通道并阻塞等待，主线程在收到 `response` 帧时投递结果。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
@@ -41,6 +41,13 @@ pub struct CoreBus<W: Write> {
     next_request_id: u64,
     /// 已发出、尚未收到应答的请求：id → (请求元数据, 应答通道)
     pending: HashMap<u64, (PendingRequest, Sender<Value>)>,
+    /// 被 abort 打断、等待方尚未消费原因的 `userChoice` 请求 id
+    ///
+    /// 归总线实例而不是进程级全局：请求 id 是**每条总线各自**从 1 起计的计数器，
+    /// 全局表在测试（同一进程多个 Core）或未来多 Core 共存时会跨实例撞 id——
+    /// 一个 Core 的 abort 标记被另一个 Core 的等待方读走，把「超时」误判成「被中止」。
+    /// 与 `pending` 同表同锁，条目生命周期也一致（等待方醒来即取走）。
+    aborted_choice_requests: HashSet<u64>,
     /// 收到的 UiEvent 计数（按类型）
     ui_event_counts: HashMap<String, u64>,
 }
@@ -51,6 +58,7 @@ impl<W: Write> CoreBus<W> {
             out,
             next_request_id: 1,
             pending: HashMap::new(),
+            aborted_choice_requests: HashSet::new(),
             ui_event_counts: HashMap::new(),
         }
     }
@@ -167,9 +175,17 @@ impl<W: Write> CoreBus<W> {
         for id in &ids {
             // `remove` 取回条目，`Sender` 随 tuple 一起 drop —— 这就是中断信号
             self.pending.remove(id);
+            // 留下「这次等待是被 abort 打断的」标记：等待方随后的 `recv_timeout` 只会
+            // 拿到 `Disconnected`，分不清超时与打断，靠这里显式判定（specs/050 FR-001）
+            self.aborted_choice_requests.insert(*id);
             eprintln!("[core] userChoice request {id} aborted with the session");
         }
         ids
+    }
+
+    /// 取走一个请求的「被 abort 打断」标记（等待方醒来后读取，读即删）
+    pub fn take_aborted_choice(&mut self, id: u64) -> bool {
+        self.aborted_choice_requests.remove(&id)
     }
 
     /// 处理 `CoreRequest` 的应答。

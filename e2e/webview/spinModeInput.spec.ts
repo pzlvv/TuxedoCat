@@ -40,39 +40,57 @@ test('US-39 验收 3：spin 模式禁用主输入框、placeholder 换文案、�
   await expect(page.locator('[data-abort-state="none"]')).toBeVisible();
 
   await handle.host.send({ type: 'setWorkMode', sessionId, workMode: 'spin' });
-  // 停止按钮的三态读 core 的运行时快照（没有快照按空闲置灰），先给一条运行中的快照
-  await handle.host.send({ type: 'sessionRuntimeStates', states: [{ sessionId, idle: false, waiting: false }] });
+  // 停止按钮的三态读 core 的运行时快照（没有快照按空闲置灰）：SpinLoop 占用消费循环
+  // 的快照 queryRunning 为真，归黄色档
+  await handle.host.send({
+    type: 'sessionRuntimeStates',
+    states: [{ sessionId, idle: false, waiting: false, queryRunning: true }],
+  });
 
   await expect(input).toBeDisabled();
   await expect(input).toHaveAttribute('placeholder', SPIN_PLACEHOLDER);
   // 禁用不来自 provider 分支：没有「去配置」引导覆盖层
   await expect(page.getByText(/点击配置|Click to configure/)).toHaveCount(0);
-  // 停止按钮：spin 没有 query engine → 黄色（background），不是红也不是灰
+  // 停止按钮：SpinLoop 占用消费循环 → 黄色（background），不是红也不是灰
   const abort = page.locator('[data-abort-state="background"]');
   await expect(abort).toBeVisible();
   await expect(abort).toHaveCSS('background-color', 'rgb(245, 158, 11)');
 });
 
-test('US-39 验收 3：spin 单向不退出——快照回空闲、点击停止后仍保持禁用', async () => {
+test('US-39 验收 3：spin 单向不退出——快照回空闲、按钮回灰，输入框保持禁用', async () => {
   const { page, host } = handle;
   const sessionId = await currentSessionId();
   const input = page.locator('textarea.input-textarea');
   await host.send({ type: 'setWorkMode', sessionId, workMode: 'spin' });
-  await host.send({ type: 'sessionRuntimeStates', states: [{ sessionId, idle: false, waiting: false }] });
+  await host.send({
+    type: 'sessionRuntimeStates',
+    states: [{ sessionId, idle: false, waiting: false, queryRunning: true }],
+  });
   await expect(input).toBeDisabled();
+  await expect(page.locator('[data-abort-state="background"]')).toBeVisible();
 
-  // 运行结束：宿主推空闲快照（完成 / 中止 / 失败都不退出 spin）
+  // 运行结束：宿主推空闲快照（完成 / 中止 / 失败都不退出 spin）→ 按钮回灰
   await host.send({ type: 'sessionRuntimeStates', states: [{ sessionId, idle: true, waiting: false }] });
-  await page.waitForTimeout(300);
   await expect(input).toBeDisabled();
   await expect(input).toHaveAttribute('placeholder', SPIN_PLACEHOLDER);
-  await expect(page.locator('[data-abort-state="background"]')).toBeVisible();
+  await expect(page.locator('[data-abort-state="none"]')).toBeVisible();
+});
 
-  // 空闲时点停止：上行照常（中止范围由 core 判定），模式与禁用态不变
-  await page.locator('[data-abort-state="background"]').click();
-  await host.waitForSent('abort');
-  await expect(input).toBeDisabled();
-  await expect(page.locator('[data-abort-state="background"]')).toBeVisible();
+test('US-39：spin 主对话不显示 thinking 动画——点亮消息被渲染口抑制', async () => {
+  const { page, host } = handle;
+  const sessionId = await currentSessionId();
+  // 留一条消息，让时间线非空（thinking 动画挂在时间线末位）
+  await host.send({ type: 'addMessage', sessionId, role: 'user', content: 'spin 冒烟' });
+  // 基线：普通会话点亮 thinking → 帧动画出现在时间线且不带 data-hidden
+  await host.send({ type: 'showThinkingAnimation', sessionId, show: true });
+  const frames = page.locator('.msg-timeline-item .thinking-frames');
+  await expect(frames).toHaveCount(1);
+  await expect(frames).not.toHaveAttribute('data-hidden', '');
+  // 进入 spin：同样的点亮消息被渲染口抑制（父对话不发起 LLM 轮次，US-39 验收 4；
+  // 判据唯一实现 src/webview/thinkingVisibility.ts 的 shouldShowThinkingForWorkMode）
+  await host.send({ type: 'setWorkMode', sessionId, workMode: 'spin' });
+  await host.send({ type: 'showThinkingAnimation', sessionId, show: true });
+  await expect(frames).toHaveAttribute('data-hidden', '');
 });
 
 test('US-39 验收 3：非当前会话的 setWorkMode 不影响当前视图', async () => {

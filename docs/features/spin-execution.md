@@ -19,7 +19,7 @@ last_reviewed: 2026-11-30
 - 场景 1：节点一轮正常完成
   - **AC-1**（FR-001）：GIVEN 子对话在收尾前投递 `Reply` WHEN SpinLoop 的等待结束 THEN 以 `Reply` 内容走验收判定（有验收条件）或直接通过（无验收条件）
 - 场景 2：子对话无 `Reply` 收尾
-  - **AC-2**（FR-001）：GIVEN 子对话未投递 `Reply` 即收尾（用户中止该子对话 / 子对话 LLM 请求异常 / Reminder 催办耗尽仍未调用 `Reply`）WHEN SpinLoop 的等待结束 THEN 该轮按无 `Reply` 失败结束，不无限等待
+  - **AC-2**（FR-001）：GIVEN 子对话未投递 `Reply` 即收尾（子对话被删除 / 子对话 LLM 请求异常 / Reminder 催办耗尽仍未调用 `Reply`）WHEN SpinLoop 的等待结束 THEN 该轮按无 `Reply` 失败结束，不无限等待
   - **AC-3**（FR-002）：GIVEN 无验收条件的节点 WHEN 第一轮发生无 `Reply` 失败 THEN 该轮不判通过、立即重试，重试轮 `Reply` 到达后节点通过（子代理共调用两次）
   - **AC-4**（FR-002）：GIVEN 验收失败上限为 1 的节点 WHEN 先发生一次无 `Reply` 失败、再发生一次验收失败 THEN 只有验收失败计入上限（共两次子代理调用后循环以 Stopped 收尾）
 - 场景 3：中止
@@ -52,11 +52,13 @@ SpinLoop 为节点的一轮执行经 Agent 工具起一个子对话（Master 角
   `core-rs/src/spin.rs`）；
   连续验收失败达到上限，整个 spin 以 `Stopped` 收尾。没有验收条件的节点不发生验收失败
   （`Reply` 即通过）。
-- **无 `Reply` 失败**：子对话按 FR-001 收尾但没有 `Reply`——用户中止了该子对话、子对话的
+- **无 `Reply` 失败**：子对话按 FR-001 收尾但没有 `Reply`——子对话被删除、子对话的
   LLM 请求异常、或 Reminder 催办耗尽仍未调用 Reply 工具（Agent 工具未能起会话同属此类）。
   该轮**直接判定失败**：不进入验收判定、不写节点 note、立即重试。这类失败与验收无关，
   **不占用**验收失败上限；没有验收条件的节点同样重试。它也没有独立上限（持续故障时由用户
-  abort 兜底，见第 4 节）。
+  abort 兜底，见第 4 节）。用户不能从 UI 单独中止子对话（abort 置灰，见
+  [abort-button.md FR-002](abort-button.md#fr-002中止范围)），因此「用户中止该子对话」
+  不是无 `Reply` 失败的来源。
 
 ## 3. 行为规格
 

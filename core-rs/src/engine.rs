@@ -551,14 +551,11 @@ impl SessionState {
 /// 被 abort 打断的 `userChoice` 帧 id（specs/050 FR-001）。
 ///
 /// 打断靠 drop sender，等待方只能拿到 `Disconnected`，无法自行分辨「超时」与「被中止」；
-/// 而两者的工具结果口径不同（超时保留本轮、中止按既有语义收尾）。打断侧在这里留下原因，
-/// 等待方消费后即删——不读会话的 `cancel` 标志：那个标志会被消费循环随查询收尾复位，
-/// 事后读到的值不能代表「这次等待是被谁打断的」。
-///
-/// 进程级而非 per-session：帧 id 全局唯一，且条目只在「打断」到「等待方醒来」的极短
-/// 窗口内存在（`abort_session_scope` 不返回前等待方就会被唤醒）。
-static ABORTED_CHOICE_REQUESTS: std::sync::LazyLock<Mutex<HashSet<u64>>> =
-    std::sync::LazyLock::new(|| Mutex::new(HashSet::new()));
+/// 而两者的工具结果口径不同（超时保留本轮、中止按既有语义收尾）。打断侧在**总线实例**
+/// （`CoreBus::aborted_choice_requests`）里留下原因，等待方消费后即删——不读会话的
+/// `cancel` 标志：那个标志会被消费循环随查询收尾复位，事后读到的值不能代表「这次等待
+/// 是被谁打断的」。标记归总线而不是进程级全局：请求 id 是每条总线各自计数，全局表在
+/// 同进程多 Core（测试并行）时会跨实例撞 id（见 `bus.rs` 该字段的说明）。
 
 pub struct Core {
     pub bus: SharedBus,
@@ -1225,6 +1222,22 @@ impl Core {
     /// 中止范围内被取消的子代理向创建者回报「已被取消」
     /// （`docs/features/abort-button.md` FR-002）。
     pub fn on_abort(self: &Arc<Self>, session_id: &str) {
+        // spin 子对话不支持 abort（`docs/features/abort-button.md` FR-002）：它的生命周期
+        // 由 SpinLoop 拥有，单独中止只会触发 SpinLoop 的无 `Reply` 重试、再起一个新子对话，
+        // 等效 abort 失效——要停它只能 abort 整个 spin（中止范围递归含它）。UI 的置灰判据
+        // 读对话列表元数据（可能短暂过期），这里按 core 自己的登记事实兜底 no-op。
+        if let Some(creator) = crate::subagent::creator_of(session_id) {
+            let creator_is_spin = self
+                .session_if_exists(&creator)
+                .map(|state| state.lock().unwrap().work_mode == WorkMode::Spin)
+                .unwrap_or(false);
+            if creator_is_spin {
+                self.log(&format!(
+                    "abort for {session_id} dropped: creator {creator} is in spin mode"
+                ));
+                return;
+            }
+        }
         if let Some(state) = self.session_if_exists(session_id) {
             let work_mode = state.lock().unwrap().work_mode;
             if work_mode == WorkMode::Spin {
@@ -3591,8 +3604,8 @@ impl Core {
             Some(value) => Ok(value),
             None => {
                 // 两个来源收敛动作完全相同，但工具结果的口径不同，所以原因必须准。
-                // `recv_timeout` 只给出 `Disconnected`，原因由打断侧留下的标记判定。
-                let aborted = ABORTED_CHOICE_REQUESTS.lock().unwrap().remove(&id);
+                // `recv_timeout` 只给出 `Disconnected`，原因由打断侧留在总线上的标记判定。
+                let aborted = self.bus.lock().unwrap().take_aborted_choice(id);
                 let reason = if aborted {
                     UserChoiceEnd::Aborted
                 } else {
@@ -3613,14 +3626,7 @@ impl Core {
     /// `Disconnected`。作废宣告由等待方（`waiting_request`）统一发出，这里只负责打断。
     fn abort_pending_user_choice(&self, session_id: &str) {
         let mut bus = self.bus.lock().unwrap();
-        let aborted = bus.abort_pending_user_choice(session_id);
-        drop(bus);
-        if aborted.is_empty() {
-            return;
-        }
-        // 记下「这次等待是被 abort 打断的」：等待方随后的 `recv_timeout` 只会拿到
-        // `Disconnected`，分不清超时与打断，靠这里显式留下的原因判定（specs/050 FR-001）。
-        ABORTED_CHOICE_REQUESTS.lock().unwrap().extend(aborted);
+        bus.abort_pending_user_choice(session_id);
     }
 
     /// 宣告一次 `userChoice` 作废（specs/050 FR-001 的唯一出口）。
