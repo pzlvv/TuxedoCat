@@ -329,6 +329,17 @@ test('复制选区与粘贴快捷键', async () => {
   // 复制内容是第 0 行文本的非空片段（提示符或输入文本都算，取决于起点落在哪）
   expect('welcome-1hello world'.includes(copied)).toBe(true);
 
+  // 等真实系统剪贴板就绪再按粘贴键：复制路径的 writeText 是 fire-and-forget
+  // （夹具 copyText 未 await），Chromium 提交到系统剪贴板有延迟；粘贴读的是
+  // 原生 paste 事件自带的 clipboardData 快照，写未提交时载荷为空、xterm 静默
+  // 不贴任何东西（CI run 46348537956：复制到粘贴只隔 10ms，input 停在
+  // `hello world`）。这不是产品缺陷，是观测点缺了一个等待。
+  await expect
+    .poll(async () =>
+      page.evaluate(() => navigator.clipboard.readText().catch(() => '')),
+    )
+    .toBe(copied);
+
   // Ctrl+Shift+V 把剪贴板内容原样送进 stdin。
   // 判据是「送进去的正是剪贴板里那段」——不再要求它出现在回显里：拖选到的若是
   // 提示符片段，它本就不会出现在 type 出来的输入文本中。
