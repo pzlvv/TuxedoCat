@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-10-27
+last_reviewed: 2026-11-30
 ---
 
 # 规格：Spin 模式执行循环（SpinLoop）
@@ -48,7 +48,8 @@ SpinLoop 为节点的一轮执行经 Agent 工具起一个子对话（Master 角
 一轮执行只有两类失败，重试语义互相独立：
 
 - **验收失败**：有验收条件、`Reply` 已到达、LLM 评审不通过。`Reply` 内容写入节点 note 作
-  为下一轮的反馈，重试并计入该节点的连续验收失败上限（`MAX_ATTEMPTS`，`core-rs/src/spin.rs`）；
+  为下一轮的反馈，重试并计入该节点的连续验收失败上限（`MAX_ATTEMPTS`，值为 16，
+  `core-rs/src/spin.rs`）；
   连续验收失败达到上限，整个 spin 以 `Stopped` 收尾。没有验收条件的节点不发生验收失败
   （`Reply` 即通过）。
 - **无 `Reply` 失败**：子对话按 FR-001 收尾但没有 `Reply`——用户中止了该子对话、子对话的

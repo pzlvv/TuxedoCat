@@ -938,6 +938,13 @@ fn spin_loop_stops_only_on_acceptance_failures() {
     );
 }
 
+/// 锁定默认上限数值：验收失败上限是产品行为基线（L2 修订为 16），
+/// 防止无意改动后测试仍绿（现有用例都经 `set_max_attempts` 覆盖自己的值）。
+#[test]
+fn max_attempts_default_is_16() {
+    assert_eq!(MAX_ATTEMPTS, 16);
+}
+
 #[test]
 fn spin_loop_stops_after_max_attempts() {
     let sandbox = Sandbox::new("spin-stop");
