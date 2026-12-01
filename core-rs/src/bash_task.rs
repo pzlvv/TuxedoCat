@@ -81,22 +81,38 @@ pub fn background_reminder_kill_command(pid: u32) -> String {
 
 // ==================== 输出文件 ====================
 
-/// 任务输出目录：`TMPDIR` / `TEMP` / `/tmp` 之下（对齐 `TaskOutput.getTaskOutputDir`）。
+/// 任务输出根目录：`~/<configDir>/<tmpTaskDirName>`（`tmpTaskDirName` 来自
+/// `src/config/project.json`，build.rs 构建期烧入——源码不持有产品字面量）。
 ///
-/// 注意 JS 的 `process.env.TMPDIR || process.env.TEMP || '/tmp'` 是「假值回退」：
-/// 空串同样回退，这里用 `filter(!is_empty)` 对齐。
-pub fn task_output_dir() -> PathBuf {
-    let base = std::env::var("TMPDIR")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var("TEMP").ok().filter(|value| !value.is_empty()))
-        .unwrap_or_else(|| "/tmp".to_string());
-    PathBuf::from(base).join(TASK_OUTPUT_DIR_NAME)
+/// 落点按用户隔离：`configHome` 在用户主目录下，同机多 OS 用户 / 多 SSH 账号
+/// 各写各的目录，不存在共享 `/tmp` 上的跨用户权限冲突（第二个用户建不出输出
+/// 文件、输出对其他用户可读）。宿主环境或主目录解析不出时返回错误，**不**
+/// 回退全局共享目录（架构铁律 1：不过度 fallback）。
+pub fn task_output_dir() -> Result<PathBuf, String> {
+    Ok(crate::config::config_home()?.join(TASK_OUTPUT_DIR_NAME))
 }
 
-/// 任务输出文件路径（对齐 `getTaskOutputPath`）
-pub fn task_output_path(task_id: &str) -> PathBuf {
-    task_output_dir().join(format!("{task_id}.output"))
+/// 任务输出文件路径：`<task_output_dir>/<sessionId>/<taskId>.output`。
+///
+/// 会话再分一层：对话删除与对话空间清理（`history.rs` 的
+/// `delete_single_conversation` / `remove_conversation_space`）按会话 id 整目录
+/// 删除，输出文件跟随对话生命周期，不在配置目录里留孤儿。
+pub fn task_output_path(session_id: &str, task_id: &str) -> Result<PathBuf, String> {
+    crate::history::validate_session_id(session_id)?;
+    Ok(task_output_dir()?
+        .join(session_id)
+        .join(format!("{task_id}.output")))
+}
+
+/// 删除指定会话的全部任务输出（对话删除 / 对话空间清理调用）。
+///
+/// 尽力而为：任务还在跑时输出文件被子进程句柄占着（Windows 上删不掉），删除
+/// 对话不应因此失败——与 `history::delete_session_tool_results` 的忽略口径一致。
+pub fn delete_outputs_for_session(session_id: &str) {
+    let Ok(dir) = task_output_dir() else {
+        return;
+    };
+    let _ = std::fs::remove_dir_all(dir.join(session_id));
 }
 
 /// 任务 ID：`bg-<millis>-<suffix>`（对齐 `LocalShellTask.generateTaskId`）
@@ -387,10 +403,13 @@ pub fn advance_reminder_clock(clock: &mut ReminderClock, awake_ms: u64) -> Vec<u
 /// 读取任务输出文件的尾部（最多 `max_chars * 4` 字节，按 UTF-8 解码）。
 ///
 /// 后台任务由子进程直接写文件，这里只取尾部做提醒预览，避免把整个输出读进内存。
-pub fn read_output_tail(task_id: &str, max_chars: usize) -> String {
+pub fn read_output_tail(session_id: &str, task_id: &str, max_chars: usize) -> String {
     use std::io::{Read, Seek, SeekFrom};
 
-    let Ok(mut file) = std::fs::File::open(task_output_path(task_id)) else {
+    let Ok(path) = task_output_path(session_id, task_id) else {
+        return String::new();
+    };
+    let Ok(mut file) = std::fs::File::open(path) else {
         return String::new();
     };
     let Ok(size) = file.metadata().map(|meta| meta.len()) else {
@@ -550,12 +569,14 @@ pub fn spawn_background(
     // 这里不能自己用 `WorkViewHandle::of` 猜：那个函数在代理缺失时回 `None`，
     // 于是隔离会话会静默落到本机 spawn，把命令写到真实磁盘（fail-open）。
     spawn_background_with_view(command, cwd, description, session_id, hooks, None)
+        .map(|(task_id, _)| task_id)
 }
 
 /// 带视图状态的后台命令入口（工具层用这个）。
 ///
 /// `view` 为 `Some(...)` 时命令经代理代执行；隔离归属但视图不可用时回错误，
-/// **不**退回本机 spawn。
+/// **不**退回本机 spawn。成功时返回 `(taskId, 输出文件路径)`——路径与 spawn 用
+/// 同一次解析结果，调用方（tool_result 文案）不重算。
 pub fn spawn_background_with_view(
     command: &str,
     cwd: &str,
@@ -563,9 +584,10 @@ pub fn spawn_background_with_view(
     session_id: &str,
     hooks: Option<Hooks>,
     view: Option<&crate::work_view::WorkViewHandle>,
-) -> Result<String, String> {
+) -> Result<(String, PathBuf), String> {
     let task_id = generate_task_id();
-    let path = task_output_path(&task_id);
+    let path = task_output_path(session_id, &task_id)
+        .map_err(|err| format!("Failed to open output file for background command: {err}"))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|err| format!("mkdir task output dir failed: {err}"))?;
@@ -605,10 +627,11 @@ pub fn spawn_background_with_view(
             description,
             session_id,
             hooks,
-            task_id,
-            path,
+            task_id.clone(),
+            path.clone(),
             handle,
-        );
+        )
+        .map(|task_id| (task_id, path));
     }
 
     let child = cmd.spawn().map_err(|err| err.to_string())?;
@@ -629,7 +652,7 @@ pub fn spawn_background_with_view(
         (hooks.sync_background)(session_id);
     }
     watch(child, task_id.clone(), pid, kill, hooks);
-    Ok(task_id)
+    Ok((task_id, path))
 }
 
 /// 隔离会话的后台命令：由常驻挂载代理代执行，输出写进同一个任务输出文件。
@@ -796,7 +819,8 @@ fn handle_finish(task_id: &str, exit_code: i32, hooks: &Option<Hooks>) {
     // file mode 的 stdout 就是输出文件内容（对齐 `TaskOutput.getStdout`）。
     // 读**字节**再解码：`read_to_string` 是严格 UTF-8，Windows 上 cmd / 老工具按控制台
     // 代码页（简体中文 936 = GBK）写出时整份读失败、完成通知里的输出预览直接变空。
-    let stdout = std::fs::read(task_output_path(task_id))
+    let stdout = task_output_path(&finished.session_id, task_id)
+        .and_then(|path| std::fs::read(path).map_err(|err| err.to_string()))
         .map(|bytes| crate::text_decode::decode_bytes(&bytes))
         .unwrap_or_default();
     let notification = build_completion_notification(&finished, &stdout);

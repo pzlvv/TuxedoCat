@@ -127,13 +127,43 @@ fn delete_conversation_removes_all_related_files() {
     append_message("s1", PROJECT, &user_message("hi", "u1"), None).unwrap();
     let dir = sandbox.conversation_dir(PROJECT);
     std::fs::write(dir.join("s1.compact_archive.jsonl"), "archived").unwrap();
+    // 后台任务输出文件跟随删除（`<tmpTaskDirName>/<sessionId>/` 整目录）
+    let output = crate::bash_task::task_output_path("s1", "bg-1-2").unwrap();
+    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+    std::fs::write(&output, "out").unwrap();
 
     delete_conversation("s1", PROJECT).unwrap();
     assert!(!dir.join("s1.meta.json").exists());
     assert!(!dir.join("s1.jsonl").exists());
     assert!(!dir.join("s1.compact_archive.jsonl").exists());
+    assert!(!output.exists(), "任务输出应随会话删除");
     // 删除不存在的会话不报错
     delete_conversation("s1", PROJECT).unwrap();
+}
+
+#[test]
+fn remove_conversation_space_also_removes_task_outputs() {
+    let sandbox = Sandbox::new("history-space-outputs");
+    create_conversation("s1", PROJECT, json!({ "sessionId": "s1" })).unwrap();
+    create_conversation("s2", PROJECT, json!({ "sessionId": "s2" })).unwrap();
+    let output1 = crate::bash_task::task_output_path("s1", "bg-1-1").unwrap();
+    std::fs::create_dir_all(output1.parent().unwrap()).unwrap();
+    std::fs::write(&output1, "out").unwrap();
+    let output2 = crate::bash_task::task_output_path("s2", "bg-2-1").unwrap();
+    std::fs::create_dir_all(output2.parent().unwrap()).unwrap();
+    std::fs::write(&output2, "out").unwrap();
+
+    let dir_name = sandbox
+        .conversation_dir(PROJECT)
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let (files, bytes) = remove_conversation_space(&dir_name).unwrap();
+    assert!(files > 0 && bytes > 0);
+    assert!(!output1.exists(), "空间清理应带走 s1 的任务输出");
+    assert!(!output2.exists(), "空间清理应带走 s2 的任务输出");
 }
 
 /// 删除后由在途写盘触发建档不得让会话复活

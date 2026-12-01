@@ -486,7 +486,6 @@ fn bash_timeout_moves_the_command_to_the_background() {
     // 前台命令**不会**因超时被杀，
     // 而是转入后台继续跑（`triggerAutoBackground('timeout')` → `autoBackgroundCommand`）。
     let sandbox = Sandbox::new("tools-bash-timeout");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let outcome = execute(
@@ -542,7 +541,6 @@ fn bash_timeout_moves_the_command_to_the_background() {
         "被中止后记录已移除"
     );
 
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -550,7 +548,6 @@ fn bash_timeout_moves_the_command_to_the_background() {
 fn bash_timeout_reminder_mentions_find_for_find_commands() {
     // 命令里出现 `find` 时，自动转后台的说明追加一条 reminder
     let sandbox = Sandbox::new("tools-bash-timeout-find");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let outcome = execute(
@@ -564,7 +561,6 @@ fn bash_timeout_reminder_mentions_find_for_find_commands() {
         text(&outcome)
     );
     crate::bash_task::abort_tasks_for_session("s-tools");
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -574,7 +570,6 @@ fn bash_manual_background_converts_and_requests_loop_pause() {
     // 与自动转后台同一条路径。区别只有两点：转换成功置
     // 循环暂停信号；没有 tool_use_id 的执行不登记（按钮无从触发）。
     let sandbox = Sandbox::new("tools-bash-manual-bg");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let pause = LoopPauseSignal::default();
@@ -643,7 +638,6 @@ fn bash_manual_background_converts_and_requests_loop_pause() {
     );
 
     crate::bash_task::abort_tasks_for_session("s-tools");
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -1061,7 +1055,6 @@ fn bash_returns_when_the_shell_exits_even_if_a_grandchild_holds_the_pipe() {
     // 读线程不会自然结束，排水宽限（`PIPE_DRAIN_GRACE_MS`）后用快照收尾：
     // 不转后台、不登记任务、不挂死。
     let sandbox = Sandbox::new("tools-bash-exit-grandchild-pipe");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let started = std::time::Instant::now();
@@ -1091,7 +1084,6 @@ fn bash_returns_when_the_shell_exits_even_if_a_grandchild_holds_the_pipe() {
         "shell 退出后不该等孙进程（sleep 3）自然退出，实际 {elapsed:?}"
     );
 
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -1239,21 +1231,6 @@ fn bash_spawn_failure_is_reported() {
 
 // ==================== 后台 Bash 任务（`run_in_background`） ====================
 
-/// 把 `TMPDIR` 指到沙箱里（后台任务的输出文件落在 `TASK_OUTPUT_DIR_NAME`/）
-fn point_tmpdir_at(path: &Path) -> Option<String> {
-    let previous = std::env::var("TMPDIR").ok();
-    std::fs::create_dir_all(path).expect("create tmp dir");
-    std::env::set_var("TMPDIR", path);
-    previous
-}
-
-fn restore_tmpdir(previous: Option<String>) {
-    match previous {
-        Some(value) => std::env::set_var("TMPDIR", value),
-        None => std::env::remove_var("TMPDIR"),
-    }
-}
-
 fn background_hooks(captured: &std::sync::Arc<BackgroundCapture>) -> crate::bash_task::Hooks {
     let notify = std::sync::Arc::clone(captured);
     let sync = std::sync::Arc::clone(captured);
@@ -1318,7 +1295,6 @@ fn wait_for_background_notification(
 #[test]
 fn bash_background_returns_a_task_id_immediately() {
     let sandbox = Sandbox::new("tools-bash-background");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let captured = std::sync::Arc::new(BackgroundCapture::default());
@@ -1353,7 +1329,9 @@ fn bash_background_returns_a_task_id_immediately() {
     assert!(
         body.contains(&format!(
             "Output is being written to: {}",
-            crate::bash_task::task_output_path(&task_id).to_string_lossy()
+            crate::bash_task::task_output_path("s-bg", &task_id)
+                .unwrap()
+                .to_string_lossy()
         )),
         "got {body}"
     );
@@ -1366,14 +1344,12 @@ fn bash_background_returns_a_task_id_immediately() {
         notification.contains("Output (first 500 chars):\nbg"),
         "{notification}"
     );
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
 #[test]
 fn bash_background_coerces_truthy_values_like_zod() {
     let sandbox = Sandbox::new("tools-bash-background-coerce");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
     let ctx = context(&sandbox);
 
@@ -1398,7 +1374,6 @@ fn bash_background_coerces_truthy_values_like_zod() {
         );
         assert_eq!(text(&outcome), "foreground", "input={falsy}");
     }
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -1408,7 +1383,6 @@ fn sleep_moves_to_the_background_when_a_background_task_completes() {
     // 若收到**本会话**的后台任务完成通知，立刻把 sleep 转入后台，
     // 避免阻塞模型处理通知（不等最短运行时长）。
     let sandbox = Sandbox::new("tools-bash-sleep-notify");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let captured = std::sync::Arc::new(BackgroundCapture::default());
@@ -1440,7 +1414,6 @@ fn sleep_moves_to_the_background_when_a_background_task_completes() {
     );
 
     crate::bash_task::abort_tasks_for_session("s-bg");
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -1449,7 +1422,6 @@ fn foreground_command_needs_three_seconds_before_a_completion_notification_backg
     // `AUTO_BG_MIN_RUNNING_MS`：普通命令（有前台预算）收到后台任务完成
     // 通知时，只有已运行 ≥ 3s 才自动转后台。
     let sandbox = Sandbox::new("tools-bash-auto-bg-min");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let captured = std::sync::Arc::new(BackgroundCapture::default());
@@ -1501,14 +1473,12 @@ fn foreground_command_needs_three_seconds_before_a_completion_notification_backg
     );
 
     crate::bash_task::abort_tasks_for_session("s-bg");
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
 #[test]
 fn bash_background_syncs_the_session_background_fact() {
     let sandbox = Sandbox::new("tools-bash-background-sync");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let captured = std::sync::Arc::new(BackgroundCapture::default());
@@ -1528,7 +1498,6 @@ fn bash_background_syncs_the_session_background_fact() {
         captured.background_syncs.lock().unwrap().as_slice(),
         ["s-bg", "s-bg"]
     );
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 
@@ -3703,11 +3672,12 @@ fn auto_background_failure_falls_back_to_exit_code_124() {
     // 打开输出文件失败时杀掉子进程、按「超时失败」收尾：
     // `{stdout}\n{stderr}`，退出码 124。
     let sandbox = Sandbox::new("tools-bash-auto-background-failure");
-    // 把 TMPDIR 指向一个普通文件：`<TMPDIR>/<tmpTaskDirName>` 无法创建
+    // 把主目录指向一个普通文件：输出目录 `<HOME>/<configDir>/<tmpTaskDirName>`
+    // 无法创建（`home_dir` 只读环境变量，不校验是不是目录）
     let blocker = sandbox.root.join("not-a-dir");
     std::fs::write(&blocker, b"x").unwrap();
-    let previous = std::env::var("TMPDIR").ok();
-    std::env::set_var("TMPDIR", &blocker);
+    std::env::set_var("USERPROFILE", &blocker);
+    std::env::set_var("HOME", &blocker);
 
     let outcome = execute(
         "Bash",
@@ -3722,7 +3692,6 @@ fn auto_background_failure_falls_back_to_exit_code_124() {
         body.contains("Command timed out after") && body.contains("failed to open output file"),
         "got {body}"
     );
-    restore_tmpdir(previous);
 }
 
 // ==================== Read 二进制判定对照表 ====================
@@ -5540,7 +5509,6 @@ fn bash_detach_true_bypasses_the_gate_and_is_inert_without_constructs() {
 #[test]
 fn bash_detach_true_foreground_still_auto_backgrounds_on_timeout() {
     let sandbox = Sandbox::new("tools-bash-detach-rejoin");
-    let previous = point_tmpdir_at(&sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let outcome = execute(
@@ -5555,7 +5523,6 @@ fn bash_detach_true_foreground_still_auto_backgrounds_on_timeout() {
 
     crate::bash_task::abort_tasks_for_session("s-tools");
     assert_eq!(crate::bash_task::running_count_for_session("s-tools"), 0);
-    restore_tmpdir(previous);
     crate::bash_task::reset_for_test();
 }
 

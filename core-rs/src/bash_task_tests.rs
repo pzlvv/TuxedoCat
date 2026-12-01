@@ -2,33 +2,8 @@
 
 use super::*;
 use crate::test_support::Sandbox;
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
-
-/// 把 `TMPDIR` 指到沙箱里，让输出文件落在临时目录而不是真实 `%TEMP%`。
-/// 退出时还原（`bash_task::task_output_dir` 每次调用都读环境变量）。
-struct TmpDirGuard {
-    previous: Option<String>,
-}
-
-impl TmpDirGuard {
-    fn set(path: &Path) -> TmpDirGuard {
-        let previous = std::env::var("TMPDIR").ok();
-        std::fs::create_dir_all(path).expect("create tmp dir");
-        std::env::set_var("TMPDIR", path);
-        TmpDirGuard { previous }
-    }
-}
-
-impl Drop for TmpDirGuard {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => std::env::set_var("TMPDIR", value),
-            None => std::env::remove_var("TMPDIR"),
-        }
-    }
-}
 
 /// 钩子捕获到的调用
 #[derive(Default)]
@@ -157,15 +132,37 @@ fn completion_notification_truncates_output_at_five_hundred_chars() {
 // ==================== 输出路径 ====================
 
 #[test]
-fn output_path_follows_tmpdir() {
+fn output_path_follows_config_home_per_session() {
     let sandbox = Sandbox::new("bash-task-paths");
-    let tmp = sandbox.root.join("tmp");
-    let _guard = TmpDirGuard::set(&tmp);
-    assert_eq!(task_output_dir(), tmp.join(TASK_OUTPUT_DIR_NAME));
+    let root = sandbox
+        .home
+        .join(&sandbox.config_dir_name)
+        .join(TASK_OUTPUT_DIR_NAME);
+    assert_eq!(task_output_dir().unwrap(), root);
     assert_eq!(
-        task_output_path("bg-1-2"),
-        tmp.join(TASK_OUTPUT_DIR_NAME).join("bg-1-2.output")
+        task_output_path("s-bg", "bg-1-2").unwrap(),
+        root.join("s-bg").join("bg-1-2.output")
     );
+    // 非法会话 id 拒绝落路径（防路径穿越）
+    assert!(task_output_path("../escape", "bg-1-2").is_err());
+    assert!(task_output_path("a/b", "bg-1-2").is_err());
+}
+
+#[test]
+fn delete_outputs_for_session_removes_the_session_directory() {
+    let sandbox = Sandbox::new("bash-task-delete-outputs");
+    let path = task_output_path("s-bg", "bg-1-2").unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "output").unwrap();
+    let other = task_output_path("s-other", "bg-9-9").unwrap();
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::write(&other, "output").unwrap();
+
+    delete_outputs_for_session("s-bg");
+    assert!(!path.exists(), "会话输出目录应整体删除");
+    assert!(other.exists(), "其它会话的输出不受影响");
+    // 不存在的会话删除不报错
+    delete_outputs_for_session("s-gone");
 }
 
 // ==================== 注册表与进程 ====================
@@ -173,7 +170,6 @@ fn output_path_follows_tmpdir() {
 #[test]
 fn spawn_background_writes_output_and_notifies() {
     let sandbox = Sandbox::new("bash-task-spawn");
-    let _guard = TmpDirGuard::set(&sandbox.root.join("tmp"));
     reset_for_test();
 
     let captured = Arc::new(Captured::default());
@@ -210,7 +206,7 @@ fn spawn_background_writes_output_and_notifies() {
     );
 
     // 输出文件就是子进程的 stdout（file mode）
-    let path = task_output_path(&task_id);
+    let path = task_output_path("s-bg", &task_id).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap().trim_end(), "hello");
     assert_eq!(task_status(&task_id), Some(TaskStatus::Completed));
     assert_eq!(running_count_for_session("s-bg"), 0);
@@ -223,7 +219,6 @@ fn spawn_background_writes_output_and_notifies() {
 #[test]
 fn background_failure_reports_a_non_zero_exit_code() {
     let sandbox = Sandbox::new("bash-task-failure");
-    let _guard = TmpDirGuard::set(&sandbox.root.join("tmp"));
     reset_for_test();
 
     let captured = Arc::new(Captured::default());
@@ -247,7 +242,6 @@ fn background_failure_reports_a_non_zero_exit_code() {
 #[test]
 fn aborting_a_session_drops_the_completion_notification() {
     let sandbox = Sandbox::new("bash-task-abort");
-    let _guard = TmpDirGuard::set(&sandbox.root.join("tmp"));
     reset_for_test();
 
     let captured = Arc::new(Captured::default());
@@ -276,7 +270,6 @@ fn aborting_a_session_drops_the_completion_notification() {
 #[test]
 fn completing_tasks_fire_the_completed_event() {
     let sandbox = Sandbox::new("bash-task-event");
-    let _guard = TmpDirGuard::set(&sandbox.root.join("tmp"));
     reset_for_test();
 
     let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -331,7 +324,6 @@ fn completing_tasks_fire_the_completed_event() {
 #[test]
 fn completion_notifies_the_engine_before_clearing_background() {
     let sandbox = Sandbox::new("bash-task-finish-order");
-    let _guard = TmpDirGuard::set(&sandbox.root.join("tmp"));
     reset_for_test();
 
     let events: Arc<Mutex<Vec<&'static str>>> = Arc::new(Mutex::new(Vec::new()));

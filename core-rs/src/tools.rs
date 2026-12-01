@@ -1987,9 +1987,16 @@ fn run_bash(input: &Value, ctx: &ToolContext) -> ToolOutcome {
             ctx.background.clone(),
             view,
         ) {
-            Ok(task_id) => with_sed_read_reminder(
+            Ok((task_id, output_path)) => with_sed_read_reminder(
                 &command,
-                ToolOutcome::Success(background_result_text(&task_id, "", "", false, None)),
+                ToolOutcome::Success(background_result_text(
+                    &task_id,
+                    "",
+                    "",
+                    false,
+                    None,
+                    &output_path.to_string_lossy(),
+                )),
             ),
             // spawn / 打开输出文件失败时 stdout 为空、退出码 1，
             // 错误文本走普通拼接路径（`Result.ts` 会再补一行 `Exit code: 1`）。
@@ -2412,33 +2419,35 @@ fn auto_background_command(
 
     let elapsed = started.elapsed().as_millis() as u64;
     let task_id = crate::bash_task::generate_auto_task_id();
-    let path = crate::bash_task::task_output_path(&task_id);
 
-    // 打开输出文件失败：杀掉子进程按「超时失败」收尾
-    let mut file = match path
-        .parent()
-        .map(std::fs::create_dir_all)
-        .unwrap_or(Ok(()))
-        .map_err(|err| err.to_string())
-        .and_then(|_| std::fs::File::create(&path).map_err(|err| err.to_string()))
-    {
-        Ok(file) => file,
-        Err(error) => {
-            let mut child = child;
-            // 与中止同口径：连树一起杀，避免启动器模式下命令继续跑
-            let pid = child.id();
-            crate::bash_task::kill_tree(&mut child, pid);
-            let stdout = sink.lock().unwrap().full.clone();
-            let stderr = format!(
-                "Command timed out after {elapsed}ms, and failed to open output file for \
+    // 打开输出文件失败（含落点解析失败：宿主环境 / 主目录不可得）：杀掉子进程
+    // 按「超时失败」收尾
+    let (output_path, mut file) =
+        match crate::bash_task::task_output_path(&ctx.session_id, &task_id).and_then(|path| {
+            path.parent()
+                .map(std::fs::create_dir_all)
+                .unwrap_or(Ok(()))
+                .map_err(|err| err.to_string())
+                .and_then(|_| std::fs::File::create(&path).map_err(|err| err.to_string()))
+                .map(|file| (path, file))
+        }) {
+            Ok(pair) => pair,
+            Err(error) => {
+                let mut child = child;
+                // 与中止同口径：连树一起杀，避免启动器模式下命令继续跑
+                let pid = child.id();
+                crate::bash_task::kill_tree(&mut child, pid);
+                let stdout = sink.lock().unwrap().full.clone();
+                let stderr = format!(
+                    "Command timed out after {elapsed}ms, and failed to open output file for \
                  auto-background: {error}"
-            );
-            return ToolOutcome::CommandFailed {
-                text: join_stdout_stderr(&stdout, &stderr),
-                exit_code: 124,
-            };
-        }
-    };
+                );
+                return ToolOutcome::CommandFailed {
+                    text: join_stdout_stderr(&stdout, &stderr),
+                    exit_code: 124,
+                };
+            }
+        };
 
     // 已累积输出先落文件，再原子地挂上文件句柄（写**原始字节**：解码只发生在提交给
     // 模型 / UI 的那一侧，落盘保留进程实际吐出的内容）
@@ -2488,6 +2497,7 @@ fn auto_background_command(
             reminder,
             true,
             Some(elapsed),
+            &output_path.to_string_lossy(),
         )),
     )
 }
@@ -2564,10 +2574,8 @@ fn background_result_text(
     stderr: &str,
     auto_backgrounded: bool,
     elapsed_ms: Option<u64>,
+    output_path: &str,
 ) -> String {
-    let output_path = crate::bash_task::task_output_path(task_id)
-        .to_string_lossy()
-        .to_string();
     let mut info = if auto_backgrounded {
         // 自动转后台的说明只在这里拼一次：`auto_background_command` 只回传命令自身的
         // stderr 与 `find` 提示，避免 taskId / 完成通知在同一个 tool_result 里出现两遍。
