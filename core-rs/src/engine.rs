@@ -1682,6 +1682,7 @@ impl Core {
                     &task.command,
                     now_ms.saturating_sub(task.start_time),
                     &bash_task::read_output_tail(
+                        &session_id,
                         &task.task_id,
                         bash_task::BACKGROUND_REMINDER_OUTPUT_CHARS,
                     ),

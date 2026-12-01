@@ -1201,8 +1201,6 @@ fn finished_sub_agent_rejects_user_message() {
 #[test]
 fn abort_request_stops_foreground_before_background() {
     let sandbox = Sandbox::new("engine-abort-phases");
-    let previous_tmpdir = std::env::var("TMPDIR").ok();
-    std::env::set_var("TMPDIR", sandbox.root.join("tmp"));
     let llm = FakeLlm::start(|_index, _body| openai_text_sse(&["ok"]));
     prepare(&sandbox, &llm.base_url, "auto");
     crate::bash_task::reset_for_test();
@@ -1264,10 +1262,6 @@ fn abort_request_stops_foreground_before_background() {
     );
 
     crate::bash_task::reset_for_test();
-    match previous_tmpdir {
-        Some(value) => std::env::set_var("TMPDIR", value),
-        None => std::env::remove_var("TMPDIR"),
-    }
 }
 
 #[test]
@@ -2725,8 +2719,6 @@ fn read_results_are_not_persisted_to_disk() {
 #[test]
 fn manual_background_pauses_the_loop_until_a_queued_message_arrives() {
     let sandbox = Sandbox::new("engine-manual-background");
-    let previous_tmpdir = std::env::var("TMPDIR").ok();
-    std::env::set_var("TMPDIR", sandbox.root.join("tmp"));
     crate::bash_task::reset_for_test();
 
     let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -2828,10 +2820,6 @@ fn manual_background_pauses_the_loop_until_a_queued_message_arrives() {
 
     crate::bash_task::abort_tasks_for_session("s1");
     crate::bash_task::reset_for_test();
-    match previous_tmpdir {
-        Some(value) => std::env::set_var("TMPDIR", value),
-        None => std::env::remove_var("TMPDIR"),
-    }
 }
 
 /// 写一份带 `features.maxTurns` 的 settings（沿用 `write_llm_settings` 的连接信息）
@@ -6694,8 +6682,6 @@ fn background_completion_notification_wakes_the_consumer_as_a_bash_message() {
 #[test]
 fn running_background_tasks_keep_the_session_out_of_idle() {
     let sandbox = Sandbox::new("engine-background-idle");
-    let previous_tmpdir = std::env::var("TMPDIR").ok();
-    std::env::set_var("TMPDIR", sandbox.root.join("tmp"));
     let llm = FakeLlm::start(|_index, _body| openai_text_sse(&["ok"]));
     prepare(&sandbox, &llm.base_url, "auto");
     crate::bash_task::reset_for_test();
@@ -6759,10 +6745,6 @@ fn running_background_tasks_keep_the_session_out_of_idle() {
     );
 
     crate::bash_task::reset_for_test();
-    match previous_tmpdir {
-        Some(value) => std::env::set_var("TMPDIR", value),
-        None => std::env::remove_var("TMPDIR"),
-    }
 }
 
 // ==================== 并行工具批 ====================

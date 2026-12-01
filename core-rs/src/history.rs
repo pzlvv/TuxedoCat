@@ -725,6 +725,8 @@ fn delete_single_conversation(dir: &std::path::Path, session_id: &str) -> Result
         }
     }
     delete_session_tool_results(dir, session_id);
+    // 后台任务输出文件跟随会话删除（`<tmpTaskDirName>/<sessionId>/` 整目录）
+    crate::bash_task::delete_outputs_for_session(session_id);
     Ok(())
 }
 
@@ -846,6 +848,22 @@ pub fn remove_conversation_space(dir_name: &str) -> Result<(u64, u64), String> {
         return Err(format!("Conversation space not found: {dir_name}"));
     }
     let (files, bytes) = dir_size(&dir);
+    // 任务输出跟随空间清理：`*.meta.json` 名即会话 id，逐个删输出子目录
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            // 工作区清单不是会话（对齐 `conversation_closure_in` 的口径）
+            if name == "workspace.meta.json" {
+                continue;
+            }
+            if let Some(id) = name.strip_suffix(".meta.json") {
+                crate::bash_task::delete_outputs_for_session(id);
+            }
+        }
+    }
     std::fs::remove_dir_all(&dir)
         .map_err(|err| format!("failed to remove conversation space {dir_name}: {err}"))?;
     Ok((files, bytes))
