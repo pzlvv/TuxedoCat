@@ -118,6 +118,8 @@ export function createRecordingCoreEventHandlers(): RecordingCoreEventHandlers {
     crossWorkspaceAgentReplyRequested: (e) => record('crossWorkspaceAgentReplyRequested', e),
     crossWorkspaceAgentAbortRequested: (e) => record('crossWorkspaceAgentAbortRequested', e),
     crossWorkspaceAgentEnded: (e) => record('crossWorkspaceAgentEnded', e),
+    crossWorkspaceAgentAppendMessageRequested: (e) =>
+      record('crossWorkspaceAgentAppendMessageRequested', e),
   };
 
   const list = <T extends CoreEvent['type']>(type: T): Array<Extract<CoreEvent, { type: T }>> =>

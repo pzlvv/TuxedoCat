@@ -271,6 +271,15 @@ export type CoreEvent =
    */
   | { type: 'crossWorkspaceAgentEnded'; sessionId: string; subSessionId: string }
   /**
+   * 发起方对跨工作区子代理的追加消息（specs/063 FR-001）。
+   *
+   * 发起方 Core 的 `deliver_agent_reply` 对已登记的远程子代理发本事件（`sessionId` 是
+   * 远程子代理的会话 id，即 link 表的键，寻址口径与 `crossWorkspaceAgentAbortRequested`
+   * 一致）；宿主按 link 表路由到目标 Connection，翻译成 `UiEvent.agentReplyReceived`
+   * （fromSessionId 取 link 登记的发起方会话 id），目标 Core 按既有入队语义投递。
+   */
+  | { type: 'crossWorkspaceAgentAppendMessageRequested'; sessionId: string; content: string }
+  /**
    * 瞬时状态提示（`docs/architecture/core-ui-separation.md` 第 4.9 节）。
    *
    * core 不拼文案：只给「键 + 参数」，翻译与呈现由 UI 承担（键在 `coreText.ts` 登记）。

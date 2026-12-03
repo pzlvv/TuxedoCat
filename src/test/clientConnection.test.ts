@@ -187,6 +187,7 @@ function createClientHarness(): ClientHarness {
     crossWorkspaceAgentReplyRequested: () => undefined,
     crossWorkspaceAgentAbortRequested: () => undefined,
     crossWorkspaceAgentEnded: () => undefined,
+    crossWorkspaceAgentAppendMessageRequested: () => undefined,
   });
   client.onCoreRequests({
     toolPermissionRequested: async () => ({ behavior: 'allow' }),

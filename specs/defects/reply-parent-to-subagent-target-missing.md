@@ -21,6 +21,10 @@ status: 已修
 同时 `core-rs/src/prompt.rs` 的核心原则与 `Agent` 工具说明两处无条件写明「子代理反馈时用
 `Reply` 回消息 / 对子代理有追加要求时用 `Reply` 沟通」，跨工作区子代理运行期间实际收不到。
 
+> 后续（2026-12）：反向投递已落地（[specs/063](../../docs/archive/specs/063-cross-workspace-subagent-append-message/spec.md)）——
+> 登记在册的跨工作区子代理现在可直接作为 `Reply` 目标，「运行在另一个工作区、本机无法投递」
+> 的错误分支与提示词收窄句已被投递行为取代；本规格的 RT-1 / RT-2 断言随之改为投递成功路径。
+
 ## 期望
 
 1. 跨工作区子代理作为 `Reply` 目标时，错误文案点明它运行在另一个工作区（`subagent::remote_workspace_of`
@@ -39,8 +43,9 @@ status: 已修
   工具返回成功文本 `message` 原文。
 - spin 语义（[docs/features/user-message-pipeline.md FR-007](../../docs/features/user-message-pipeline.md#fr-007spin-模式下的用户输入与-reply-投递)）与 `sub_agent_reply_called`
   置位时机不变。
-- 事件词汇表不动：本次不新增事件（反向投递是 L3，候选形态登记进
-  `docs/architecture/open-questions.md`）。
+- 事件词汇表不动：本次不新增事件（反向投递属 L3，已由
+  [specs/063](../../docs/archive/specs/063-cross-workspace-subagent-append-message/spec.md) 落地，新增
+  `CoreEvent.crossWorkspaceAgentAppendMessageRequested`）。
 - 提示词静态对照表 `core-rs/fixtures/systemPrompt.json` 与 `prompt.rs` 保持逐字一致。
 
 ## 回归测试
@@ -48,15 +53,21 @@ status: 已修
 - **RT-1**：`register_remote` 造态（只有远程登记、无本地会话）后，
   `Core::deliver_agent_reply` 指向该子代理返回错误含「另一个工作区」与目标身份、不含「不存在」
   （落点：`core-rs/src/engine_tests.rs` `reply_to_cross_workspace_subagent_reports_remote_workspace`）。
+  > 已由 specs/063 取代：现断言发出 `crossWorkspaceAgentAppendMessageRequested`
+  > （用例 `reply_to_registered_remote_sub_agent_emits_append_message_event`）。
 - **RT-2**：经 `Reply` 工具（`tools::execute` + 引擎 `subagent_hooks`）走同一条路径，
   工具结果点明目标工作区、含「当前会话 <调用者 id>」、不含 `subAgentId=`、不含「不存在」
   （落点：`core-rs/src/engine_tests.rs` `reply_tool_error_for_cross_workspace_target_names_the_remote_workspace`）。
+  > 已由 specs/063 取代：现断言工具成功返回 message 原文并发出追加消息事件
+  > （用例 `reply_tool_success_for_cross_workspace_target_emits_append_event`）。
 - **RT-3**：本地子代理作目标时 `Reply` 仍投递成功（工具成功文本为 message 原文、
   目标会话 `agent_messages` 收到一条 `origin = agent` 的消息）——先绿，锁住「不要修坏本地路径」
   （落点：`core-rs/src/engine_tests.rs` `reply_to_local_sub_agent_still_delivers`）。
 - **RT-4**：提示词两处（核心原则 / `Agent` 工具说明）都点明跨工作区子代理收不到追加消息、
   要求须在派发时写全，且保留「本工作区子代理可投递」的事实
   （落点：`core-rs/src/prompt_tests.rs` `reply_promise_matches_delivery_capability`）。
+  > 已由 specs/063 取代：现断言两处都声明可对运行中的跨工作区子代理追加消息、不得残留
+  > 「收不到 / 派发时写全」的收窄句（同一用例改写）。
 
 ## 验证记录
 

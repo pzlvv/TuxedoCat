@@ -88,11 +88,11 @@ export type CoreRequestHandlers = {
 
 ## 2. 事件词汇表
 
-四组词汇表，共 85 个事件：
+四组词汇表，共 86 个事件：
 
 | 词汇表 | 方向 | 语义 | 数量 | 处理方 |
 | --- | --- | --- | --- | --- |
-| `CoreEvent` | core → UI | 单向事实通知 | 34 | `WebViewUI`（`onCoreEvents` 映射表） |
+| `CoreEvent` | core → UI | 单向事实通知 | 35 | `WebViewUI`（`onCoreEvents` 映射表） |
 | `CoreRequest` | core → UI | 请求-响应（core 等 UI 返回结果） | 4 | `WebViewUI`（`onCoreRequests` 映射表） |
 | `UiEvent` | UI → core | 单向，报告用户动作与宿主环境 | 28 | Core 进程的 `dispatch_ui_event` 分派 |
 | `UiRequest` | UI → core | 请求-响应（UI 等 Core 返回结果；宿主索取 core 事实的通道） | 19 | Core 的应答（`dispatch_ui_request`）+ 宿主侧统一入口（[docs/core/standalone-core-boundaries.md 第 2 节](../core/standalone-core-boundaries.md#2-宿主侧的-core-事实读取)） |
@@ -165,6 +165,7 @@ export type CoreRequestHandlers = {
 | 31 | `todosChanged` | `sessionId`, `todos: readonly TodoEntry[]` | `engine.rs`（`emit_tool_outcome`：TodoWrite 成功后推送全量清单） | `onTodosChanged` | `sessionTodos`（空数组即该会话没有 Todo，按钮不渲染） |
 | 32 | `conversationRewoundDone` | `sessionId`, `targetUuid`, `removed`, `files`（`{path, ok, error}` 数组）, `skipped`, `hadBash`, `error` | `main.rs`（`conversationRewound` 的处理：截断后重发 `messagesReplaced`，再发本事件带结果摘要；`error` 非空 = 整次被拒） | `conversationRewoundDone`（处理器同名） | `conversationRewoundDone`（webview 收确认框并提示失败原因；成功态由回执 system 消息呈现） |
 | 33 | `userChoiceCanceled` | `sessionId`, `choiceRequestId`, `reason`（`'timedOut'` / `'aborted'`） | `engine.rs`（`waiting_request`：回复超时，上限取 `settings.json` 的 `llm.userChoiceTimeoutSeconds`；`abort_session_scope`：会话中止时先 drop 该请求的应答通道打断等待，再由 `waiting_request` 统一宣告。两条路径都汇到 `engine.rs` 的 `cancel_user_choice` 这一个出口） | `cancelUserChoice`（`UserChoiceManager`：按标识拒答队列 pending + 收框；`waiting` 由 core 自己置 false，宿主不补发 `userChoicePendingChanged`） | `userChoiceCanceled` |
+| 34 | `crossWorkspaceAgentAppendMessageRequested` | `sessionId`（远程子代理会话 id）, `content` | `engine.rs`（`deliver_agent_reply`：发起方对**已登记**的跨工作区子代理调用 Reply，目标会话不在本进程） | `onCrossWorkspaceAgentAppendMessageRequested`（按 link 表找到目标 Connection，翻译成 `UiEvent.agentReplyReceived`：sessionId = 子代理会话 id、fromSessionId = link 登记的发起方会话 id；link 缺失 / 连接不可达记日志丢弃） | 无（跨 Core 转发，不投递 webview） |
 
 第 1–10 项是渲染类 handler，第 11–32 项是控制面与事实通知 handler（`WebViewUI` 内部的分区，不是事件类型的分组）。
 >
@@ -226,7 +227,7 @@ Spin 设计器）。core 不感知「当前工作目录是谁」，因此没有�
 | 22 | `conversationRewound` | `sessionId`, `targetUuid` | `rewindConversation`（时间线节点右键「从这里继续」，specs/039；webview 只在 `idle` 时放行） | `main.rs` 的 `handle_conversation_rewind`（先按 `Core::is_session_idle` 判忙、再调 `rewind.rs` 的 `rewind` 截断 + 文件回滚） |
 | 23 | `bashBackgroundRequested` | `sessionId`, `toolUseId` | `backgroundBashTool`（Bash 卡片「转后台」按钮，[docs/features/background-bash.md](../features/background-bash.md)） | `Core::on_bash_background_requested`——按 `toolUseId` 触发该次前台执行转入后台，结果照常进上下文但暂停下一轮 LLM 请求；没有匹配的前台执行时幂等忽略 |
 | 24 | `remoteSubAgentStarted` | `sessionId`, `workspacePath`, `role`, `prompt`, `description`, `originWorkspaceId`, `originSessionId`, `agentMode`, `thinkingEffort`, `model`, `provider`, `webSearch`, `mcpServers`（后六项 = 发起方会话生效值，目标 Core 全量应用不按角色裁剪，specs/024 FR-004 / specs/025 FR-005） | `WebViewUI.requestCrossWorkspaceAgent`（宿主直接下发到目标 Connection，不按会话路由——该会话在目标 Core 里尚不存在） | `Core::start_remote_sub_agent`（建顶层普通会话 + 写 `creator` meta + 组装 SystemPrompt + 起后台消费循环，specs/025 FR-001/FR-002/FR-006） |
-| 25 | `agentReplyReceived` | `sessionId`（发起方会话）, `fromSessionId`, `content` | `WebViewUI`（把目标 Core 的 `CoreEvent.crossWorkspaceAgentReplyRequested` 翻译成本事件） | `Core::on_agent_reply_received` → 普通 agent 消息入队（与本地子代理 Reply 同口径；目标会话已中止时只落上下文与消息流，不拉起新一轮） |
+| 25 | `agentReplyReceived` | `sessionId`（发起方会话）, `fromSessionId`, `content` | `WebViewUI`（把目标 Core 的 `CoreEvent.crossWorkspaceAgentReplyRequested` 翻译成本事件；`CoreEvent.crossWorkspaceAgentAppendMessageRequested` 的反向路由复用本事件——sessionId = 子代理会话 id、fromSessionId = 发起方会话 id） | `Core::on_agent_reply_received` → 普通 agent 消息入队（与本地子代理 Reply 同口径；目标会话已中止时只落上下文与消息流，不拉起新一轮；落点会话是跨工作区子代理会话时只受理 creator 一致的投递） |
 | 26 | `crossWorkspaceAgentCompleted` | `sessionId`（发起方会话）, `subSessionId` | `WebViewUI`（把目标 Core 的 `CoreEvent.crossWorkspaceAgentEnded` 翻译成本事件） | `Core::on_cross_workspace_agent_completed`（注销远程登记 + 释放并发槽位 + 刷新运行时快照） |
 | 27 | `queryRetryRequested` | `sessionId` | `retryQuery`（失败 once 通知上的「重试」按钮，specs/036；webview 点击时本地剥除该 once 节点） | `Core::on_query_retry_requested`（以既有上下文重跑一轮：登记 `pending_retry` 槽位拉起消费循环跑 `run_turn(None)`，不追加、不落盘任何输入消息；忙碌 / spin / 已收尾子代理幂等丢弃并记日志） |
 | 28 | `storageChanged` | `sessionId`, `storage` | `setConversationStorage`（新建对话空状态的勾选框） | Core 的 `Core::set_session_storage`（改内存态归属；`meta.json` 已存在即忽略——归属仍是一次写定，[docs/core/conversation-work-view.md 第 2 节](../core/conversation-work-view.md#2-归属)） |
