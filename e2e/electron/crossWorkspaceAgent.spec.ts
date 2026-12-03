@@ -131,11 +131,15 @@ test('US-56 发起方向运行中的跨工作区子代理追加消息（specs/06
   });
 
   const APPENDED = '追加：顺便看看 b.md';
+  const FINAL = 'B 里做完了，追加要求也处理了。';
   let appendSent = false;
+  let subReplySent = false;
   mockLlm.setHandler((req): ScriptDecision => {
     const payload = JSON.stringify(req.body.messages);
     const text = lastUserText(req.body.messages);
-    if (text === '在 B 里做点事' || text === APPENDED) {
+    // B 侧会话按「没有发起方用户消息」区分：追加消息可能先于子代理第一轮请求到达，
+    // 也可能在工具调用中途入队，两条时序都覆盖（实跑两种都出现过）。
+    if (payload.includes('在 B 里做点事') && !payload.includes('派给另一个工作区并追加要求')) {
       // 子代理第一轮延迟应答：留出「发起方追加消息」到达的窗口（消息先入队，
       // 在下一次 LLM 请求前 flush 进上下文）
       if (!payload.includes(APPENDED)) {
@@ -146,11 +150,12 @@ test('US-56 发起方向运行中的跨工作区子代理追加消息（specs/06
           delayMs: 3000,
         };
       }
-      // 追加消息已进入下一次请求的上下文：收尾并回投发起方
-      if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
-        return { kind: 'text', text: 'B 里做完了，追加要求也处理了。' };
+      // 追加消息已在上下文：回投发起方后收尾
+      if (!subReplySent) {
+        subReplySent = true;
+        return { kind: 'tool', name: 'Reply', args: { message: FINAL } };
       }
-      return { kind: 'tool', name: 'Reply', args: { message: 'B 里做完了，追加要求也处理了。' } };
+      return { kind: 'text', text: FINAL };
     }
     if (payload.includes('派给另一个工作区并追加要求')) {
       const created = /Sub-agent created with ID: (sub_[A-Za-z0-9_]+)/.exec(payload);
@@ -192,11 +197,12 @@ test('US-56 发起方向运行中的跨工作区子代理追加消息（specs/06
   const rowSid = await row.getAttribute('data-session-id');
   await row.click();
   const chatB = await app.chatPage({ sessionIncludes: rowSid ?? '' });
-  await expect(chatB.getByText(APPENDED)).toBeVisible({ timeout: 30_000 });
+  // 追加消息可能同时出现在 agent 消息体与 From 头弹层里：按首个可见节点断言
+  await expect(chatB.getByText(APPENDED).first()).toBeVisible({ timeout: 30_000 });
 
   // 回投方向不受影响：子代理的结果仍回到发起方会话
   await tabs.nth(0).click();
-  await expect(chatA.getByText('B 里做完了，追加要求也处理了。')).toBeVisible({ timeout: 30_000 });
+  await expect(chatA.getByText(FINAL)).toBeVisible({ timeout: 30_000 });
 });
 
 test('US-56 跨工作区对话打开后输入禁用、返回发起方按 creator 跳转（specs/025 FR-004 / FR-005）', async () => {
