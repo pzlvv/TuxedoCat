@@ -9281,12 +9281,11 @@ fn cross_workspace_reply_routes_to_origin() {
     assert_eq!(event["content"], "做完了");
 }
 
-/// RT-1（`specs/defects/reply-parent-to-subagent-target-missing`）：跨工作区子代理作
-/// `Reply` 目标时，发起方 Core 只有远程登记、没有本地会话状态（`spawn_remote_agent`
-/// 不建 `SessionState`）。错误必须点明「它运行在另一个工作区、本机不可投递」，
-/// 不是「会话不存在」。
+/// RT-1（`specs/063` FR-001）：跨工作区子代理作 `Reply` 目标时，发起方 Core 只有远程
+/// 登记、没有本地会话状态（`spawn_remote_agent` 不建 `SessionState`）——登记在册即发出
+/// 追加消息事件交宿主路由，不再报「本机无法直接投递」。
 #[test]
-fn reply_to_cross_workspace_subagent_reports_remote_workspace() {
+fn reply_to_registered_remote_sub_agent_emits_append_message_event() {
     let _serial = crate::test_support::serial();
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
@@ -9294,23 +9293,19 @@ fn reply_to_cross_workspace_subagent_reports_remote_workspace() {
     crate::subagent::register("sub_remote_target", "s-parent");
     crate::subagent::register_remote("sub_remote_target", "s-parent", "HOST:/b", None);
 
-    let error = harness
+    harness
         .core
         .deliver_agent_reply("sub_remote_target", "再做一件事", "s-parent")
-        .expect_err("跨工作区子代理在本机不可投递");
-    assert!(
-        error.contains("HOST:/b"),
-        "错误文案应点明目标工作区身份: {error}"
-    );
-    assert!(
-        error.contains("另一个工作区"),
-        "错误文案应说明它在另一个工作区: {error}"
-    );
-    assert!(
-        error.contains("Agent"),
-        "错误文案应给出可行动作（新起 Agent / 派发时写全）: {error}"
-    );
-    assert!(!error.contains("不存在"), "不再统一说「不存在」: {error}");
+        .expect("登记在册的跨工作区子代理可投递");
+    let event = harness
+        .sink
+        .events()
+        .into_iter()
+        .rev()
+        .find(|event| event["type"] == "crossWorkspaceAgentAppendMessageRequested")
+        .expect("append message event");
+    assert_eq!(event["sessionId"], "sub_remote_target");
+    assert_eq!(event["content"], "再做一件事");
     // 反向投递不能误发：「子代理 → 创建者」的事件只在目标等于调用者 creator 时发
     assert!(
         harness
@@ -9364,10 +9359,10 @@ fn local_sub_agent_reply_to_closed_parent_does_not_spin_cross_workspace_loop() {
     crate::subagent::reset_for_test();
 }
 
-/// RT-2：经 `Reply` 工具走同一条路径——工具结果同样点明目标工作区，且调用者会话按
-/// 真实语义标注（「当前会话 <id>」），不出现 `subAgentId=<session_*>` 这种错标。
+/// RT-2：经 `Reply` 工具走同一条路径——目标为已登记跨工作区子代理时工具成功返回
+/// message 原文（与本地目标同口径），事件交宿主路由。
 #[test]
-fn reply_tool_error_for_cross_workspace_target_names_the_remote_workspace() {
+fn reply_tool_success_for_cross_workspace_target_emits_append_event() {
     let _serial = crate::test_support::serial();
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
@@ -9402,20 +9397,16 @@ fn reply_tool_error_for_cross_workspace_target_names_the_remote_workspace() {
             work_view: crate::tools::WorkViewState::Workspace,
         },
     );
-    let text = outcome.text();
-    assert!(
-        text.contains("HOST:/b") && text.contains("另一个工作区"),
-        "工具结果应点明目标在另一个工作区: {text}"
-    );
-    assert!(
-        text.contains("当前会话 session_parent"),
-        "调用者会话按真实语义标注: {text}"
-    );
-    assert!(
-        !text.contains("subAgentId="),
-        "不再把调用者会话错标成 subAgentId: {text}"
-    );
-    assert!(!text.contains("不存在"), "不再统一说「不存在」: {text}");
+    assert_eq!(outcome.text(), "追加要求", "成功结果是 message 原文");
+    let event = harness
+        .sink
+        .events()
+        .into_iter()
+        .rev()
+        .find(|event| event["type"] == "crossWorkspaceAgentAppendMessageRequested")
+        .expect("append message event");
+    assert_eq!(event["sessionId"], "sub_remote_tool");
+    assert_eq!(event["content"], "追加要求");
     crate::subagent::reset_for_test();
 }
 
@@ -9469,6 +9460,126 @@ fn reply_to_local_sub_agent_still_delivers() {
     assert_eq!(delivered[0].content, "本地子代理的回报");
     assert_eq!(delivered[0].origin, "agent");
     assert_eq!(delivered[0].from_session_id, "sub_reply_local");
+    crate::subagent::reset_for_test();
+}
+
+/// specs/063 FR-002（AC-5）：发起方的追加消息到达目标 Core——落点会话是跨工作区子代理
+/// 会话（creator 为 agent 形态、workspaceId 有值），fromSessionId 与 creator.sessionId
+/// 一致时经既有 `deliver_agent_reply` 入队。
+#[test]
+fn append_message_from_origin_session_is_queued_in_target_core() {
+    let _serial = crate::test_support::serial();
+    crate::subagent::reset_for_test();
+    let harness = EngineHarness::allow_all();
+    let sub = harness.core.session("sub_append_target");
+    {
+        let mut state = sub.lock().unwrap();
+        state.project = Some("D:/repo/b".to_string());
+        state.creator = crate::engine::SessionCreator::Agent {
+            workspace_id: Some("HOST:/a".to_string()),
+            session_id: "s-origin".to_string(),
+        };
+        // 占住运行位：消息只入队，不拉起消费循环（用例只断言队列事实）
+        state.running = true;
+    }
+
+    harness
+        .core
+        .on_agent_reply_received("sub_append_target", "s-origin", "追加要求");
+
+    let queued = sub.lock().unwrap().agent_messages.clone();
+    assert_eq!(queued.len(), 1, "追加消息应按 agent 消息入队");
+    assert_eq!(queued[0].content, "追加要求");
+    assert_eq!(queued[0].origin, "agent");
+    assert_eq!(queued[0].from_session_id, "s-origin");
+    crate::subagent::reset_for_test();
+}
+
+/// specs/063 FR-002（AC-6）：fromSessionId 与落点会话 creator.sessionId 不一致 → 写入
+/// 鉴权拒绝（只有登记时的创建者会话可以往远程会话塞消息），不投递、记日志。
+#[test]
+fn append_message_from_non_creator_session_is_rejected() {
+    let _serial = crate::test_support::serial();
+    crate::subagent::reset_for_test();
+    let harness = EngineHarness::allow_all();
+    let sub = harness.core.session("sub_append_guard");
+    {
+        let mut state = sub.lock().unwrap();
+        state.project = Some("D:/repo/b".to_string());
+        state.creator = crate::engine::SessionCreator::Agent {
+            workspace_id: Some("HOST:/a".to_string()),
+            session_id: "s-origin".to_string(),
+        };
+        state.running = true;
+    }
+
+    harness
+        .core
+        .on_agent_reply_received("sub_append_guard", "s-attacker", "冒名追加");
+
+    assert!(
+        sub.lock().unwrap().agent_messages.is_empty(),
+        "非创建者会话的投递必须被拒绝"
+    );
+    assert!(
+        harness
+            .sink
+            .events()
+            .iter()
+            .any(|event| event["type"] == "log"
+                && event["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("append message rejected")),
+        "拒绝路径应记日志"
+    );
+    crate::subagent::reset_for_test();
+}
+
+/// specs/063 FR-002（AC-7）：追加消息在目标 Core 的 From 头展示**发起方**工作区身份，
+/// 事实来源是落点会话 creator 的 workspaceId（与回投方向的登记表派生同构）。
+#[test]
+fn from_workspace_identity_derives_creator_workspace_for_append() {
+    let _serial = crate::test_support::serial();
+    crate::subagent::reset_for_test();
+    let harness = EngineHarness::allow_all();
+    let sub = harness.core.session("sub_append_from");
+    sub.lock().unwrap().creator = crate::engine::SessionCreator::Agent {
+        workspace_id: Some("HOST:/a".to_string()),
+        session_id: "s-origin".to_string(),
+    };
+
+    let message = build_auto_message(
+        &harness.core,
+        "sub_append_from",
+        &AgentMessage {
+            content: "追加要求".to_string(),
+            origin: "agent".to_string(),
+            from_session_id: "s-origin".to_string(),
+        },
+    );
+    assert_eq!(
+        message["_meta"]["param"],
+        "HOST:/a:agent:s-origin",
+        "From 头应展示发起方工作区身份"
+    );
+    assert_eq!(message["_meta"]["workspaceId"], "HOST:/a");
+    // 回投方向不受影响：消息来自已登记的远程子代理时仍按登记表派生
+    crate::subagent::register("sub_remote_reply", "s-parent");
+    crate::subagent::register_remote("sub_remote_reply", "s-parent", "HOST:/b", None);
+    let parent = harness.core.session("s-parent");
+    parent.lock().unwrap().creator = crate::engine::SessionCreator::User;
+    let reply_message = build_auto_message(
+        &harness.core,
+        "s-parent",
+        &AgentMessage {
+            content: "回投结果".to_string(),
+            origin: "agent".to_string(),
+            from_session_id: "sub_remote_reply".to_string(),
+        },
+    );
+    assert_eq!(reply_message["_meta"]["param"], "HOST:/b:agent:sub_remote_reply");
+    assert_eq!(reply_message["_meta"]["workspaceId"], "HOST:/b");
     crate::subagent::reset_for_test();
 }
 

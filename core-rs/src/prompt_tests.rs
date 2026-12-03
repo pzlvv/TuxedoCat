@@ -419,37 +419,51 @@ fn agent_role_table_lists_all_registered_roles() {
     }
 }
 
-/// RT-4（`specs/defects/reply-parent-to-subagent-target-missing`）：`Reply` 的提示词承诺
-/// 与真实投递能力一致——回投创建者、投递本工作区子代理可以，跨工作区子代理运行期间
-/// 收不到，要求须在派发时写全。核心原则与 `Agent` 工具说明两处都不得再无条件承诺
-/// 「可给子代理追加消息」。
+/// RT-4（`specs/063` FR-003）：`Reply` 的提示词承诺与真实投递能力一致——回投创建者、
+/// 本工作区与跨工作区的子代理都可投递；运行中的跨工作区子代理同样能经 `Reply` 收到
+/// 追加消息（宿主 link 表路由）。核心原则与 `Agent` 工具说明两处都不得残留「收不到」
+/// 的收窄句。
 #[test]
 fn reply_promise_matches_delivery_capability() {
     let usage = tool_usage_section(&tools::definitions(), None);
+    assert!(
+        core_prompt().contains("including sub-agents dispatched to another workspace"),
+        "核心原则应声明可对运行中的跨工作区子代理追加消息"
+    );
+    assert!(
+        usage.contains("including one dispatched to another workspace"),
+        "Agent 工具说明应声明可对运行中的跨工作区子代理追加消息"
+    );
     for (label, text) in [
         ("核心原则", core_prompt()),
         ("Agent 工具说明", usage.as_str()),
     ] {
         assert!(
-            text.contains("another workspace"),
-            "{label} 应点明跨工作区子代理收不到追加消息"
+            text.contains("targetSessionId"),
+            "{label} 应给出追加投递的动作（targetSessionId 指向子代理会话 id）"
         );
         assert!(
-            text.contains("dispatch prompt"),
-            "{label} 应给出可行动作（派发时把要求写全）"
+            !text.contains("cannot receive"),
+            "{label} 不得残留「子代理收不到追加消息」的收窄句"
+        );
+        assert!(
+            !text.contains("dispatch prompt"),
+            "{label} 不得残留「要求须在派发时写全」的可行动作"
         );
     }
-    // 本地子代理可投递的事实保留
-    assert!(core_prompt().contains("this workspace"));
-    assert!(usage.contains("this workspace"));
-    // 旧的无条件承诺不得残留
+    // `Reply` 工具说明覆盖追加投递（本地或跨工作区）
+    assert!(
+        usage.contains("additional instructions to a running sub-agent (local or cross-workspace)"),
+        "Reply 工具说明应覆盖追加投递"
+    );
+    // specs/063 之前的旧承诺措辞不得残留
     assert!(
         !core_prompt().contains("When the sub-agent provides feedback"),
-        "核心原则仍无条件承诺可给子代理追加消息"
+        "核心原则残留改造前的旧承诺措辞"
     );
     assert!(
         !usage.contains("If you have additional requests for the sub-agent"),
-        "Agent 工具说明仍无条件承诺可给子代理追加消息"
+        "Agent 工具说明残留改造前的旧承诺措辞"
     );
 }
 

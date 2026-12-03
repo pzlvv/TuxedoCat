@@ -37,6 +37,7 @@
     "crossWorkspaceAgentReplyRequested",
     "crossWorkspaceAgentAbortRequested",
     "crossWorkspaceAgentEnded",
+    "crossWorkspaceAgentAppendMessageRequested",
     "conversationRewoundDone",
     "userChoiceCanceled"
   ],

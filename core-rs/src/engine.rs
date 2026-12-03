@@ -2238,12 +2238,37 @@ impl Core {
 
     /// 该会话的跨工作区来源（普通会话为 `None`）
     /// 跨工作区子代理的 Reply 到达发起方会话（specs/023 FR-003）：按普通 agent 消息入队。
+    ///
+    /// 写入鉴权（specs/063 FR-002）：落点会话是**跨工作区子代理会话**（creator 为 agent
+    /// 形态且带工作区身份）时，只受理 `fromSessionId` 等于 `creator.sessionId` 的投递
+    /// ——即只有登记时的创建者会话可以往远程会话塞消息。本地回投（落点 creator 为
+    /// User）与本地子代理回父（creator 的 workspaceId 为 null）都不触发新校验，
+    /// 既有路径零改动。
     pub fn on_agent_reply_received(
         self: &Arc<Self>,
         session_id: &str,
         from_session_id: &str,
         content: &str,
     ) {
+        if let Some(state) = self.session_if_exists(session_id) {
+            let creator_matches = {
+                let guard = state.lock().unwrap();
+                match &guard.creator {
+                    SessionCreator::Agent {
+                        workspace_id: Some(_),
+                        session_id: creator_session,
+                    } => creator_session == from_session_id,
+                    _ => true,
+                }
+            };
+            if !creator_matches {
+                self.log(&format!(
+                    "cross-workspace append message rejected ({session_id}): \
+                     {from_session_id} is not the registered creator"
+                ));
+                return;
+            }
+        }
         if let Err(error) = self.deliver_agent_reply(session_id, content, from_session_id) {
             self.log(&format!(
                 "cross-workspace reply delivery failed ({session_id}): {error}"
@@ -2333,16 +2358,17 @@ impl Core {
                 }));
                 return Ok(());
             }
-            // 反向不成立时区分两种「取不到目标」：目标若是已登记的跨工作区子代理，它的
-            // 运行时在目标工作区的 Core 里（`spawn_remote_agent` 只登记、不建本地会话，
-            // specs/023 FR-002），本机没有投递通道——文案必须点明这一点并给出可行动作，
-            // 不能报「会话不存在」（`specs/defects/reply-parent-to-subagent-target-missing`）。
-            if let Some(workspace_id) = crate::subagent::remote_workspace_of(target_session_id) {
-                return Err(format!(
-                    "目标会话 {target_session_id} 是跨工作区子代理，运行在另一个工作区 \
-                     {workspace_id}：本机无法直接投递消息。请在派发时把要求写全，或等它用 \
-                     Reply 回传结果；需要追加任务请新起一个 Agent"
-                ));
+            // 反向不成立时区分两种「取不到目标」：目标若是已登记的跨工作区子代理，
+            // 它的运行时在目标工作区的 Core 里——追加消息经宿主 link 表路由到目标
+            // Connection（specs/063 FR-001），投递语义与本地子代理一致；登记在册即
+            // 可投递，不再报「本机无法直接投递」。
+            if crate::subagent::remote_workspace_of(target_session_id).is_some() {
+                self.emit(json!({
+                    "type": "crossWorkspaceAgentAppendMessageRequested",
+                    "sessionId": target_session_id,
+                    "content": content,
+                }));
+                return Ok(());
             }
             return Err(format!("目标会话 {target_session_id} 不存在"));
         };
@@ -4597,12 +4623,35 @@ pub(crate) fn build_reminder_message(content: &str) -> Value {
     })
 }
 
+/// 自动消息 From 头的工作区身份（specs/063 FR-002，单一派生点）：
+/// - 回投方向（发起方 Core）：消息来自远程子代理，登记表给出它的目标工作区身份；
+/// - 追加方向（目标工作区 Core）：消息来自发起方会话，落点会话 `creator` 的
+///   `workspaceId` 是唯一事实（creator 指回 from 会话才算，防止误配）。
+/// 两个方向按构造互斥，先后顺序只影响可读性。
+fn from_workspace_identity(
+    core: &Core,
+    landing_session_id: &str,
+    from_session_id: &str,
+) -> Option<String> {
+    crate::subagent::remote_workspace_of(from_session_id).or_else(|| {
+        let state = core.session_if_exists(landing_session_id)?;
+        let guard = state.lock().unwrap();
+        match &guard.creator {
+            SessionCreator::Agent {
+                workspace_id: Some(workspace),
+                session_id,
+            } if session_id == from_session_id => Some(workspace.clone()),
+            _ => None,
+        }
+    })
+}
+
 /// 自动消息（后台 Bash 完成通知 / 子代理 Reply）对应的 user 消息
 /// （对齐 `QueryEngine.buildAgentReplyMessage`）。
 ///
 /// 与 reminder 不同：它会**展示**在 UI 上，也会落盘进 `<sid>.jsonl`，
 /// 因此不带 `silent` 标记。
-fn build_auto_message(item: &AgentMessage) -> Value {
+fn build_auto_message(core: &Core, session_id: &str, item: &AgentMessage) -> Value {
     let mut message = json!({
         "type": "user",
         "message": { "role": "user", "content": item.content },
@@ -4615,8 +4664,10 @@ fn build_auto_message(item: &AgentMessage) -> Value {
             // 子代理回复额外带 agentId 与 From 头（UI 显示 host:agent:<id>）
             object.insert("agentId".to_string(), json!(item.from_session_id));
             // specs/023：跨工作区子代理的 From 头用目标工作区身份（本进程不知道那台机器），
-            // 并带上 `workspaceId` 供 UI 跨工作区跳转。
-            let remote_workspace = crate::subagent::remote_workspace_of(&item.from_session_id);
+            // 并带上 `workspaceId` 供 UI 跨工作区跳转；specs/063：发起方的追加消息在
+            // 目标工作区 Core 里按落点会话 creator 的 workspaceId 同构派生。
+            let remote_workspace =
+                from_workspace_identity(core, session_id, &item.from_session_id);
             let source = match &remote_workspace {
                 Some(workspace) => format!("{workspace}:agent:{}", item.from_session_id),
                 None => agent_source_info(&item.from_session_id),
@@ -5117,7 +5168,7 @@ fn persist_auto_message(
     state: &Arc<Mutex<SessionState>>,
     item: &AgentMessage,
 ) {
-    let message = build_auto_message(item);
+    let message = build_auto_message(core, session_id, item);
     match core.project_of(session_id) {
         Ok(project) => match persist_message(core, session_id, &project, state, &message) {
             Ok(_) => {
@@ -5169,7 +5220,7 @@ fn persist_spin_reply(
         origin: "agent".to_string(),
         from_session_id: from_session_id.to_string(),
     };
-    let mut message = build_auto_message(&item);
+    let mut message = build_auto_message(core, session_id, &item);
     if let Some(object) = message.as_object_mut() {
         object.insert("silent".to_string(), json!(true));
     }

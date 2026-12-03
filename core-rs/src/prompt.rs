@@ -11,7 +11,7 @@ const CORE_PRINCIPLES: &str = "You are a helpful software engineer assistant.
 ## Core Principles
 - Respond in the same language the user uses.
 - Do not use emojis in your responses.
-- The `Reply` tool delivers messages between sessions: to the conversation that created a session, and to sub-agents running in this workspace; ordinary text output never reaches them. A sub-agent dispatched to another workspace cannot receive additional messages while it runs - state every requirement in its dispatch prompt.";
+- The `Reply` tool delivers messages between sessions: to the conversation that created a session, and to running sub-agents - including sub-agents dispatched to another workspace; ordinary text output never reaches them. To send additional messages to a running sub-agent, use the `Reply` tool with `targetSessionId` set to its session id.";
 
 /// 各内置工具的详细用法（`## Tool Details` 段的常驻部分）。
 ///
@@ -304,7 +304,7 @@ Available agent roles (required):
 - The agent's outputs should generally be trusted
 - The agent runs synchronously - it returns a single result message
 - **Delegate entire sub-agent tasks**: Describe the final goal in the prompt and let the sub-agent handle everything.
-- If you have additional requests for a sub-agent running in this workspace, use the **Reply** tool to communicate with it; a sub-agent dispatched to another workspace cannot receive them while it runs, so put every requirement in its dispatch prompt. Otherwise, please wait patiently — the sub-agent will always report its results on its own.
+- If you have additional requests for a running sub-agent - including one dispatched to another workspace - use the **Reply** tool with `targetSessionId` set to the sub-agent's session id to communicate with it while it runs. Otherwise, please wait patiently — the sub-agent will always report its results on its own.
 - After creating a sub-agent, you can continue with other tasks. If you depend on the sub-agent's results, you may end the conversation temporarily — do not actively poll the sub-agent for results.
 
 ### Reply
@@ -321,6 +321,7 @@ Sends a message to a target session.
 **Usage:**
 - After completing your assigned task, use Reply to send the result
 - Use Reply to provide progress updates during long-running tasks
+- To send additional instructions to a running sub-agent (local or cross-workspace), set `targetSessionId` to the sub-agent's session id
 - The target session will receive your reply as a message
 "#;
 

@@ -415,6 +415,10 @@ export class WebViewUI implements WebViewUiPort {
       // 目标工作区 Core 结束：通知发起方 Core 注销远程登记并释放槽位。
       crossWorkspaceAgentEnded: (e) =>
         this.onCrossWorkspaceAgentEnded(e.sessionId, e.subSessionId),
+      // 发起方对运行中跨工作区子代理的追加消息：按 link 表路由到目标 Connection
+      // （specs/063 FR-002），目标 Core 按既有 agentReplyReceived 语义入队。
+      crossWorkspaceAgentAppendMessageRequested: (e) =>
+        this.onCrossWorkspaceAgentAppendMessageRequested(e.sessionId, e.content),
 
       // ===== 用户选择作废（specs/050 FR-001）=====
       // Core 宣告这次 userChoice 已放弃（回复超时 / 会话 abort）：按请求标识拒答队列、
@@ -472,6 +476,34 @@ export class WebViewUI implements WebViewUiPort {
   /** 目标工作区 Core 结束：通知发起方 Core 注销远程登记并释放槽位（specs/023 FR-010） */
   private onCrossWorkspaceAgentEnded(originSessionId: string, subSessionId: string): void {
     this.completeCrossWorkspaceAgent(originSessionId, subSessionId);
+  }
+
+  /**
+   * 发起方追加消息：按 link 表找到目标 Connection，翻译成 `agentReplyReceived` 投递
+   * （specs/063 FR-002）。link 缺失（子代理已结束收敛 / 目标工作区已关闭）与连接不可达
+   * 都是该规格「边界与错误路径」定义好的丢弃路径：消息没有可投递的存活目标，记日志
+   * 即可——槽位收敛仍由 ended 事件独占，这里不做收敛。
+   */
+  private onCrossWorkspaceAgentAppendMessageRequested(
+    subSessionId: string,
+    content: string,
+  ): void {
+    const link = this.crossWorkspaceLinks.get(subSessionId);
+    if (!link) {
+      this.log(`[cross-workspace] append message requested for unknown sub-agent ${subSessionId}`);
+      return;
+    }
+    const target = this.router.connectionForWorkspace(link.targetRef);
+    if (!target) {
+      this.log(`[cross-workspace] append target workspace is not open for ${subSessionId}`);
+      return;
+    }
+    target.emitToCore({
+      type: 'agentReplyReceived',
+      sessionId: subSessionId,
+      fromSessionId: link.originSessionId,
+      content,
+    });
   }
 
   private completeCrossWorkspaceAgent(originSessionId: string, subSessionId: string): void {

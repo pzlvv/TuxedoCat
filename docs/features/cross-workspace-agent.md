@@ -91,8 +91,11 @@ TUI 不提供本能力。
   **silent 消息**注入（模型可见、落盘，UI 消息流与回放不展示）。
 - `Reply` 经 `CoreEvent.crossWorkspaceAgentReplyRequested` → 宿主 → `UiEvent.agentReplyReceived`
   回投发起方会话，作为 agent 消息出现；From 头展示目标工作区身份。回传路由的创建方
-  定位读 `creator`。方向是单向的：发起方不能把追加消息投递给运行中的跨工作区子代理
-  （[第 4 节](#4-边界与错误路径)）。
+  定位读 `creator`。反方向（发起方 → 运行中的子代理）同样可用 `Reply`：目标为已登记的
+  跨工作区子代理时，发起方 Core 发 `CoreEvent.crossWorkspaceAgentAppendMessageRequested`，
+  宿主按 link 表路由到目标 Connection 并翻译成既有 `UiEvent.agentReplyReceived`，目标 Core
+  按本地子代理同款语义入队（specs/063）；追加消息的 From 头展示发起方工作区身份
+  （事实来源是子代理会话 `creator` 的 `workspaceId`）。
 - 会话级配置**全量继承发起方**（specs/025 FR-005）：发起方 Core 把本会话的生效值
   （agent mode / thinking effort / 模型 provider 成对 / 联网搜索 / MCP
   启用名单）随 `crossWorkspaceAgentRequested` 携带，目标 Core 全量应用、**不按角色
@@ -188,8 +191,8 @@ TUI 不提供本能力。
 
 - `CoreRequest.crossWorkspaceAgentRequested`（含发起方会话生效设置六字段，specs/024 FR-004）
   → `{ sessionId } / { local: true } / { error }`；
-- `CoreEvent.crossWorkspaceAgentReplyRequested` / `crossWorkspaceAgentAbortRequested` /
-  `crossWorkspaceAgentEnded`；
+- `CoreEvent.crossWorkspaceAgentReplyRequested` / `crossWorkspaceAgentAppendMessageRequested` /
+  `crossWorkspaceAgentAbortRequested` / `crossWorkspaceAgentEnded`；
 - `UiEvent.remoteSubAgentStarted`（含同六字段，目标 Core 全量应用，
   specs/025 FR-005）/
   `agentReplyReceived` / `crossWorkspaceAgentCompleted`；
@@ -215,10 +218,11 @@ TUI 不提供本能力。
 - 非 Electron 宿主：`@` 是普通文本；`target` 报「当前宿主不支持」。
 - 发起方会话在子代理运行期间被删除：`Reply` 投递失败（与本地同口径），子代理按既有
   Reminder 重试后结束。
-- `Reply` 指向跨工作区子代理：发起方 Core 只有远程登记、没有该会话的本地状态，本机无投递
-  通道，工具错误点明它运行在 `<目标工作区身份>`、并给出「派发时把要求写全 / 等它 Reply /
-  追加任务请新起一个 `Agent`」；反向投递（发起方 → 子代理）的形态见
-  [docs/architecture/open-questions.md 第 3 节](../architecture/open-questions.md#3-跨工作区子代理的追加消息投递)。
+- `Reply` 指向跨工作区子代理：目标已登记时按既有入队语义投递（消息作为 agent 消息进入
+  子代理会话，运行中在下一次 LLM 请求前进上下文；目标 Core 只受理 `fromSessionId` 等于该
+  子代理会话 `creator.sessionId` 的投递）。link 缺失（已结束收敛 / 目标工作区已关闭）与
+  目标 Connection 不可达时投递丢弃并记日志；子代理已结束（远程登记已注销）时返回
+  「目标会话 `<id>` 不存在」的工具错误。
 - 目标工作区 Core 断线 / 崩溃：发起方 `subAgentRunning` 收敛为假，跳转链接不可用。
 - 机器名在重启后变化：旧身份不再匹配，旧链接不可用并显示原因。
 

@@ -119,6 +119,86 @@ test('US-56 跨工作区派发：对话落在目标工作区且为顶层普通�
   ).toHaveCount(0);
 });
 
+test('US-56 发起方向运行中的跨工作区子代理追加消息（specs/063 FR-001 / FR-002）', async () => {
+  const repoRoot = process.cwd().replace(/[\\/]e2e$/, '');
+  app = await launchApp({
+    repoRoot,
+    mockLlm,
+    workspaceDir: workspaceA,
+    openWorkspaces: [workspaceA, workspaceB],
+    activeWorkspace: workspaceA,
+    agentMode: 'auto',
+  });
+
+  const APPENDED = '追加：顺便看看 b.md';
+  let appendSent = false;
+  mockLlm.setHandler((req): ScriptDecision => {
+    const payload = JSON.stringify(req.body.messages);
+    const text = lastUserText(req.body.messages);
+    if (text === '在 B 里做点事' || text === APPENDED) {
+      // 子代理第一轮延迟应答：留出「发起方追加消息」到达的窗口（消息先入队，
+      // 在下一次 LLM 请求前 flush 进上下文）
+      if (!payload.includes(APPENDED)) {
+        return {
+          kind: 'tool',
+          name: 'Read',
+          args: { file_path: path.join(workspaceB, 'b.md') },
+          delayMs: 3000,
+        };
+      }
+      // 追加消息已进入下一次请求的上下文：收尾并回投发起方
+      if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
+        return { kind: 'text', text: 'B 里做完了，追加要求也处理了。' };
+      }
+      return { kind: 'tool', name: 'Reply', args: { message: 'B 里做完了，追加要求也处理了。' } };
+    }
+    if (payload.includes('派给另一个工作区并追加要求')) {
+      const created = /Sub-agent created with ID: (sub_[A-Za-z0-9_]+)/.exec(payload);
+      if (!created) {
+        return {
+          kind: 'tool',
+          name: 'Agent',
+          args: {
+            prompt: '在 B 里做点事',
+            agentRole: 'Master',
+            description: '跨工作区任务',
+            target: agentId(workspaceB),
+          },
+        };
+      }
+      if (!appendSent) {
+        // 子代理运行中：显式 targetSessionId 把追加要求投到另一个工作区
+        appendSent = true;
+        return { kind: 'tool', name: 'Reply', args: { message: APPENDED, targetSessionId: created[1] } };
+      }
+      return { kind: 'text', text: '已经派给 B 并追加了要求。' };
+    }
+    return { kind: 'text', text: `收到：${text.slice(0, 40)}` };
+  });
+
+  const titlebar = await app.titlebarPage();
+  const tabs = titlebar.locator('#workspaceTabs [role="tab"]');
+  await expect(tabs).toHaveCount(2, { timeout: 20_000 });
+
+  const chatA = await app.chatPage();
+  await chatA.fill('textarea.input-textarea', '派给另一个工作区并追加要求');
+  await chatA.press('textarea.input-textarea', 'Enter');
+
+  // 切到工作区 B：跨工作区对话里出现追加消息（From 头为发起方工作区身份）
+  await tabs.nth(1).click();
+  const sidebarB = await app.sidebarPage();
+  const row = sidebarB.locator(SIDEBAR_ITEM).filter({ hasText: '跨工作区任务' });
+  await expect(row).toHaveCount(1, { timeout: 30_000 });
+  const rowSid = await row.getAttribute('data-session-id');
+  await row.click();
+  const chatB = await app.chatPage({ sessionIncludes: rowSid ?? '' });
+  await expect(chatB.getByText(APPENDED)).toBeVisible({ timeout: 30_000 });
+
+  // 回投方向不受影响：子代理的结果仍回到发起方会话
+  await tabs.nth(0).click();
+  await expect(chatA.getByText('B 里做完了，追加要求也处理了。')).toBeVisible({ timeout: 30_000 });
+});
+
 test('US-56 跨工作区对话打开后输入禁用、返回发起方按 creator 跳转（specs/025 FR-004 / FR-005）', async () => {
   const repoRoot = process.cwd().replace(/[\\/]e2e$/, '');
   app = await launchApp({
