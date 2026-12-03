@@ -9559,8 +9559,7 @@ fn from_workspace_identity_derives_creator_workspace_for_append() {
         },
     );
     assert_eq!(
-        message["_meta"]["param"],
-        "HOST:/a:agent:s-origin",
+        message["_meta"]["param"], "HOST:/a:agent:s-origin",
         "From 头应展示发起方工作区身份"
     );
     assert_eq!(message["_meta"]["workspaceId"], "HOST:/a");
@@ -9578,7 +9577,10 @@ fn from_workspace_identity_derives_creator_workspace_for_append() {
             from_session_id: "sub_remote_reply".to_string(),
         },
     );
-    assert_eq!(reply_message["_meta"]["param"], "HOST:/b:agent:sub_remote_reply");
+    assert_eq!(
+        reply_message["_meta"]["param"],
+        "HOST:/b:agent:sub_remote_reply"
+    );
     assert_eq!(reply_message["_meta"]["workspaceId"], "HOST:/b");
     crate::subagent::reset_for_test();
 }

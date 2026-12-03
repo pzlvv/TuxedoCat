@@ -4666,8 +4666,7 @@ fn build_auto_message(core: &Core, session_id: &str, item: &AgentMessage) -> Val
             // specs/023：跨工作区子代理的 From 头用目标工作区身份（本进程不知道那台机器），
             // 并带上 `workspaceId` 供 UI 跨工作区跳转；specs/063：发起方的追加消息在
             // 目标工作区 Core 里按落点会话 creator 的 workspaceId 同构派生。
-            let remote_workspace =
-                from_workspace_identity(core, session_id, &item.from_session_id);
+            let remote_workspace = from_workspace_identity(core, session_id, &item.from_session_id);
             let source = match &remote_workspace {
                 Some(workspace) => format!("{workspace}:agent:{}", item.from_session_id),
                 None => agent_source_info(&item.from_session_id),
