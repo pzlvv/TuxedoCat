@@ -459,8 +459,8 @@ const SelectionDot = memo(({ selected, color }: { selected: boolean; color: stri
  * - 模型名默认用省略号截断；
  * - 仅当模型名超出冻结宽度时，鼠标悬停才单向循环滚动，移开即恢复截断。
  *
- * 菜单宽度在打开瞬间按当前模型冻结（见 ToggleMenu 的测量逻辑），
- * 展开期间选中更长的模型时这里会溢出，靠悬停滚动查看全名，菜单宽度保持不变；
+ * 菜单宽度在打开瞬间按当前模型冻结（见 ToggleMenu 的测量逻辑；内联态与飞出态共用这一份
+ * 冻结宽度），展开期间选中更长的模型时这里会溢出，靠悬停滚动查看全名，菜单宽度保持不变；
  * 下次重新打开菜单会按新的当前模型重新冻结宽度，此时不再溢出、也就不需要滚动。
  */
 const HoverScrollText = memo(({
@@ -654,6 +654,8 @@ const ToggleMenu = memo(({
   //    选中态只用背景色表达、不再改字重/字色，菜单宽度不随选中的 provider 变化。
   // 3) 「当前模型」行：打开菜单时按当前模型实测一次并冻结，主菜单宽度取决于当前模型
   //    而不是最长的模型名；展开期间切换模型不重测，超长名字省略号截断 + 悬停滚动。
+  //    内联（折叠）态与飞出态吃同一份冻结宽度——一级面板是内容自适应的，少掉这一份
+  //    就会被选中项的模型名撑宽（specs/defects/webview-input-menu-inline-width-not-frozen）。
   // 4) 打开菜单时用 provider 名（2）的测量值判断并排放下「主面板 + 二级弹出菜单」
   //    所需的宽度，放不下才切到内联展开（见 inlineMode；三级不计入，见 computeInlineMode）。
   //
@@ -1169,10 +1171,14 @@ const ToggleMenu = memo(({
               {t('inputArea.model')}
             </span>
             {modelRef?.model && (
+              // 与飞出态共用打开瞬间冻结的那份宽度：内联态的一级面板同样是内容自适应的，
+              // 这一行不吃冻结值就会被选中项的模型名撑宽——切换模型整个面板变宽、左缘被
+              // 推出 webview。放不下的长名字走省略号截断 + 悬停滚动（index.css 的
+              // .hover-scroll-text 规则）；`maxWidth: 100%` 只在其它一级项更宽时让它跟着收。
               <HoverScrollText
                 prefix={t('inputArea.modelCurrent')}
                 text={modelRef.model}
-                width={null}
+                width={currentModelWidth}
                 style={{ display: 'flex', fontSize: uiFontSizePx(10), color: colors.textSystem, maxWidth: '100%' }}
               />
             )}

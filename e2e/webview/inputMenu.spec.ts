@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { openWebviewView } from '../helpers/webviewHarness';
 import type { WebviewHandle } from '../helpers/webviewHarness';
+import type { FakeHostDriver } from '../helpers/fakeHost';
 
 /**
  * US-5 输入历史与斜杠命令补全 / US-8 功能开关菜单 / US-9 上下文用量与手动压缩
@@ -242,6 +244,120 @@ test('US-8 主面板宽 + 服务商名长：二级弹层两侧都放不下 → �
   await menu.getByText('模型', { exact: true }).click({ force: true });
   await expect(menu.getByText('opencode.ai', { exact: true }).first()).toBeVisible();
   expect(await page.locator('.model-list-submenu').count()).toBe(0);
+});
+
+/** 明显比当前模型（`glm`）长的候选名：宽度未冻结时足以把一级面板撑宽一倍 */
+const LONG_MODEL_NAME = 'deepseek-flash-2025-extremely-long-model-name';
+
+/**
+ * 「打开菜单的那一刻冻结面板宽度」的用例夹具：短当前模型（`glm`）+ 一个明显更长的
+ * 候选名。一级面板是内容自适应的，宽度只要还跟着选中项的模型名走，切换就会出现可见的
+ * 变宽（内联态连左缘一起被推出 webview），这组数据把抖动暴露出来。
+ *
+ * 返回打开瞬间的面板宽度。
+ */
+async function openMenuWithShortCurrentModel(
+  page: Page,
+  host: FakeHostDriver,
+  viewportWidth: number,
+): Promise<number> {
+  const sessionId = (await host.waitForSent('startNewConversation', 15_000)).sessionId;
+  await host.send({
+    type: 'setModels',
+    providers: [{ key: 'mock-provider', models: ['glm', LONG_MODEL_NAME] }],
+    activeProvider: 'mock-provider',
+  });
+  await host.send({ type: 'setModel', sessionId, provider: 'mock-provider', model: 'glm' });
+  await page.setViewportSize({ width: viewportWidth, height: 800 });
+  await page.locator('button[title="功能开关"]').click();
+  const menu = page.locator('ul.agent-mode-menu');
+  await expect(menu.getByText('模型', { exact: true })).toBeVisible();
+  await page.waitForTimeout(150);
+  const widthAtOpen = (await menu.boundingBox())!.width;
+  expect(widthAtOpen).toBeGreaterThan(0);
+  return widthAtOpen;
+}
+
+/**
+ * 内联（折叠）态把模型手风琴点到「模型行可点」的那一层。
+ *
+ * 每点一次面板高度都会变（弹层底边钉在触发按钮上，向上长），新的子行正好落在上一次点击
+ * 的光标处 —— 而 `.hover-scroll-scope:hover .is-overflowing .hover-scroll-text__ellipsis`
+ * 会把截断文本置成 `visibility: hidden`（悬停改看滚动层），子行随即不再 `:visible`、点不到。
+ * 所以每次点击后先把指针移开、再等布局落定。
+ */
+async function expandInlineModelGroup(page: Page, menu: Locator, modelName: string): Promise<Locator> {
+  await menu.getByText('模型', { exact: true }).click({ force: true });
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(150);
+  const providerRow = menu.locator('.hover-scroll-text__ellipsis:visible', { hasText: 'mock-provider' }).first();
+  await expect(providerRow).toBeVisible();
+  await providerRow.click({ force: true });
+  await page.mouse.move(2, 2);
+  await page.waitForTimeout(150);
+  const modelRow = menu.locator('.hover-scroll-text__ellipsis:visible', { hasText: modelName }).first();
+  await expect(modelRow).toBeVisible();
+  return modelRow;
+}
+
+test('US-8 内联态（折叠模式）菜单宽度在打开期间冻结（切换模型不改宽度）', async () => {
+  const { page, host } = handle;
+  // 360px：二 / 三级弹层两侧都放不下 → 模型分组内联展开（折叠模式）
+  const widthAtOpen = await openMenuWithShortCurrentModel(page, host, 360);
+  const menu = page.locator('ul.agent-mode-menu');
+
+  const modelRow = await expandInlineModelGroup(page, menu, LONG_MODEL_NAME);
+  await modelRow.click({ force: true });
+  // 谓词在页面上下文求值（fakeHost 把函数源码搬过去），闭包变量不可见 → 写死字面量
+  await host.waitForSentWhere('setModel', (m) => m.model === 'deepseek-flash-2025-extremely-long-model-name');
+  await page.waitForTimeout(200);
+
+  const widthAfter = (await menu.boundingBox())!.width;
+  expect(
+    Math.abs(widthAfter - widthAtOpen),
+    `切换模型前面板 ${widthAtOpen}px、切换后 ${widthAfter}px：内联态宽度随选中模型变化`,
+  ).toBeLessThan(1);
+});
+
+test('US-8 内联态切换到的长模型名被省略号截断（悬停滚动载体出现）', async () => {
+  const { page, host } = handle;
+  await openMenuWithShortCurrentModel(page, host, 360);
+  const menu = page.locator('ul.agent-mode-menu');
+
+  const modelRow = await expandInlineModelGroup(page, menu, LONG_MODEL_NAME);
+  await modelRow.click({ force: true });
+  await host.waitForSentWhere('setModel', (m) => m.model === 'deepseek-flash-2025-extremely-long-model-name');
+
+  // 「当前模型」行吃冻结宽度：放不下的长名字走省略号截断（`is-overflowing` 是悬停滚动
+  // 的开关，见 index.css 的 .hover-scroll-text 规则），而不是把面板撑宽
+  const currentRow = menu.locator('.hover-scroll-text', { hasText: `当前: ${LONG_MODEL_NAME}` }).first();
+  await expect(currentRow).toHaveClass(/is-overflowing/);
+});
+
+test('US-8 飞出态菜单宽度在打开期间冻结（切换模型不改宽度）', async () => {
+  const { page, host } = handle;
+  // 1280px 宽视口：二 / 三级弹层右侧放得下 → 飞出弹层（非内联）
+  const widthAtOpen = await openMenuWithShortCurrentModel(page, host, 1280);
+  const menu = page.locator('ul.agent-mode-menu');
+
+  await menu.getByText('模型', { exact: true }).click({ force: true });
+  const providerItem = page.locator('.model-list-submenu:visible').first()
+    .getByText('mock-provider', { exact: true }).first();
+  await expect(providerItem).toBeVisible({ timeout: 10_000 });
+  await providerItem.hover();
+  const longItem = page.locator('.model-list-submenu:visible').last()
+    .getByText(LONG_MODEL_NAME, { exact: true }).first();
+  await expect(longItem).toBeVisible({ timeout: 10_000 });
+  await longItem.click({ force: true });
+
+  await host.waitForSentWhere('setModel', (m) => m.model === 'deepseek-flash-2025-extremely-long-model-name');
+  await page.waitForTimeout(200);
+
+  const widthAfter = (await menu.boundingBox())!.width;
+  expect(
+    Math.abs(widthAfter - widthAtOpen),
+    `切换模型前面板 ${widthAtOpen}px、切换后 ${widthAfter}px：飞出态宽度随选中模型变化`,
+  ).toBeLessThan(1);
 });
 
 test('US-8 联网搜索开关切换', async () => {
