@@ -44,7 +44,7 @@ export interface ConversationLoadedExtra {
  *
  * @returns { conversation: 裁剪后的会话对象, toolMetaMap: 工具 ID -> diff/before-after 元数据 }
  */
-export function trimConversationForWebview(conversation: any): {
+function trimConversationForWebview(conversation: any): {
   conversation: any;
   toolMetaMap: Record<string, any>;
 } {

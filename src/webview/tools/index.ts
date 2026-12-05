@@ -12,8 +12,3 @@ export { Transfer } from './Transfer';
 export { Skill } from './Skill';
 export { AskUserQuestion } from './AskUserQuestion';
 export { QueryUserMemory } from './QueryUserMemory';
-
-export { ToolHeader } from './ToolHeader';
-export type { ToolHeaderProps } from './ToolHeader';
-
-export type { ToolCallProps } from './Types';

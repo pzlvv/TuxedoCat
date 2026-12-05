@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
 import { workspaceRefKey } from '../../src/host/workspaceRef';
 import { CONFIG_DIR_NAME, EXTENSION_NAME } from '../../src/config/project';
@@ -34,7 +34,7 @@ import { killSpawnedApp as killSpawnedAppProcess } from './processTeardown';
  * - `--multi-instance=<id>` + `--workspace=<dir>`：跳过单实例锁、启动即打开工作区
  */
 
-export interface ChatPageOptions {
+interface ChatPageOptions {
   /** 只匹配绑定工作区路径包含该子串的视图 */
   workspaceIncludes?: string;
   /**
@@ -357,7 +357,7 @@ export async function launchApp(options: {
   // 网络 + 两个渲染进程）与沙箱 home，而 `close` 的注释本身就记着「垂死的 Electron
   // 进程与下一个实例争 CPU 会让时序敏感的断言偶发超时」：泄漏会自我放大，后续用例
   // 的 CDP 握手继续超时。这里用与 `close` 同一套 taskkill / 轮询等待。
-  let browser: import('playwright').Browser | undefined;
+  let browser: import('@playwright/test').Browser | undefined;
   try {
     for (let attempt = 1; ; attempt++) {
       try {

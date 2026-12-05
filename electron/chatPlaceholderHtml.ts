@@ -15,7 +15,7 @@
 
 import { tt } from '../src/host/i18n.js';
 
-export type ChatPlaceholderKind =
+type ChatPlaceholderKind =
   | 'connecting'
   | 'dirMissing'
   | 'remoteUnreachable';

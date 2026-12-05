@@ -12,7 +12,7 @@
 import { getSettingsStore, type SettingsJsonMutator } from './SettingsStore.js';
 
 export type { SettingsJsonMutator };
-export { getSettingsStore, resetSettingsStore } from './SettingsStore.js';
+;
 
 /**
  * 串行化执行对 `settings.json` 的读-改-写。

@@ -10,7 +10,7 @@
 export type AbortButtonState = 'query' | 'background' | 'none';
 
 /** 工作模式（core `SessionState.work_mode` 的事实；spin = `/spin` 执行或恢复出的 spin 态） */
-export type WorkMode = 'normal' | 'spin';
+type WorkMode = 'normal' | 'spin';
 
 /**
  * 推导所需的根事实。`SessionRuntimeState` 结构上满足前四项——这里刻意不 import core 类型，

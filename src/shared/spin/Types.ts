@@ -7,7 +7,7 @@
  */
 
 /** 流程图中的单个节点 */
-export interface SpinNode {
+interface SpinNode {
   id: number
   x: number
   y: number
@@ -25,7 +25,7 @@ export interface SpinNode {
 }
 
 /** 节点间的连线 */
-export interface SpinEdge {
+interface SpinEdge {
   from: number
   to: number
   fromSide?: string
@@ -33,7 +33,7 @@ export interface SpinEdge {
 }
 
 /** 单个节点的执行状态 */
-export interface SpinNodeMeta {
+interface SpinNodeMeta {
   passed: boolean
   note: string
   /** 已完成的迭代数量；For Each 行与 rollout 统一按迭代计数（一行内先完成全部 rollout） */
@@ -51,16 +51,3 @@ export interface SpinDesign {
   variableComments?: Record<string, string>
 }
 
-/** spinCommand 消息载荷 */
-export interface SpinCommandPayload {
-  type: 'spinCommand'
-  sessionId: string
-  cmd: 'init' | 'status' | 'run'
-  args?: string
-}
-
-/** spinInit 消息载荷（扩展端注入到主对话的 prompt） */
-export interface SpinInitPayload {
-  type: 'spinInit'
-  sessionId: string
-}

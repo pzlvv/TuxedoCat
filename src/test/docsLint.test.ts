@@ -1170,7 +1170,9 @@ function main(): void {
      * 只收 TS：Rust 与 TS 常有同名模块（`llm` / `config` / `host`），文档里的点引用
      * 多是 TS 键路径或实例调用，跨语言同名会让模块级校验变成误报源。 */
     const fileModules = new Map<string, string[]>();
-    for (const rel of codeFiles) {
+    // project.json 不在 SCAN_EXTENSIONS 里，但 product-identity.md 枚举的就是它的键
+    // （`appId` / `taskOwner` 等），定义处的键必须参与存活判定——与第 13 组同口径补入。
+    for (const rel of [...codeFiles, 'src/config/project.json']) {
       const text = readText(rel);
       for (const m of text.matchAll(/\b[A-Za-z_][A-Za-z0-9_]+\b/g)) {
         if (m[0] !== undefined) identifierUniverse.add(m[0]);

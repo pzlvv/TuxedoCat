@@ -10,7 +10,7 @@
  */
 
 /** diff 的两侧原文：`before` 为 HEAD 版本（无则空串），`after` 为磁盘当前内容 */
-export interface DiffPayload {
+interface DiffPayload {
   before: string;
   after: string;
 }

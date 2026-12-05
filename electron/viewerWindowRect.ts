@@ -13,7 +13,7 @@ import type { WindowRect, WorkspaceState } from './workspaceStateStore.js';
 
 /** 矩形下限：低于该尺寸视为非法（对齐各类查看器默认尺寸的最小档） */
 export const MIN_VIEWER_WIDTH = 300;
-export const MIN_VIEWER_HEIGHT = 200;
+const MIN_VIEWER_HEIGHT = 200;
 
 /** 复用已存矩形的可见性下限（露出的部分要够用户拖回来） */
 const MIN_VISIBLE_X = 120;

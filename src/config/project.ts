@@ -11,11 +11,8 @@ export const EXTENSION_NAME = projectConfig.extensionName;
 export const COMMAND_PREFIX = projectConfig.commandPrefix;
 export const CONFIG_DIR_NAME = projectConfig.configDir;
 export const ENV_PREFIX = projectConfig.envPrefix;
-export const ENV_MAX_OUTPUT_TOKENS = projectConfig.envMaxOutputTokens;
 export const LOG_FILE_NAME = projectConfig.logFileName;
-export const TMP_TASK_DIR_NAME = projectConfig.tmpTaskDirName;
 export const SETTINGS_FILE_NAME = projectConfig.settingsFileName;
-export const TASK_OWNER = projectConfig.taskOwner;
 /** Standalone Core 可执行文件名（不含平台扩展名） */
 export const CORE_BINARY_NAME = projectConfig.core.binaryName;
 /** Standalone Core 产物目录名（`resources/<CORE_RESOURCE_DIR>/<arch>-<platform>/`） */
@@ -27,7 +24,6 @@ export const CORE_MOUNT_PROXY_NAME = projectConfig.core.mountProxyName;
 /** Overlay 挂载代理的安装落点目录（root 属主 + setuid 位，specs/051 FR-005） */
 export const CORE_MOUNT_PROXY_DIR = projectConfig.core.mountProxyDir;
 export const OUTPUT_CHANNEL_NAME = projectConfig.outputChannelName;
-export const APP_ID = projectConfig.appId;
 export const VIEW_CONTAINER_ID = projectConfig.viewContainerId;
 export const VIEW_ID = projectConfig.viewId;
 export const PREVIEW_SCHEME = projectConfig.schemes.preview;

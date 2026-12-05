@@ -75,7 +75,7 @@ export const REMOTE_DEPLOY_ROOT = '.local';
  * 30s 的宽限同时吸收网络闪断后的快速重连（复用在跑的 daemon，不用重新 start）；
  * 「拉起后无人接入」的孤儿 daemon 也由同一条规则兜底。
  */
-export const REMOTE_DAEMON_IDLE_EXIT_SECONDS = 30;
+const REMOTE_DAEMON_IDLE_EXIT_SECONDS = 30;
 
 /** 引导完成后拿到的 daemon 接入信息（host 恒为远端回环） */
 export interface RemoteDaemonEndpoint {
@@ -428,7 +428,7 @@ export function splitEndpoint(endpoint: string): { host: string; port: number } 
 }
 
 /** POSIX 路径拼接：远端是 Linux，分隔符恒为 `/` */
-export function posixJoin(...parts: readonly string[]): string {
+function posixJoin(...parts: readonly string[]): string {
   return parts
     .filter((part) => part.length > 0)
     .join('/')
@@ -442,6 +442,6 @@ function posixDirname(target: string): string {
 }
 
 /** 单引号包裹：远端命令里的路径来自我们自己的拼接，仍然显式引用避免空格 / 元字符 */
-export function shellQuote(value: string): string {
+function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }

@@ -19,7 +19,7 @@ const UPDATED_FILE_PREFIX = 'Updated file: ';
 const EDITED_FILE_PREFIX = 'Edited file: ';
 
 /** 本次工具改动对侧栏的含义：`create` 连树一起刷新，其余只失效变更视图 */
-export type ToolMutationKind = 'create' | 'modify';
+type ToolMutationKind = 'create' | 'modify';
 
 export interface ParsedToolMutation {
   /** 工具输入原样的路径（可能是相对路径） */

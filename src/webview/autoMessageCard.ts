@@ -9,7 +9,7 @@
  */
 
 /** 后台任务完成通知的结论：通知文案里的三种收尾方式 */
-export type BackgroundCompletionState = 'completed' | 'failed' | 'stopped' | 'unknown';
+type BackgroundCompletionState = 'completed' | 'failed' | 'stopped' | 'unknown';
 
 export interface BackgroundCompletionSummary {
   state: BackgroundCompletionState;

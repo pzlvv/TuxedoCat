@@ -13,7 +13,7 @@ status: 已修
 远端 Core 要回连本机的 mock LLM（`settings.json` 的 `baseURL`），地址来自
 `detectLlmAdvertiseHost()`：
 
-```ts src=e2e/helpers/testEnvironment.ts
+```ts 示意（修复前的历史代码；该函数已随修复移除，不再对照 `e2e/helpers/testEnvironment.ts`）
 export function detectLlmAdvertiseHost(): string {
   const fallbacks: string[] = [];
   for (const interfaces of Object.values(os.networkInterfaces())) {

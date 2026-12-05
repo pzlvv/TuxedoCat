@@ -152,7 +152,7 @@ Electron 的侧栏「关闭」/ 聊天视图顶栏关闭经 `electron/main.ts` �
 | `onToolProgress` | `pushToolProgress`（`queryActivity`；推送内容已由工具层按统一上限 4K（前 2K + 后 2K）裁剪，宿主原样转发，不再二次截断） |
 | `onAIBegin` | `markThinking` + `setThinkingAnimation(true)` → 投递 `aiBegin` |
 | `onAIEnd` | 查询仍在进行 → `markThinking`（等待下一轮）；查询已收尾 → `markIdle` + `setThinkingAnimation(false)` → 投递 `aiEnd` → `fetchAndSendBalance`（每轮 LLM 调用后刷新余额） |
-| `onMessagesReplaced` | 投递 `messagesReplaced`（整批替换 webview 消息区）；触发方是 `compact` 的压缩后重建（`replayMessagesToUI`）与对话级回退截断。展开归档不走这条：它有自己的 `expandCompactDone`（见第 11 节） |
+| `onMessagesReplaced` | 投递 `messagesReplaced`（整批替换 webview 消息区）；触发方是 `compact` 的压缩后重建（core `replay.rs` 的 `replay_messages_to_ui`）与对话级回退截断后重发（core `main.rs`）。展开归档不走这条：它有自己的 `expandCompactDone`（见第 11 节） |
 
 **控制面 handler**：
 

@@ -13,23 +13,11 @@
 import { logger } from '../shared/Logger.js';
 
 let ready = false;
-let readyCount = 0;
 
 /** Core 报告就绪（`CoreEvent.coreReady` 的处理入口） */
 export function markCoreReady(): void {
-  readyCount += 1;
-  if (ready) return; // 快照重新推送导致的重复就绪：只计数，不重复打日志
+  if (ready) return; // 快照重新推送导致的重复就绪：不重复打日志
   ready = true;
   logger.info('coreReadiness', 'Core is ready (host environment applied)');
-}
-
-/** 配置层是否已就绪 */
-export function isCoreReady(): boolean {
-  return ready;
-}
-
-/** 本次会话收到的就绪次数（首次 + 每次快照重新推送；诊断用） */
-export function coreReadyCount(): number {
-  return readyCount;
 }
 

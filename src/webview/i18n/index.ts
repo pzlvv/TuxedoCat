@@ -18,7 +18,7 @@ import { enDict } from './en';
 export type Locale = 'zh' | 'en';
 /** 用户可选的界面语言：auto 表示跟随 VS Code / 系统 / 浏览器语言 */
 export type UiLanguage = 'auto' | 'zh' | 'en';
-export type Dict = Record<string, string>;
+type Dict = Record<string, string>;
 
 /** True when a locale string refers to Chinese (e.g. "zh-cn", "zh-tw"). */
 function isChineseLocale(value: unknown): boolean {
@@ -42,11 +42,6 @@ function readInitialUiLanguage(): UiLanguage {
 
 /** 当前用户显式选择的界面语言（模块内缓存，setUiLanguage 后立即生效） */
 let uiLanguage: UiLanguage = readInitialUiLanguage();
-
-/** 获取用户选择的界面语言（'auto' 表示自动跟随） */
-export function getUiLanguage(): UiLanguage {
-  return uiLanguage;
-}
 
 /**
  * 设置界面语言并同步到 window（供后续诊断日志读取）。
@@ -96,7 +91,7 @@ export function getLocale(): Locale {
 }
 
 /** Access the currently active dictionary. */
-export function getDict(): Dict {
+function getDict(): Dict {
   return getLocale() === 'zh' ? zhDict : enDict;
 }
 
@@ -135,9 +130,6 @@ export function t(key: string, params?: Record<string, string | number>): string
   }
   return value;
 }
-
-/** Convenience: a `t` bound to the currently active locale (for non-React code). */
-export const translate = t;
 
 /**
  * Resolve a conversation title for display.

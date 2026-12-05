@@ -154,7 +154,7 @@ export function postMessage(msg: unknown): boolean;    // 有通道则发，返�
 `getHostMessageApi()` 首次调用按固定顺序解析并缓存到模块级 `_hostMessageApi`：
 `window.electronAPI.postMessage`（Electron preload）优先，其次 `window.vscode.postMessage`
 （VS Code `acquireVsCodeApi()` / 浏览器 shim）；两者都没有直接抛错——宿主集成缺失，
-不做静默降级（[docs/architecture/principles.md 第 1 节](principles.md#1-不过度-fallback)）。`hasHostMessageApi()` 走同一套探测但不抛错、不写缓存，供可选发送路径先行判断。
+不做静默降级（[docs/architecture/principles.md 第 1 节](../architecture/principles.md#1-不过度-fallback)）。`hasHostMessageApi()` 走同一套探测但不抛错、不写缓存，供可选发送路径先行判断。
 
 | 宿主 | 注入方 | 通道 | 消息去向 |
 | --- | --- | --- | --- |

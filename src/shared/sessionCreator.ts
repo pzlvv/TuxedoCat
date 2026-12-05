@@ -19,35 +19,6 @@ export type SessionCreator =
   | { kind: 'user' }
   | { kind: 'agent'; workspaceId: string | null; sessionId: string };
 
-/**
- * 从 meta.json 的 `creator` 值解析（specs/025 FR-002）：缺失或形态不对是数据异常，
- * 直接抛错不回退——未发布无存量兼容义务，静默当 user 会把 Agent 会话误判成可输入 /
- * 会提醒的正常对话。
- */
-export function parseSessionCreator(value: unknown): SessionCreator {
-  if (
-    value !== null
-    && typeof value === 'object'
-    && !Array.isArray(value)
-  ) {
-    const record = value as Record<string, unknown>;
-    if (record['kind'] === 'user') return { kind: 'user' };
-    if (
-      record['kind'] === 'agent'
-      && typeof record['sessionId'] === 'string'
-      && record['sessionId'] !== ''
-      && (record['workspaceId'] === null || typeof record['workspaceId'] === 'string')
-    ) {
-      return {
-        kind: 'agent',
-        workspaceId: record['workspaceId'] as string | null,
-        sessionId: record['sessionId'],
-      };
-    }
-  }
-  throw new Error(`conversation metadata has an invalid creator: ${JSON.stringify(value)}`);
-}
-
 /** 是否 Agent 创建的会话（creator 的 agent 形态）——静默 / 输入禁用的统一判据 */
 export function isAgentCreator(creator: SessionCreator): boolean {
   return creator.kind === 'agent';

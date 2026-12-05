@@ -16,7 +16,7 @@
  *    拿不到 token 时继续按字符显示。
  */
 
-export type StreamStatsUnit = 'chars' | 'tokens';
+type StreamStatsUnit = 'chars' | 'tokens';
 
 export interface StreamStats {
   /** 计数值（流式期间为字符数，完成后为 token 数） */

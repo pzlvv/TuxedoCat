@@ -29,7 +29,7 @@ async function run(): Promise<void> {
 
   const testBus = makeTestBus();
   setGlobalEventBus(testBus.bus);
-  applySettingsSnapshot(resolveSettingsSnapshot({}), []);
+  applySettingsSnapshot(resolveSettingsSnapshot({}));
 
   const posted: Array<{ sessionId: string; message: Record<string, unknown> }> = [];
   const emitted: Array<Record<string, unknown>> = [];

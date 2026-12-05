@@ -1,14 +1,7 @@
 import type { Message, MessageData } from '../types.js';
-import type { CoreEvent } from '../AssistantEventBus.js';
-import { requireEventBus } from '../AssistantEventBus.js';
 import { extractUserContent } from './contentBlocks.js';
 import { buildEditDiffHunks } from './editDiff.js';
 import { getMessageOrigin } from './messageOrigin.js';
-
-/** core → UI 单向事件的发送侧封装（replayMessages 统一走它） */
-function emitToUi(event: CoreEvent): void {
-  requireEventBus().emitToUi(event);
-}
 
 /**
  * tool_result 里除文本输出外、只服务 diff 展示的字段。
@@ -229,12 +222,3 @@ export function buildReplayMessageData(messages: readonly Message[]): MessageDat
   return out;
 }
 
-/**
- * 将历史消息整批替换到 UI（压缩后重建 / 展开归档共用）。
- *
- * 只发一条 `messagesReplaced`，不再「先发 clearMessages 再逐条补 message」——
- * 两步动作会让 UI 中间态（列表空着）暴露，也让「替换」这件事在事件流里看不出边界。
- */
-export function replayMessagesToUI(sessionId: string, messages: readonly Message[]): void {
-  emitToUi({ type: 'messagesReplaced', sessionId, messages: buildReplayMessageData(messages) });
-}

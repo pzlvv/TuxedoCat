@@ -65,9 +65,9 @@ export interface SshFileInfo {
 }
 
 /** 建立 SSH 连接的超时（毫秒） */
-export const SSH_CONNECT_TIMEOUT_MS = 20_000;
+const SSH_CONNECT_TIMEOUT_MS = 20_000;
 /** 单条远端命令的超时（毫秒）：命令挂死时给出明确错误，不静默挂起 */
-export const SSH_EXEC_TIMEOUT_MS = 120_000;
+const SSH_EXEC_TIMEOUT_MS = 120_000;
 
 /** 主机密钥指纹文件（与 `settings.json` 同目录） */
 function knownHostsPath(): string {
@@ -133,7 +133,7 @@ export function recordKnownHostFingerprint(host: string, port: number, fingerpri
 }
 
 /** SSH 连接已断开：后续操作直接报错，不排队等待 */
-export class SshDisconnectedError extends Error {
+class SshDisconnectedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SshDisconnectedError';

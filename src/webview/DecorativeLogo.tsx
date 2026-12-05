@@ -12,7 +12,7 @@ import React from 'react';
  *
  * 装饰图统一为 1024×1024 正方形（logo1.png … logo8.png），因此按正方形布局。
  */
-export type DecorativeLogoVariant = 'empty' | 'loading';
+type DecorativeLogoVariant = 'empty' | 'loading';
 
 interface DecorativeLogoProps {
   src: string;

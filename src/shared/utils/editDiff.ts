@@ -383,13 +383,3 @@ export function buildEditDiffHunks(input: {
   return hunks;
 }
 
-/**
- * 判断一段 _meta 是否包含可发送给 webview 的紧凑 diff 数据所需字段。
- * 只用于 Edit 工具；Write 仍走原有 beforeContent/afterContent 字段。
- */
-export function isEditMetaWithDiffContent(meta: Record<string, unknown> | undefined): meta is Record<string, unknown> & {
-  beforeContent: string;
-  afterContent: string;
-} {
-  return !!meta && typeof meta.beforeContent === 'string' && typeof meta.afterContent === 'string';
-}

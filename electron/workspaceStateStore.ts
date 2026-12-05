@@ -9,7 +9,7 @@
  * 掉电不会留下半截 JSON——旧实现直接 `writeFileSync`，损坏后整个文件读不出、
  * 打开集合 / 最近列表 / 窗口状态一次性静默清零。内容与上次相同不落盘
  * （窗口拖动会高频触发写盘）。单实例写入（`--multi-instance` 各自独立 userData），
- * 不需要跨进程锁（与 `settings.json` 的共写纪律区分，见 `src/core/utils/fileLock.ts`）。
+ * 不需要跨进程锁（与 `settings.json` 的共写纪律区分，见 `src/shared/utils/fileLock.ts`）。
  *
  * 文件格式（本地项写字符串 = 旧版本格式，读取时按本地引用迁移；远程项写
  * `SerializedWorkspaceRef`）：
@@ -162,7 +162,3 @@ export function writeWorkspaceState(state: WorkspaceState): void {
   }
 }
 
-/** 测试用：清掉「内容未变不落盘」的记忆（改写落盘文件后需要强制重写时） */
-export function resetWorkspaceStateWriteCacheForTest(): void {
-  lastWritten = null;
-}

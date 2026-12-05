@@ -11,7 +11,7 @@
 import type { ApiType } from '../../utils/modelConfig.js';
 import type { ApiTypeDefinition } from './Types.js';
 
-export class ApiTypeRegistry {
+class ApiTypeRegistry {
   private readonly definitions = new Map<ApiType, ApiTypeDefinition>();
 
   /** 注册（或替换）一个协议定义 */

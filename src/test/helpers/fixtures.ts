@@ -19,11 +19,8 @@ import { localWorkspaceRef } from '../../host/workspaceRef';
 import type { WebviewMessage } from '../../host/webviewMessages';
 import {
   resolveSettingsSnapshot,
-  type McpServerDefinition,
   type SettingsSnapshot,
 } from '../../shared/settingsSnapshot';
-import { applySettingsSnapshot } from '../../shared/settings';
-import { parseMcpServerDefinitions } from '../../shared/mcp/parse';
 import type {
   AssistantEventBus,
   CoreEvent,
@@ -32,7 +29,7 @@ import type {
 } from '../../shared/AssistantEventBus';
 
 /** 去掉 `readonly` 的处理器表：测试里可以按需替换某个事件的接线 */
-export type MutableCoreEventHandlers = {
+type MutableCoreEventHandlers = {
   -readonly [K in keyof CoreEventHandlers]: CoreEventHandlers[K];
 };
 
@@ -275,15 +272,6 @@ export function emptySettingsSnapshot(): SettingsSnapshot {
 }
 
 /**
- * 把原始 settings / mcp 对象解析成配置快照并写入 core 侧唯一入口（测试用）。
- *
- * 与宿主 `SettingsStore` 走同一套纯函数，避免测试里手写快照形状。
- */
-export function applyTestSettings(rawSettings: unknown, rawMcp?: unknown): void {
-  applySettingsSnapshot(resolveSettingsSnapshot(rawSettings), parseMcpServerDefinitions(rawMcp));
-}
-
-/**
  * 从 `<homeDir>/<CONFIG_DIR_NAME>/settings.json` 读原始配置并产出配置快照（测试用）。
  *
  * 与宿主 `SettingsStore` 走同一套纯函数。Standalone 测试会先 `writeSettings(homeDir, ...)`
@@ -292,33 +280,4 @@ export function applyTestSettings(rawSettings: unknown, rawMcp?: unknown): void 
 export function settingsSnapshotFromHome(homeDir: string): SettingsSnapshot {
   const settingsPath = path.join(homeDir, CONFIG_DIR_NAME, 'settings.json');
   return resolveSettingsSnapshot(JSON.parse(fs.readFileSync(settingsPath, 'utf8')));
-}
-
-/**
- * 模拟宿主连接：发一次 `hostEnvironmentProvided`（宿主环境 + 空配置快照）。
- *
- * Core 就绪前只接受这一条 `UiEvent`（`docs/architecture/core-ui-separation.md` 第 7 节），
- * 因此任何直接 `emitToCore` 驱动 core 的用例都必须先握手。配置快照按空配置解析
- * （等价于「用户还没配置过」）；需要具体配置的用例自己构造快照再发。
- */
-export function provideHostEnvironment(
-  bus: AssistantEventBus,
-  overrides: {
-    extensionPath?: string;
-    logToConsole?: boolean;
-    configDirName?: string;
-    settings?: SettingsSnapshot;
-    mcpServers?: readonly McpServerDefinition[];
-  } = {},
-): void {
-  bus.emitToCore({
-    type: 'hostEnvironmentProvided',
-    extensionPath: overrides.extensionPath ?? process.cwd(),
-    logToConsole: overrides.logToConsole ?? false,
-    configDirName: overrides.configDirName ?? CONFIG_DIR_NAME,
-    settings: overrides.settings ?? resolveSettingsSnapshot({}),
-    mcpServers: overrides.mcpServers ?? [],
-    crossWorkspaceAgent: false,
-    crossWorkspaceTransfer: false,
-  });
 }

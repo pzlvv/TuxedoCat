@@ -2,9 +2,8 @@
  * Core 面向界面的文案键（`docs/architecture/core-ui-separation.md` 第 4.8 / 4.9 节）。
  *
  * Core 不感知语言：瞬时状态提示以「键 + 参数」表达，经 `CoreEvent.notice` 交给 UI
- * 翻译；内置命令的描述同样以键表达。这些键必须在 UI 翻译表里存在，由
- * `src/test/coreTextParity.test.ts` 对照 `src/test/fixtures/coreTextKeys.json` 锁定，
- * Rust 侧由 `core-rs/src/core_text_tests.rs` 读同一份对照表。
+ * 翻译；内置命令的描述同样以键表达。这些键必须在 UI 翻译表里存在；键集合由
+ * Rust 侧 `core-rs/src/core_text_tests.rs` 对照 `core-rs/fixtures/coreTextKeys.json` 锁定。
  *
  * 落盘文本（进 JSONL / LLM 上下文）不在这里：那部分一律英文常量，不参与键化。
  */
@@ -34,17 +33,6 @@ export const CoreNoticeKeys = {
   /** 会话被其他实例占用，变更被拒绝（specs/032）；参数 `pid` 为持有者 */
   sessionLockedChange: 'notice.session.lockedChange',
 } as const;
-
-/** 内置命令描述的键（斜杠补全列表的 `description`） */
-export const CoreCommandDescriptionKeys = {
-  spin: 'command.spin.description',
-} as const;
-
-/** Core 用到的全部界面文案键 */
-export const CORE_TEXT_KEYS: readonly string[] = [
-  ...Object.values(CoreNoticeKeys),
-  ...Object.values(CoreCommandDescriptionKeys),
-];
 
 /** 瞬时提示的级别 */
 export type NoticeLevel = 'info' | 'warn' | 'error';

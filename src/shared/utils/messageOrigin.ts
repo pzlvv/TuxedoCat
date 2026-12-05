@@ -28,7 +28,3 @@ export function isAutoMessageOrigin(origin: MessageOrigin | undefined): boolean 
   return origin === 'agent' || origin === 'bash';
 }
 
-/** 便捷判断：给定消息是否来自系统自动消息（兼容旧字段）。 */
-export function isAutoMessage(msg: unknown): boolean {
-  return isAutoMessageOrigin(getMessageOrigin(msg));
-}

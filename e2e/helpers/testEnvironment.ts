@@ -23,7 +23,7 @@ import path from 'node:path';
  * 满足，因此环境里显式配两个账号，用例按 `sudo -n` 的实测结果选通道，不按机器名猜。
  * 字段与 `ssh` 段同形（同一 host / port，只换 user / password）。
  */
-export interface SshSudoPasswordEnvironment {
+interface SshSudoPasswordEnvironment {
   user: string;
   password: string;
 }
@@ -245,26 +245,3 @@ export function assertEnvironmentFileIfPresent(): void {
   loadEnvironmentFile();
 }
 
-/**
- * 本机对外（LAN）IPv4：优先 192.168.*（物理网卡常见段；172.x 虚拟网关远端未必可达）。
- *
- * 这是**直连方案**的地址探测，远端车道默认已改走 SSH 反向隧道（见
- * `mockLlmServer.ts` 的 `openReverseTunnel`），不再需要它——本机在 NAT 后时这个地址
- * 对远端不可达，硬用会让远端 Core 的模型请求全部超时（症状：0 个请求、界面一直转圈）。
- * 保留给「本机有对远端可达的地址、且不想建隧道」的场景，以及需要该地址做其它断言时。
- */
-export function detectLlmAdvertiseHost(): string {
-  const fallbacks: string[] = [];
-  for (const interfaces of Object.values(os.networkInterfaces())) {
-    for (const info of interfaces ?? []) {
-      if (info.family !== 'IPv4' || info.internal) continue;
-      if (info.address.startsWith('192.168.')) return info.address;
-      fallbacks.push(info.address);
-    }
-  }
-  if (fallbacks.length > 0) return fallbacks[0];
-  throw new Error(
-    '找不到本机对外 IPv4 地址：请在 e2e/environments.json 的 ssh.llmAdvertiseHost '
-    + '显式指定 mock LLM 对外广播的主机。',
-  );
-}

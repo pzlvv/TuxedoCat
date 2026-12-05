@@ -3,7 +3,7 @@
  *
  * i18n 归 UI：翻译表、语言选择与渲染都在 UI 侧。本模块只服务**宿主进程内的原生 UI**
  * （Electron 原生菜单、Spin 设计器页面等）；Core 不感知语言，面向界面的文本以
- * 「键 + 参数」表达（`src/core/coreText.ts`），由 webview 的翻译表渲染。
+ * 「键 + 参数」表达（`src/shared/coreText.ts`），由 webview 的翻译表渲染。
  *
  * 宿主被多个入口共用（VS Code 扩展 / Electron），不能直接依赖 `vscode.env.language`；
  * 宿主在启动时通过一次调用把 locale 交给本模块：

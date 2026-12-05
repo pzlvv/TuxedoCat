@@ -12,8 +12,8 @@ import type {
 import type { RemoteConnectRequest } from '../../src/host/remoteConnect.js';
 import type { SshHistoryCandidate } from '../../src/host/sshHistory.js';
 
-export type { DirectoryEntry, DirectoryFailureReason, DirectoryListing };
-export type { SshHistoryCandidate };
+export type { DirectoryEntry,  DirectoryListing };
+;
 
 /**
  * 连接结果（判别联合，成员全必选）。
@@ -24,7 +24,7 @@ export type { SshHistoryCandidate };
  *
  * 成功时带回远端主机（**不含任何凭证**，只用于标题展示）。
  */
-export type RemoteConnectResult =
+type RemoteConnectResult =
   | {
       ok: true;
       listing: DirectoryListing;
@@ -49,21 +49,21 @@ export type RemoteConnectResult =
 export type { RemoteConnectRequest };
 
 /** 列目录结果 */
-export type RemoteListResult =
+type RemoteListResult =
   | { ok: true; listing: DirectoryListing }
   | { ok: false; error: string };
 
 /** 新建目录结果 */
-export type RemotePathResult = { ok: true; path: string } | { ok: false; error: string };
+type RemotePathResult = { ok: true; path: string } | { ok: false; error: string };
 
 /** 打开选定目录的结果；成功时主进程随即关闭窗口 */
-export type RemoteOpenResult = { ok: true } | { ok: false; error: string };
+type RemoteOpenResult = { ok: true } | { ok: false; error: string };
 
 /**
  * 删除目录结果。失败时带上 `reason`：`notEmpty` 表示「非空且本次没要求递归」，
  * 页面据此升成「连同内容一起删除」的二次确认，而不是把它当普通错误显示。
  */
-export type RemoteDeleteResult =
+type RemoteDeleteResult =
   | { ok: true; path: string }
   | { ok: false; error: string; reason: DirectoryFailureReason };
 

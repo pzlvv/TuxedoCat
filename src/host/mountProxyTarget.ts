@@ -90,7 +90,7 @@ export interface MountProxyTargetDeps {
 }
 
 /** 本地目标：执行面是本机进程，字节来自随包产物 */
-export function localTarget(deps: MountProxyTargetDeps): MountProxyTarget {
+function localTarget(deps: MountProxyTargetDeps): MountProxyTarget {
   // 本地工作区：目标平台就是宿主平台
   const bundled = deps.resolveBundledProxy(process.platform, process.arch);
   if (!bundled) throw new Error('随包挂载代理产物缺失（本地目标）');

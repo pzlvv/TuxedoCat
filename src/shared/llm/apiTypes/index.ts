@@ -12,7 +12,7 @@ import { OpenAiApiType } from './OpenAiApiType.js';
 import { AnthropicApiType } from './AnthropicApiType.js';
 
 /** 注册内置协议（幂等：重复调用会覆盖为同一实现） */
-export function registerBuiltinApiTypes(): void {
+function registerBuiltinApiTypes(): void {
   apiTypeRegistry.register(new ResponsesApiType());
   apiTypeRegistry.register(new OpenAiApiType());
   apiTypeRegistry.register(new AnthropicApiType());
@@ -21,10 +21,10 @@ export function registerBuiltinApiTypes(): void {
 // 模块加载即注册内置协议，保证调用方 import 后即可直接使用。
 registerBuiltinApiTypes();
 
-export { apiTypeRegistry, ApiTypeRegistry } from './Registry.js';
+export { apiTypeRegistry,  } from './Registry.js';
 export type {
   ApiTypeDefinition,
-  ApiTypeProbeContext,
+  
   ApiTypeProbeRequest,
   ProbeVerdict,
 } from './Types.js';

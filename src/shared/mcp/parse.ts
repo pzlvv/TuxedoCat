@@ -55,23 +55,6 @@ function normalizeUrl(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** 远程传输的 type 取值集合（大小写不敏感） */
-const REMOTE_TYPES = new Set([
-  'remote',
-  'http',
-  'https',
-  'sse',
-  'http-sse',
-  'streamable',
-  'streamable-http',
-  'streamablehttp',
-]);
-
-/** 该 type 是否表示远程传输 */
-export function isRemoteType(type: string): boolean {
-  return REMOTE_TYPES.has(type.trim().toLowerCase());
-}
-
 /**
  * 归一化传输类型。
  * 显式写了远程 type 即为远程；未写 type 但有 url 且没有 command 时也按远程处理。
@@ -81,15 +64,6 @@ function normalizeType(value: unknown, url: string, command: string[]): string {
   if (raw) return raw;
   if (url && command.length === 0) return 'remote';
   return 'local';
-}
-
-/**
- * 判断某个服务器定义是否使用远程传输。
- * 兼容 `type: "local"` + `url` 这类书写错误：只要没有 command 且有 url 就走远程。
- */
-export function isRemoteServer(server: Pick<McpServerDefinition, 'type' | 'url' | 'command'>): boolean {
-  if (isRemoteType(server.type)) return true;
-  return !!server.url && server.command.length === 0;
 }
 
 /**

@@ -5,11 +5,9 @@
  * **读与写都在宿主**，Core 只消费经配置快照下发的规范化结果
  * （`docs/architecture/core-ui-separation.md` 第 4 节）。
  *
- * 本文件因此只保留两块，都不触碰会话数据：
- *
- * - **全局默认启用列表的修改器**（`mcpDefaultsMutator`）：设置面板一次性保存多个
- *   勾选项时，交给 `SettingsStore.updateSettings` 做串行化的读-改-写；
- * - **mcp.json 的纯解析 / 判定转发**（`isRemoteServer` / `isRemoteType`）。
+ * 本文件因此只保留**全局默认启用列表的修改器**（`mcpDefaultsMutator`）：设置面板
+ * 一次性保存多个勾选项时，交给 `SettingsStore.updateSettings` 做串行化的读-改-写。
+ * mcp.json 的纯解析住在 `parse.ts`：UI 侧读盘后调同一个解析器，Core 侧从配置快照读结果。
  *
  * 会话级启用名单（`meta.json` 的 `context.mcpEnabled`）归 Core：宿主经 webview 消息
  * 翻译成 `UiEvent.mcpEnabledChanged` / `mcpEnabledListChanged`，由 Core 落盘
@@ -17,9 +15,6 @@
  */
 
 import { isPlainObject } from './parse.js';
-
-// 纯解析与判定住在 `parse.ts`：UI 侧读盘后调同一个解析器，Core 侧从配置快照读结果。
-export { isRemoteServer, isRemoteType } from './parse.js';
 
 /**
  * 构造「把全局默认启用列表覆盖为 names」的 settings.json 修改器

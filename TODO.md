@@ -117,6 +117,18 @@
   「同主机不同端口两个键」「默认端口省略」两条边界）与 `providerKeyFromBaseURL` 的实际
   取值逐项比对。验收判据：改推导规则不同步改文档示例时 `npm run test:unit -- docs-lint` 红。
 
+- **`project_root` 的活动工作目录兜底与文档口径不齐**：
+  `core-rs/src/config.rs` 的 `project_root(sessionId)` 在会话未登记时还会回退到
+  `ACTIVE_WORKSPACE`（由遗留事件 `UiEvent.workspaceChanged` 写入，TS 宿主已不发，
+  见 `core-rs/src/main.rs` 该分支的注释）；而
+  [docs/architecture/events.md 第 2.2 节](docs/architecture/events.md#22-corerequestcore--ui请求-响应)
+  与 [docs/architecture/principles.md 第 1 节](docs/architecture/principles.md#1-不过度-fallback) 的口径是
+  「只按会话解析，未登记时报错」。生产链路下 `ACTIVE_WORKSPACE` 恒为 `None`，
+  两种口径等价，但文档没写兜底分支。方向：要么文档补一句兜底语义，要么给
+  `workspaceChanged` 定去留（删除分支或恢复宿主接线）。验收判据：文档与代码任改
+  一处后，另一处同步；`project_of_prefers_session_then_metadata_then_active_workspace`
+  的断言口径与最终选择一致。
+
 - **PyCharm 宿主产出模型限值事实**（specs/061 非目标）：
   TS 宿主的「自动获取」回包现在带逐模型的限值事实（`modelLimits`：解析值 + 本次探测派生对），
   面板据此把 context / output 输入框填成实际值；Kotlin `ProviderProbe` 仍不产出该映射，

@@ -73,7 +73,7 @@ function requireTool(dir: string): BundledTool {
  * `tool_candidates`，见 `docs/core/standalone-core.md` 第 3.1 节）：Grep / Glob 用的 `rg` 与
  * 工具 shell 前置的 `fd` 都放在这个目录里，本地由 `npm run build:core` 落位，远端由 SSH 引导原样上传。
  */
-export const CORE_RIPGREP_DIR = requireTool('ripgrep').dir;
+const CORE_RIPGREP_DIR = requireTool('ripgrep').dir;
 
 /** Core 自带 `fd` 的目录名 */
 export const CORE_FD_DIR = requireTool('fd').dir;
@@ -95,7 +95,7 @@ export const CORE_FINGERPRINT_FILE_NAME = 'fingerprint';
  * `coreDeployRipgrepPath`）。产品名取自 `src/config/project.json`（`core.deployPrefix`），
  * 把不同产品的部署槽位在共享机器上分开。
  */
-export function coreDeployShareDirName(): string {
+function coreDeployShareDirName(): string {
   return ['share', CORE_DEPLOY_PREFIX].join('/');
 }
 

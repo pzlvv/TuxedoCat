@@ -30,18 +30,18 @@ import type { WorkspaceEndpoint } from '../src/host/workspaceRef.js';
 import type { WorkViewFileDiffResult } from '../src/shared/AssistantEventBus.js';
 
 export {
-  classifyFileForOpen,
-  imageMimeFor,
+  
+  
   OVERLAY_BINARY_UNSUPPORTED,
   REMOTE_BINARY_UNSUPPORTED,
 } from './fileTypes.js';
-export type { FileOpenKind } from './fileTypes.js';
+;
 
 /** 嗅探窗口：未知扩展名只读前 8KB 判二进制（isbinaryfile 与 core Read 工具同一实现） */
 const SNIFF_BYTES = 8192;
 
 /** 字节流是否二进制（UTF-16 文本含 NUL 字节也会判二进制：交给系统应用更合适） */
-export async function bytesLookBinary(bytes: Buffer): Promise<boolean> {
+async function bytesLookBinary(bytes: Buffer): Promise<boolean> {
   if (bytes.length === 0) return false;
   // isbinaryfile 是 ESM-only，Node16 解析下只能动态 import（与 core Read 工具同一用法）
   const { isBinaryFile } = await import('isbinaryfile');

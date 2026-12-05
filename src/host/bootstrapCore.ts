@@ -625,7 +625,7 @@ export function bootstrapSnapshot(): BootstrapSnapshot {
  * 「standalone 启动读不到设置、弹设置页」这类问题，靠它可以直接区分是**路径不对**
  * 还是**文件内容不对**，不必再去猜。只打路径与摘要，不打 apiKey。
  */
-export function describeSettings(store: SettingsStore): string {
+function describeSettings(store: SettingsStore): string {
   const snapshot = store.getSnapshot();
   const providers = Object.keys(snapshot.llm.providers);
   const active = snapshot.llm.activeProvider;

@@ -161,9 +161,3 @@ function schedulePreload(): void {
   })();
 }
 
-/**
- * 清空预热状态缓存（仅测试/宿主切换语言配置时使用）。
- */
-export function resetHighlightLanguageCache(): void {
-  preloadedSet = null;
-}

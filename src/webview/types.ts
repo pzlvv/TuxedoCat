@@ -67,7 +67,6 @@ export type { TodoEntry };
 export type Theme = 'dark' | 'light';
 export type AgentMode = 'manual' | 'risk' | 'auto';
 export type ThinkingMode = 'off' | 'low' | 'high' | 'max';
-export type RankingPeriod = 'daily' | 'monthly' | 'total';
 
 /**
  * settings.json 中的默认值（新对话一次性使用，避免创建后跳变）。
@@ -88,7 +87,7 @@ export interface SettingsDefaults {
  * label / from / to 都在产出处本地化（config handler 用 `t()` 组装），
  * 对话框只负责渲染，不再判断字段语义。
  */
-export interface DefaultsChangeItem {
+interface DefaultsChangeItem {
   /** 变更项名称（默认服务商 / 默认模型 / 思考强度 / ...） */
   label: string;
   /** 变更前显示值（当前对话的值） */
@@ -118,10 +117,10 @@ export interface ApplyDefaultsPrompt {
 }
 
 /** LLM API 协议类型（模型级配置） */
-export type ApiType = 'Responses' | 'OpenAI' | 'Anthropic';
+type ApiType = 'Responses' | 'OpenAI' | 'Anthropic';
 
 /** 单个模型的配置项 */
-export interface ModelConfigEntry {
+interface ModelConfigEntry {
   context?: number;
   output?: number;
   /** 该模型使用的 API 协议（已下放到模型级） */
@@ -155,7 +154,7 @@ export interface LlmConfigPanelPayload {
 }
 
 /** settings.json 中的 provider 配置项 */
-export interface ProviderConfig {
+interface ProviderConfig {
   key: string;
   baseURL: string;
   apiKey: string;
@@ -264,7 +263,7 @@ export interface IdleSuspendedMessage {
   wire: SendMessageWire;
 }
 
-export interface UserChoiceOption {
+interface UserChoiceOption {
   label: string;
   description?: string;
 }
@@ -335,15 +334,6 @@ export interface SessionState {
   totalCacheCreationInputTokens?: number;
   /** 累计原始 input_tokens（不含缓存部分，用于计算命中率） */
   totalInputTokens?: number;
-}
-
-/** 排名条目接口 */
-export interface TokenRankingItem {
-  username: string;
-  inputTokens: number;
-  outputTokens: number;
-  totalTokens: number;
-  totalCalls: number;
 }
 
 /**

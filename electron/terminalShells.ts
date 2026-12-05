@@ -20,7 +20,7 @@ export interface TerminalSize {
   rows: number;
 }
 
-export type TerminalTabStatus = 'connecting' | 'ready' | 'disconnected';
+type TerminalTabStatus = 'connecting' | 'ready' | 'disconnected';
 
 export interface TerminalTab {
   /** 窗口内自增 id（从 1 起） */
@@ -55,7 +55,7 @@ export interface TerminalChannel {
 }
 
 /** 打开一条新 shell 通道（cwd 绑定在实现里，状态机不感知路径） */
-export type TerminalChannelOpener = (size: TerminalSize) => Promise<TerminalChannel>;
+type TerminalChannelOpener = (size: TerminalSize) => Promise<TerminalChannel>;
 
 export interface TerminalSessionGroupDeps {
   openChannel: TerminalChannelOpener;

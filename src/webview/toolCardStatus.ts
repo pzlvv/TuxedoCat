@@ -14,7 +14,7 @@
 import type { Message } from './types';
 
 /** 工具状态优先级：success / fail > running > normal（与 handlers 共用同一份口径） */
-export const TOOL_STATUS_PRIORITY: Record<string, number> = {
+const TOOL_STATUS_PRIORITY: Record<string, number> = {
   success: 3,
   fail: 3,
   running: 2,

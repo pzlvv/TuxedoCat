@@ -2,8 +2,8 @@
  * 配置快照：Core 消费的配置形态（契约由 core 定义）。
  *
  * 磁盘上的 `settings.json` 与 `mcp.json` 归 UI 所有（`docs/architecture/core-ui-separation.md` 第 4 节）。UI 读盘后调本模块的纯函数补默认值、规范化，产出一份快照，经
- * `UiEvent.hostEnvironmentProvided` 下发给 Core；Core 侧只有一个读取入口
- * （`src/core/settings.ts` 的 `getSettings()` / `getMcpServerDefinitions()`），
+ * `UiEvent.hostEnvironmentProvided` 下发给 Core；Core 侧的消费入口在 Rust 进程
+ * （`core-rs/src/settings.rs` 的 `settings_snapshot` / `mcp_server_definitions`），
  * 不感知这两个文件的路径，也不读盘。
  *
  * **字段全部必选**：缺字段即协议错误，不做静默回落。默认值与合并规则在 UI 侧执行
@@ -37,7 +37,7 @@ export type ThinkingEffort = 'off' | 'low' | 'high' | 'max';
  *
  * Core 只读结果，不持有注册表、不做模型名匹配（`docs/architecture/core-ui-separation.md` 第 4.3 节）。未命中 `modelLimits` 的模型用 `modelLimitsFallback`。
  */
-export interface ModelLimits {
+interface ModelLimits {
   /** 上下文窗口（token 数） */
   context: number;
   /** 最大输出 token 数 */
@@ -51,7 +51,7 @@ export interface ModelLimits {
 }
 
 /** provider 的规范化配置 */
-export interface SettingsSnapshotProvider {
+interface SettingsSnapshotProvider {
   /**
    * 服务地址。
    *
@@ -330,7 +330,3 @@ export function resolveSettingsSnapshot(rawSettings: unknown): SettingsSnapshot 
   };
 }
 
-/** 快照里该 provider 是否可用（存在且配了 baseURL） */
-export function hasProvider(snapshot: SettingsSnapshot, key: string): boolean {
-  return !!snapshot.llm.providers[key];
-}

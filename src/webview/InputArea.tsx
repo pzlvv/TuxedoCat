@@ -24,7 +24,7 @@ import {
   type WorkspaceMentionItem,
 } from './mentionState';
 
-export interface PastedImage {
+interface PastedImage {
   dataUrl: string;
   mediaType?: string;
   /** 图片实际像素宽度（用于图片消息标题） */
@@ -41,14 +41,14 @@ export interface InputAreaRef {
   setPastedImages: (images: PastedImage[]) => void;
 }
 
-export interface SkillItem {
+interface SkillItem {
   name: string;
   description: string;
   isBuiltin?: boolean;
 }
 
 /**
- * 技能描述：内置命令的 `description` 是 core 产出的**文案键**（`src/core/coreText.ts`），
+ * 技能描述：内置命令的 `description` 是 core 产出的**文案键**（`src/shared/coreText.ts`），
  * 在这里翻译；文件技能的描述是原文，原样展示。
  */
 function skillDescription(skill: SkillItem): string {

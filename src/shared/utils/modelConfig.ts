@@ -84,18 +84,6 @@ export interface ModelTokenLimits {
 export const DEFAULT_MODEL_MULTIMODAL = true;
 
 /**
- * 解析某个模型最终生效的 API 协议：
- * modelConfigs[model].apiType → DEFAULT_API_TYPE（未配置时）。
- */
-export function resolveApiTypeForModel(
-  model: string | undefined,
-  modelConfigs?: Record<string, ModelTokenLimits> | null,
-): ApiType {
-  const explicit = model ? modelConfigs?.[model]?.apiType : undefined;
-  return explicit === undefined ? DEFAULT_API_TYPE : normalizeApiType(explicit);
-}
-
-/**
  * 模型列表响应里表示「上下文窗口」的字段，按优先级排列（specs/060 FR-002）。
  *
  * 各家口径不同：llama.cpp 系在 `meta.n_ctx`，多数 OpenAI 兼容网关用

@@ -20,7 +20,7 @@
 import * as fs from 'fs';
 
 /** 锁文件过期时间：超过这个时长仍未被释放，视为持有者已崩溃 */
-export const LOCK_STALE_MS = 15_000;
+const LOCK_STALE_MS = 15_000;
 /** 获取锁的最大尝试次数（同步路径：`sleepSync` 占着主线程，预算必须小） */
 const LOCK_MAX_ATTEMPTS = 20;
 /** 异步路径的获取预算：`withFileLock` 每次重试都让出事件循环，可以等得更久。
@@ -47,7 +47,7 @@ const RENAME_RETRY_MAX_MS = 100;
 const PID = process.pid;
 
 /** 进程是否存活（用于判定陈旧锁） */
-export function isProcessAlive(pid: number): boolean {
+function isProcessAlive(pid: number): boolean {
   if (!Number.isFinite(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);

@@ -142,7 +142,3 @@ export function releaseTruncation(el: HTMLElement): void {
   resizeObserver?.unobserve(el);
 }
 
-/** 仅供测试/诊断：当前待处理的测量数 */
-export function pendingMeasureCount(): number {
-  return queue.length;
-}

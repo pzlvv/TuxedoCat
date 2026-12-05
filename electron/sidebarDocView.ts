@@ -18,7 +18,7 @@ import { sortSidebarEntries } from './sidebarFiles.js';
  * 只有三个值：`A` 新增（该路径在 HEAD 里没有版本）、`M` 修改（含已暂存）、`R` 重命名。
  * 已删除的条目不进清单，因此没有 `D`——清单列的是「工作区里现在有什么值得看」。
  */
-export type ChangeStatus = 'A' | 'M' | 'R';
+type ChangeStatus = 'A' | 'M' | 'R';
 
 /**
  * 文档视图条目：path 是工作区根相对路径（'/' 分隔）；行数仅 git 口径有值（记录口径 null）。
@@ -366,7 +366,7 @@ export function gitTail(args: readonly string[]): string[] {
  * 「一次往返」的收益全靠这几条同批发出，任何一条单独 `run` 就退回旧形态
  * （`specs/defects/remote-change-list-n-plus-one-round-trips.md`）。
  */
-export function buildChangeCommands(scope: ChangeScope): string[][] {
+function buildChangeCommands(scope: ChangeScope): string[][] {
   const pathspec = pathspecFor(scope);
   return [
     // 0：有没有 HEAD（无 HEAD 的新仓走索引全文计新增）

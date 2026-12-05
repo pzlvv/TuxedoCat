@@ -25,7 +25,7 @@ async function run(): Promise<void> {
   const { bus } = makeTestBus();
   setGlobalEventBus(bus);
   // Core 就绪：就绪前只接受 hostEnvironmentProvided（docs/architecture/core-ui-separation.md 第 7 节）
-  applySettingsSnapshot(resolveSettingsSnapshot({}), []);
+  applySettingsSnapshot(resolveSettingsSnapshot({}));
 
   // 记录所有经过总线的 UiEvent：任何翻译都会在这里留下痕迹
   const uiEvents: UiEvent[] = [];

@@ -104,7 +104,7 @@ export function getHostInfo(): HostInfo {
 }
 
 /** 当前对话列表渲染方（未收到过运行期切换时即宿主注入的初始值） */
-export function getConversationListOwner(): HostInfo['conversationListOwner'] {
+function getConversationListOwner(): HostInfo['conversationListOwner'] {
   if (_conversationListOwner) return _conversationListOwner;
   _conversationListOwner = getHostInfo().conversationListOwner;
   return _conversationListOwner;
@@ -151,7 +151,7 @@ export function onConversationListOwnerChanged(
   return () => { _conversationListOwnerListeners.delete(listener); };
 }
 
-export function getLogoUri(): string {
+function getLogoUri(): string {
   if (_logoUri === null) {
     _logoUri = (window as any).logoUri ?? './logo1.png';
   }
