@@ -3,7 +3,7 @@ import { t } from './i18n';
 import { thinkingFramesUri, thinkingFramesVars } from './thinkingFramesParams';
 
 /** 帧动画挂在哪个 surface：时间线（顶掉状态点）还是新对话空态（顶掉轮换文案） */
-export type ThinkingFramesPlacement = 'timeline' | 'centered';
+type ThinkingFramesPlacement = 'timeline' | 'centered';
 
 interface ThinkingFramesProps {
   placement: ThinkingFramesPlacement;

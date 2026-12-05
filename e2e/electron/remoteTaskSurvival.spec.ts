@@ -8,8 +8,7 @@ import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
 import { CONFIG_DIR_NAME, CORE_DEPLOY_PREFIX } from '../../src/config/project';
 import { coreProcessPattern, requireLocalCoreFingerprint } from '../helpers/remoteCoreProcess';
 
-/** 远端部署目录 / 状态目录（口径同 remoteSshExecution.spec.ts） */
-const REMOTE_DEPLOY_DIR = `~/.local/share/${CORE_DEPLOY_PREFIX}`;
+/** 远端状态目录（产品身份唯一来源 `src/config/project.json`，用例里不落字面量） */
 const REMOTE_RUN_DIR = `~/${CONFIG_DIR_NAME}/run`;
 
 /**

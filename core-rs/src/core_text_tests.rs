@@ -1,7 +1,7 @@
 use super::*;
 
-/// 两侧共用 `core-rs/fixtures/coreTextKeys.json`：TS 侧 `coreTextParity.test.ts`
-/// 校验键集合与 webview 词典，Rust 侧在这里校验常量与同一份对照表一致。
+/// `core-rs/fixtures/coreTextKeys.json` 是键集合的对照表：这里校验常量与它一致。
+/// webview 词典（`src/webview/i18n/`）按键字符串取翻译。
 const FIXTURE: &str = include_str!("../fixtures/coreTextKeys.json");
 
 #[test]

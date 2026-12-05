@@ -36,7 +36,7 @@ import { workspaceRefDisplayPath } from './workspaceRef.js';
 export type ConnectionState = 'connecting' | 'ready' | 'closed';
 
 /** Core 非预期退出 / 无法恢复时的回调（宿主据此把受影响的忙会话标记为失败） */
-export type ConnectionLostHandler = (connection: Connection, reason: string) => void;
+type ConnectionLostHandler = (connection: Connection, reason: string) => void;
 
 export interface ConnectionOptions {
   /** 内部标识（`local-1` / `remote-2`）；不进总线载荷，也不向用户展示 */

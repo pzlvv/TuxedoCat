@@ -30,7 +30,7 @@ export interface StyledMessageBoxOptions {
 }
 
 /** 页面标题标记（也即窗口标题）：e2e 在 app.windows() 里按它认出消息框 */
-export const MESSAGE_BOX_PAGE_TITLE = 'tc-message-box';
+const MESSAGE_BOX_PAGE_TITLE = 'tc-message-box';
 
 /** 回传协议：页面把标题改写成该前缀 + 按钮下标 */
 const RESULT_TITLE_PREFIX = 'tcmsg-result-';
@@ -44,7 +44,7 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
-export function getStyledMessageBoxHtml(options: StyledMessageBoxOptions): string {
+function getStyledMessageBoxHtml(options: StyledMessageBoxOptions): string {
   const isDark = nativeTheme.shouldUseDarkColors;
   const bg = isDark ? '#1a1a1f' : '#ffffff';
   const fg = isDark ? '#e5e5ea' : '#1f1f24';

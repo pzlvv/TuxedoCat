@@ -27,7 +27,7 @@ import type { SessionCreator } from '../sessionCreator.js';
  * - totalContextTokens: 当前对话的上下文总 token 数（input_tokens + output_tokens）
  *   每次 LLM 返回消息后更新，用于 webview 显示进度条
  */
-export interface ConversationContext {
+interface ConversationContext {
   currentFile?: string;
   selectedLines?: { start: number; end: number };
   agentMode?: AgentMode;

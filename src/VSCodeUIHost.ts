@@ -20,7 +20,7 @@ import { sameWorkspaceRef, type WorkspaceRef } from './host/workspaceRef.js';
 import { getMermaidErrorHtml, getMermaidPreviewHtml } from './host/mermaidHtml.js';
 import { MERMAID_PANEL_ID } from './config/project.js';
 import { DocumentManager } from './VSCodeUIHost/documentManager.js';
-import type { ShowVirtualDocumentEvent, ShowContentInVirtualDocumentEvent, ShowDiffInVirtualDocumentEvent } from './host/ui/types.js';
+import type { ShowContentInVirtualDocumentEvent, ShowDiffInVirtualDocumentEvent } from './host/ui/types.js';
 import { isImageFile } from './host/imageFiles.js';
 import { writeSettingsJson } from './host/settingsFile.js';
 import type { MountProxyTarget } from './host/mountProxyInstall.js';
@@ -30,8 +30,6 @@ import {
   readCoreFingerprint,
   resolveCoreBinary,
 } from './host/standalone/coreBinary.js';
-
-export type { ShowVirtualDocumentEvent, ShowContentInVirtualDocumentEvent, ShowDiffInVirtualDocumentEvent };
 
 export class VSCodeUIHost implements UIHost {
   private webviewView: vscode.WebviewView | undefined;

@@ -10,7 +10,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { getStreamStats, subscribeStreamStats, type StreamStats } from '../streamStatsStore';
 
-export type { StreamStats, StreamStatsUnit } from '../streamStatsStore';
+export type { StreamStats,  } from '../streamStatsStore';
 
 /**
  * 把计数格式化为紧凑形式：超过 1000 显示为 1.2K。

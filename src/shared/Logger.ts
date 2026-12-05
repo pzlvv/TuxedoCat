@@ -14,8 +14,6 @@ const PREFIXES: Record<LogLevel, string> = {
   error: '[ERROR]',
 };
 
-let logToConsole = false;
-
 /* -------------------------------------------------------------------------- */
 /*                                  配置                                       */
 /* -------------------------------------------------------------------------- */
@@ -170,16 +168,6 @@ function flush(): void {
   }
 }
 
-/** 供外部（测试 / 优雅退出）强制落盘。 */
-export function flushLogs(): void {
-  flush();
-}
-
-/** 返回当前日志文件路径。 */
-export function getLogFilePath(): string {
-  return LOG_FILE;
-}
-
 function formatArg(arg: unknown): string {
   if (typeof arg === 'string') return arg;
   if (arg instanceof Error) return arg.stack || `${arg.name}: ${arg.message}`;
@@ -206,10 +194,6 @@ function formatArg(arg: unknown): string {
   }
 }
 
-export function setLogToConsole(enabled: boolean): void {
-  logToConsole = enabled;
-}
-
 /**
  * 把日志行发给 UI，由 UI 写自己的出口（VS Code 是 OutputChannel，Electron 是 console）。
  *
@@ -233,10 +217,6 @@ function log(
   const timestamp = new Date().toISOString();
   const prefix = `${PREFIXES[level]} [pid:${PID}] [${component}]`;
   const message = `${prefix} ${timestamp} ${args.map(formatArg).join(' ')}`;
-
-  if (logToConsole) {
-    console.error(prefix, timestamp, ...args);
-  }
 
   const line = `${message}\n`;
   pending.push(line);

@@ -9,8 +9,8 @@
 import type { TabSwitchDirection } from '../tabSwitching.js';
 import type { TerminalSize, TerminalTab } from '../terminalShells.js';
 
-export type { TerminalSize, TerminalTab };
-export type { TabSwitchDirection };
+export type {  TerminalTab };
+;
 
 /** `terminal:init` 的应答（页面加载完成后主动拉一次） */
 export interface TerminalInitInfo {

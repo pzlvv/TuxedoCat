@@ -29,7 +29,7 @@ export const FILE_CONFIG_EXTS: ReadonlySet<string> = new Set([
   'properties', 'lock',
 ]);
 /** 已知二进制扩展名（直接调系统应用打开，跳过内容嗅探） */
-export const FILE_BINARY_EXTS: ReadonlySet<string> = new Set([
+const FILE_BINARY_EXTS: ReadonlySet<string> = new Set([
   'zip', 'gz', 'tar', 'rar', '7z', 'bz2', 'xz', 'zst',
   'exe', 'dll', 'so', 'dylib', 'msi', 'apk', 'jar', 'class', 'wasm',
   'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',

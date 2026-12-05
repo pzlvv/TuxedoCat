@@ -10,9 +10,6 @@
  * 只要求「同一对象认得出自己」。
  */
 
-/** 锁的原因（只用于日志与诊断，不渲染给用户） */
-export type ConversationSwitchLockReason = string;
-
 export class ConversationSwitchLock {
   /**
    * 锁着对话切换的视图集合。

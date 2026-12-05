@@ -41,7 +41,7 @@ export const PREVIEW_LINE_HEIGHT = 18;
 export const PREVIEW_LINES = 16;
 
 /** 预览内容区最大高度（px，不含 1px 上下边框）。 */
-export const PREVIEW_CONTENT_HEIGHT = PREVIEW_LINES * PREVIEW_LINE_HEIGHT;
+const PREVIEW_CONTENT_HEIGHT = PREVIEW_LINES * PREVIEW_LINE_HEIGHT;
 
 /** 预览框最大外框高度（px，含 1px 上下边框），即展开态高度。 */
 export const PREVIEW_BOX_HEIGHT = PREVIEW_CONTENT_HEIGHT + 2;

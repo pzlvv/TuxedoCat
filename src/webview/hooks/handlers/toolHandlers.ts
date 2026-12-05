@@ -19,7 +19,7 @@ import {
  *
  * 判定在 `src/webview/toolCardStatus.ts`（纯函数、可单测）；这里只负责驱动。
  */
-export function flushBufferedToolStatus(props: HandlerContext['props']): void {
+function flushBufferedToolStatus(props: HandlerContext['props']): void {
   const buffered = props.bufferedToolStatusRef.current;
   if (buffered.size === 0) return;
   props.setMessages((prev) => {

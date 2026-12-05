@@ -121,7 +121,7 @@ export class ChatViewManager {
   /**
    * 「卸内存」入口（宿主注入：WebViewUI.releaseConversation）。
    * closeView / LRU trim / disposeAll 在销毁视图前先走它
-   * （core：conversationClosed → releaseSessionResources；宿主随后只销毁视图）。
+   * （core：conversationClosed → `Core::on_conversation_closed`；宿主随后只销毁视图）。
    *
    * 注意必须指向 releaseConversation（只卸内存），不能指向 closeConversation——
    * 后者还会回调 closeConversationView，与视图销毁序列互相回调形成死循环。
@@ -936,8 +936,8 @@ export class ChatViewManager {
    * 清理「未发送新对话」标记。
    *
    * MCP 引用的释放不在视图层（阶段 3.5，MCPHost 拥有生命周期）：
-   * 引用跟会话走，由空闲回收（releaseSessionResources）/ 删除对话
-   * （deleteConversation → MCPHost.onSessionClosed）驱动，不随视图销毁释放。
+   * 引用跟会话走，由会话关闭 / 删除（core 的 `on_conversation_closed` →
+   * `mcp::on_session_closed`）驱动，不随视图销毁释放。
    *
    * 卸内存与视图关闭都不许打断本条目的清理：会话归属的 Connection 可能已被
    * 摘除（多工作区宿主里标红清理与本方法重叠时），conversationClosed 的路由

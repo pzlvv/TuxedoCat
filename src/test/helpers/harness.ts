@@ -16,12 +16,12 @@
  * 只有被 mocha 收集时才有；`scripts/run-tests.mjs` 下是 undefined，走独立运行分支。
  * 保留这条分支是为了让同一份文件在两种 runner 下都能工作。
  */
-export interface MochaGlobals {
+interface MochaGlobals {
   suite(name: string, fn: () => void): void;
   test(name: string, fn: () => void | Promise<void>): void;
 }
 
-export function mochaGlobals(): MochaGlobals | undefined {
+function mochaGlobals(): MochaGlobals | undefined {
   const g = globalThis as Partial<MochaGlobals>;
   return typeof g.suite === 'function' && typeof g.test === 'function'
     ? (g as MochaGlobals)

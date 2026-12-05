@@ -161,7 +161,7 @@ function defaultTitle(): string {
 
 
 /** 按并发上限执行异步任务，结果顺序与输入一致 */
-export async function mapWithConcurrency<T, R>(
+async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
   worker: (item: T) => Promise<R>,

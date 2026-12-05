@@ -7,14 +7,11 @@
 import type { HostToWebviewMessageWithoutSessionId } from './webviewMessages.js';
 import type { ToolProgressData } from '../shared/tools/Tool.js';
 
-/** 宿主推送通道（UIHost.sendToWebview） */
 /**
- * 进度推送回调：消息形状是 wire 协议的宿主→webview 方向（sessionId 由投递点补全）。
+ * 宿主推送通道（UIHost.sendToWebview）：进度推送回调，消息形状是 wire 协议的
+ * 宿主→webview 方向（sessionId 由投递点补全）。
  */
 export type HostPush = (sessionId: string, message: HostToWebviewMessageWithoutSessionId) => void;
-
-/** 宿主日志通道（UIHost.log） */
-export type HostLog = (message: string) => void;
 
 /**
  * 工具执行进度推送（流式输出）。

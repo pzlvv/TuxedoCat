@@ -291,9 +291,10 @@ UI 推快照的时机只有三处，全部收敛到 `SettingsStore`：
   内容有变化就按上面的同步点重推快照。启动期读到残缺文件时因此不必重载窗口。
   设置面板仍是唯一受支持的写入口。
 
-架构约束：快照的构造只发生在 `SettingsStore` 内；Core 侧只有 `applySettingsSnapshot` /
-`getSettings` 两个入口。新增配置字段时必须同时更新快照类型（全必选，缺字段编译或协议
-报错），不允许在 Core 侧另开读取路径。
+架构约束：快照的构造只发生在 `SettingsStore` 内；Core 侧的快照入口只有
+`core-rs/src/settings.rs` 的 `apply_settings_snapshot`（写）与 `settings_snapshot` /
+`mcp_server_definitions`（读）。新增配置字段时必须同时更新快照类型（全必选，缺字段
+编译或协议报错），不允许在 Core 侧另开读取路径。
 
 ### 4.6 写盘规则
 
@@ -444,7 +445,8 @@ CoreEvent.notice { sessionId, key, params, level }
 7. `request()` 在响应到达前保持挂起，不因计时器 reject。
 8. Core 不持有任何宿主提供的判定闭包；「会话是否空闲」只看 Core 自己的事实。
 9. Core 处理完 `hostEnvironmentProvided` 前收到任何 `UiEvent` 都记 log 拒绝。
-10. 快照字段全必选；Core 侧只有 `applySettingsSnapshot` / `getSettings` 两个入口。
+10. 快照字段全必选；Core 侧只有 `apply_settings_snapshot` / `settings_snapshot` /
+    `mcp_server_definitions` 三个入口（`core-rs/src/settings.rs`）。
 11. Core 侧不存在本地化文案：面向用户的文本以键 + 参数表达，落盘文本为英文常量。
 12. 瞬时状态提示经 `CoreEvent.notice` 表达，不进入消息流与历史。
 

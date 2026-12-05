@@ -25,7 +25,7 @@ import { logger } from './Logger.js';
  * 内部规范化后三个字段全必选：`header` 缺失用 `null`，`options` 缺失用空数组，
  * `description` 缺失用 `null`，`multi_select` 缺失用 `false`。
  */
-export interface UserQuestion {
+interface UserQuestion {
   id: string;
   question: string;
   header: string | null;
@@ -34,14 +34,14 @@ export interface UserQuestion {
 }
 
 /** 单题回复：`selected` 是选项 label 数组，`custom` 是自由文本（缺失用 null）。 */
-export interface UserAnswer {
+interface UserAnswer {
   id: string;
   selected: string[];
   custom: string | null;
 }
 
 /** 工具权限确认场景（`toolPermissionRequested` 之后弹的确认框）。 */
-export interface PermissionChoiceOptions {
+interface PermissionChoiceOptions {
   kind: 'permission';
   /**
    * Core 发起本次请求时生成的标识（specs/050 FR-001）。
@@ -64,7 +64,7 @@ export interface PermissionChoiceOptions {
 }
 
 /** AskUserQuestion 场景（逐题作答，答案按 id 回传）。 */
-export interface QuestionChoiceOptions {
+interface QuestionChoiceOptions {
   kind: 'question';
   /** Core 发起本次请求时生成的标识（specs/050 FR-001），语义同 `PermissionChoiceOptions` */
   choiceRequestId: string;
@@ -95,7 +95,7 @@ interface PendingChoiceEntry {
 /**
  * 插件回调接口
  */
-export interface UserChoiceCallbacks {
+interface UserChoiceCallbacks {
   /** 在当前 session 发起用户选择请求（宿主按 sessionId 路由到该会话的视图 / webview） */
   onShowUserChoice: (sessionId: string, options: UserChoiceOptions) => void;
   /** 当 session 被 open / 加载时，检查是否需要恢复 user choice（重新投递 requestUserChoice） */

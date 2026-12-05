@@ -38,7 +38,7 @@ export interface RestartPolicy {
   maxDelayMs: number;
 }
 
-export const DEFAULT_RESTART_POLICY: RestartPolicy = {
+const DEFAULT_RESTART_POLICY: RestartPolicy = {
   maxAttempts: 5,
   windowMs: 60_000,
   baseDelayMs: 500,
@@ -48,7 +48,7 @@ export const DEFAULT_RESTART_POLICY: RestartPolicy = {
 /** 出站队列软水位：越过只记录诊断，不丢帧 */
 const OUTBOX_WARN_THRESHOLD = 10_000;
 
-export interface CoreProcessHooks {
+interface CoreProcessHooks {
   /** 收到一帧合法 Core → UI 帧（`ready` 由本模块消费，不转发） */
   onFrame(frame: CoreToUiFrame): void;
   /** 握手成功（首次启动与每次重启后都会触发） */
@@ -96,7 +96,7 @@ export interface CoreProcessOptions {
 }
 
 /** 握手超时默认值 */
-export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
+const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 
 /**
  * 关闭等待上限。
@@ -104,7 +104,7 @@ export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
  * 必须明显小于 VS Code 对 `deactivate` 的秒级时限，超时后强杀，避免宿主先被
  * VS Code 结束、Core 留在退出流程里成为孤儿。
  */
-export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 2_000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 2_000;
 
 const defaultSpawn: CoreSpawnFunction = (command, args, options) =>
   nodeSpawn(command, [...args], options) as ChildProcessWithoutNullStreams;

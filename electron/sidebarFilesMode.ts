@@ -17,9 +17,6 @@ export type FilesMode = 'tree' | 'doc' | 'changes';
 /** localStorage 里存的是「工作区 id → 模式」的 JSON 表 */
 export type StoredModes = Record<string, FilesMode>;
 
-/** 旧键存的是「工作区 id → 是否开启文档视图」的布尔表（specs/030 的形态） */
-export type LegacyDocViewMap = Record<string, boolean>;
-
 /**
  * 模式 → 取数范围。`'tree'` 不取数（目录树走懒加载），因此只在两态间映射。
  *

@@ -32,7 +32,7 @@ export const WORKSPACE_META_FILE = 'workspace.meta.json';
  *
  * 家目录口径统一在 `config/configDir.ts`（与宿主 `SettingsStore` / Core 侧一致）。
  */
-export function getConfigHomeDir(): string {
+function getConfigHomeDir(): string {
   return resolveConfigDir();
 }
 
@@ -124,42 +124,8 @@ export function setSessionWorkspace(sessionId: string, workspacePath: string): v
   sessionWorkspaces.set(sessionId, workspacePath);
 }
 
-/** 注销会话的工作目录（会话被回收 / 删除时调用） */
-export function clearSessionWorkspace(sessionId: string): void {
-  sessionWorkspaces.delete(sessionId);
-}
-
 /** 读取会话的工作目录（未登记时返回 undefined） */
 export function getSessionWorkspace(sessionId: string | null | undefined): string | undefined {
   if (!sessionId) return undefined;
   return sessionWorkspaces.get(sessionId);
-}
-
-/**
- * 该会话是否已有可用的项目根目录。
- *
- * 与 `getProjectRoot()` 的区别：只判断、不取值也不抛错，
- * 供「没有工作目录时降级」的调用点做前置守卫。
- */
-export function hasProjectRoot(sessionId?: string | null): boolean {
-  return !!getSessionWorkspace(sessionId);
-}
-
-/**
- * 获取会话的项目根目录（绝对路径）。
- *
- * 目录是会话的属性，只从会话工作目录表取；未登记时抛错，让「会话缺工作目录」
- * 这类接线问题在调用点显式暴露，而不是静默拿到一个错误路径。
- * 需要降级处理的调用点，先用 `hasProjectRoot(sessionId)` 守卫。
- */
-export function getProjectRoot(sessionId?: string | null): string {
-  const scoped = getSessionWorkspace(sessionId);
-  if (scoped) {
-    return scoped;
-  }
-  throw new Error(
-    `Project root is not configured for session ${sessionId ?? '(none)'}. ` +
-    'The session workspace is registered by the host before core resolves a ' +
-    'session directory (see setSessionWorkspace).'
-  );
 }

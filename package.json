@@ -136,15 +136,14 @@
     "test:core:shard": "node scripts/test-core-shard.mjs --all-crates"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.4",
     "@playwright/test": "^1.63.0",
-    "@types/diff": "^7.0.2",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22.19.17",
     "@types/react": "^18.3.1",
     "@types/react-dom": "^18.3.1",
     "@types/ssh2": "^1.15.6",
     "@types/vscode": "^1.88.0",
-    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.4",
     "@vscode/test-cli": "^0.0.12",
     "@vscode/test-electron": "^2.5.2",
@@ -168,9 +167,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "antd": "^6.3.6",
-    "diff": "^5.2.2",
     "github-markdown-css": "^5.9.0",
-    "iconv-lite": "^0.7.2",
     "isbinaryfile": "^6.0.0",
     "katex": "^0.17.0",
     "lucide-react": "^1.8.0",
@@ -187,10 +184,7 @@
     "shiki": "^4.0.2",
     "ssh2": "^1.17.0",
     "undici": "^6.28.0",
-    "vscode-diff": "^3.0.1",
-    "ws": "^8.21.3",
-    "xlsx": "^0.18.5",
-    "zod": "^4.3.6"
+    "vscode-diff": "^3.0.1"
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "^4.62.2"

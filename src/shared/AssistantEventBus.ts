@@ -441,7 +441,7 @@ export type WorkViewFilesResult =
  * `git diff --name-status` 得到 `A` / `M` / `R` 与重命名的旧路径，宿主不从行数反推。
  * Core 只在这条 git 口径下回条目，所以 `status` 不需要 `null`；`oldPath` 的「没有」用 `null`。
  */
-export interface WorkViewChangeEntry {
+interface WorkViewChangeEntry {
   path: string;
   plus: number;
   minus: number;
@@ -539,12 +539,6 @@ export type CoreRequestResultMap = {
       }
     | { error: string };
 };
-
-/**
- * 发送侧取单个结果类型用 `request<T>` 的泛型签名，不需要这个联合。
- * 保留它只作为「所有可能结果」的枚举（如实现内部中转时用）。
- */
-export type CoreRequestResult = CoreRequestResultMap[keyof CoreRequestResultMap];
 
 // ==================== UI → core：单向事件 ====================
 
@@ -747,7 +741,7 @@ export type UiEvent =
    * - `settings` 是配置快照，`mcpServers` 是 `mcp.json` 的解析结果。
    *
    * 配置归 UI：core 不感知 `settings.json` / `mcp.json` 的路径，只消费这里的快照
-   * （`src/core/settings.ts` 是 core 侧唯一入口）。字段全必选，缺字段即协议错误。
+   * （core 侧入口是 `core-rs/src/settings.rs`）。字段全必选，缺字段即协议错误。
    */
   | {
       type: 'hostEnvironmentProvided';
@@ -1054,7 +1048,7 @@ export interface SkillListItem {
 }
 
 /** Spin 设计器技能项（`UiRequest.spinDesignRequested`）：只含设计器要展示的字段 */
-export interface SpinDesignSkill {
+interface SpinDesignSkill {
   name: string;
   description: string;
 }
@@ -1104,7 +1098,7 @@ export type UiRequestResultMap = {
  * 的元素。abort 按钮悬停明细据此展示任务身份与已执行时间；pid / 输出预览等调度细节
  * 不进契约。
  */
-export interface BackgroundTaskBrief {
+interface BackgroundTaskBrief {
   taskId: string;
   description: string;
   command: string;
@@ -1122,7 +1116,7 @@ export interface BackgroundTaskBrief {
  * 远程子代理的运行时在目标工作区的 Core 里，本进程只有登记表；这一条是它的只读投影，
  * 供 abort 悬停明细列出「远程那条」。结束事件到达 / 目标工作区不可达时随登记一起消失。
  */
-export interface RemoteSubAgentBrief {
+interface RemoteSubAgentBrief {
   sessionId: string;
   /** 派发时 `Agent` 工具调用的 description；取不到时为 `null`（UI 显示回退文案） */
   description: string | null;

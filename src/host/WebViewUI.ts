@@ -1172,8 +1172,7 @@ export class WebViewUI implements WebViewUiPort {
    * 见 electron/ChatViewManager.destroyViewEntry），避免「关闭视图」与
    * 「卸内存」互相回调形成环。
    *
-   * 临时 `new-` key 尚未对应正式会话（core 侧 releaseSessionResources 对它本就是
-   * no-op，`src/core/sessionResources.ts`），不发 `conversationClosed`：
+   * 临时 `new-` key 尚未对应正式会话，不发 `conversationClosed`：
    * 会话从未登记过归属，多连接下 Client 按会话路由查不到归属会直接抛错
    * （`docs/core/client-connection.md` 第 6 节）。
    */

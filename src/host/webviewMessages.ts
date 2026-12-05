@@ -19,7 +19,7 @@ import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 
 /** 用户消息携带的图片（仅用于 UI 展示，LLM 请求使用 content blocks） */
-export interface WebviewImagePayload {
+interface WebviewImagePayload {
   dataUrl: string;
   mediaType?: string;
   width?: number;
@@ -27,13 +27,13 @@ export interface WebviewImagePayload {
 }
 
 /** 文件选中行号（1-indexed；start === end 表示单行） */
-export interface WebviewSelectedLines {
+interface WebviewSelectedLines {
   start: number;
   end: number;
 }
 
 /** LLM 流式用量的 wire 形状（core `streamEnd` 事件透传） */
-export interface WebviewStreamUsage {
+interface WebviewStreamUsage {
   input_tokens: number;
   output_tokens: number;
   cache_read_input_tokens?: number;
@@ -48,7 +48,7 @@ export interface WebviewStreamUsage {
  * 会话配置：webview 发出（用户改动，宿主翻译成 UiEvent 落盘），
  * 宿主广播（core `sessionConfigChanged` 收敛后的确认，多视图下同步其它视图）。
  */
-export type BidirectionalWebviewMessage = {
+type BidirectionalWebviewMessage = {
   type: 'setModel';
   sessionId: string;
   model: string;
@@ -782,7 +782,7 @@ export type HostToWebviewMessage = {
 // ==================== webview → 宿主 ====================
 
 /** saveLLMConfig 的 provider 条目（宿主侧 `llmConfigSave.ts` 会逐字段校验） */
-export interface SaveLlmConfigProvider {
+interface SaveLlmConfigProvider {
   key: string;
   baseURL: string;
   apiKey: string;

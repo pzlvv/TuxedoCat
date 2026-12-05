@@ -80,9 +80,9 @@ const LINK_SILENCE_RECHECK_MS = 900;
  */
 export const LINK_SILENCE_DEADLINE_BUDGET_MS = LINK_SILENCE_DEADLINE_MS + LINK_SILENCE_RECHECK_MS;
 /** 握手超时默认值（Core 进程启动后未回 `ready` 视为失败） */
-export const DEFAULT_DAEMON_HANDSHAKE_TIMEOUT_MS = 10_000;
+const DEFAULT_DAEMON_HANDSHAKE_TIMEOUT_MS = 10_000;
 /** 控制通道就绪超时默认值（连不上 / daemon 无应答） */
-export const DEFAULT_DAEMON_LINK_TIMEOUT_MS = 10_000;
+const DEFAULT_DAEMON_LINK_TIMEOUT_MS = 10_000;
 /**
  * SSH 接入的建链超时。
  *
@@ -91,9 +91,9 @@ export const DEFAULT_DAEMON_LINK_TIMEOUT_MS = 10_000;
  */
 export const SSH_DAEMON_LINK_TIMEOUT_MS = 120_000;
 /** 关闭 channel / daemon 的等待上限 */
-export const DEFAULT_DAEMON_SHUTDOWN_TIMEOUT_MS = 5_000;
+const DEFAULT_DAEMON_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** 仅断链（disconnect，不发 shutdown）时等本地链路退出的宽限；超时 kill 兜底 */
-export const DAEMON_DISCONNECT_GRACE_MS = 2_000;
+const DAEMON_DISCONNECT_GRACE_MS = 2_000;
 
 /**
  * 目录操作（列举 / 新建 / 删除）失败。

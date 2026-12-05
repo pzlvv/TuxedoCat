@@ -35,13 +35,8 @@ function readInitialUiFontSize(): UiFontSize {
 let uiFontSize: UiFontSize = readInitialUiFontSize();
 const listeners = new Set<() => void>();
 
-/** 当前档位 */
-export function getUiFontSize(): UiFontSize {
-  return uiFontSize;
-}
-
 /** 当前档位对应的字号偏移（px） */
-export function getUiFontOffset(): number {
+function getUiFontOffset(): number {
   return FONT_OFFSET_PX[uiFontSize];
 }
 
@@ -74,7 +69,7 @@ export function setUiFontSize(size: UiFontSize): boolean {
 }
 
 /** 订阅档位变化（React `useSyncExternalStore` 用） */
-export function subscribeUiFontSize(listener: () => void): () => void {
+function subscribeUiFontSize(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

@@ -36,7 +36,7 @@ const PATH_LINE_PATTERN = /^\s{2}- (.+)$/;
 /** 折叠行：`  ... and {M} more files` */
 const MORE_LINE_PATTERN = /^\s{2}\.\.\. and (\d+) more files$/;
 
-export interface TransferStats {
+interface TransferStats {
   files: number;
   /** 原样保留工具给的形态（`4.0 KB`），不重算 */
   sizeText: string;

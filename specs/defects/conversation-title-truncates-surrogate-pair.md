@@ -39,8 +39,7 @@ status: 已修
 ## 期望
 
 1. **截断按代理对边界对齐**：标题不含孤立代理项。用同文件族已有的
-   `surrogateSafeHeadEnd`（`src/shared/utils/stringUtils.ts`），与
-   `EndTruncatingAccumulator` / `generateHeadTailPreview` 同一口径。
+   `surrogateSafeHeadEnd`（`src/shared/utils/stringUtils.ts`）。
 2. **与 Core 同口径**：第 50 个 code unit 是高代理时少取 1 个单元（得到 49 个），与
    `util::utf16_take` 逐字符一致——两侧对同一条首消息派生同一标题。
 3. **既有标题语义不变**：trim、文本优先于图片、`Image[<w>*<h>]` 与 `Image` 兜底、空文本

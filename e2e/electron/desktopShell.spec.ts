@@ -123,15 +123,6 @@ async function openMenuAndGetPage(): Promise<Page> {
   return findMenuPage();
 }
 
-/** 悬停展开一个二级分组并点中其中的条目（如 主题 → 浅色） */
-async function clickSubmenuItem(menu: Page, submenuId: string, itemId: string): Promise<void> {
-  // 二级面板由 hover（mouseenter）展开，点击父项只在键盘路径上切换
-  await menu.locator(`.item[data-submenu="${submenuId}"]`).hover();
-  const item = menu.locator(`.item[data-id="${itemId}"]`);
-  await expect(item).toBeVisible({ timeout: 5_000 });
-  await item.click();
-}
-
 test('US-31 标题栏最大化/还原切换窗口状态', async () => {
   const titlebar = await app.titlebarPage();
   const btnMaximize = titlebar.locator('#btnMaximize');

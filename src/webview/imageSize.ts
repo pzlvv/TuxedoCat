@@ -2,7 +2,7 @@
  * 读取 data URL 图片的实际像素宽高。
  * 仅用于 webview 渲染进程（依赖浏览器 Image 对象）。
  */
-export function getImageSize(
+function getImageSize(
   dataUrl: string,
 ): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {

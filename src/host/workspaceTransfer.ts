@@ -17,13 +17,13 @@ import { pipeline } from 'node:stream/promises';
 import type { WorkViewFileIoPayload, WorkViewFileIoResult } from '../shared/AssistantEventBus.js';
 
 /** 目录项（readdir 的原始形态：符号链接不跟随、单列一类） */
-export interface TransferDirEntry {
+interface TransferDirEntry {
   name: string;
   kind: 'file' | 'directory' | 'symlink';
 }
 
 /** 端点上的路径信息；`null` = 不存在。lstat 语义（符号链接本身是 symlink） */
-export interface TransferStat {
+interface TransferStat {
   kind: 'file' | 'directory';
   symlink: boolean;
   size: number;
@@ -127,7 +127,7 @@ export function fsEndpoint(): TransferEndpoint {
 }
 
 /** 视图端点的单次读写块大小（specs/056 FR-003）：远小于代理 8 MiB 单帧上限 */
-export const WORK_VIEW_IO_CHUNK = 1024 * 1024;
+const WORK_VIEW_IO_CHUNK = 1024 * 1024;
 
 /**
  * 叠加视图端点（specs/056 FR-002 / FR-003）：把 `TransferEndpoint` 映射到

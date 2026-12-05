@@ -23,7 +23,7 @@ import { sharedInFlight } from '../src/shared/utils/asyncUtils.js';
 import { deleteEachPath, resolveWithinRoot, sortSidebarEntries } from './sidebarFiles.js';
 import type { RemoteFileReader } from './fileOpen.js';
 
-export { sshTargetFor };
+;
 
 /** endpoint → 已建立的 SSH 客户端（跨侧栏多次操作复用） */
 const clients = new Map<string, SshClient>();
@@ -183,7 +183,3 @@ export function remoteFileReaderFor(
   };
 }
 
-/** 测试用：清空全部模块级状态（进程级缓存的连接与计数） */
-export function resetRemoteFilesClientsForTest(): void {
-  disposeAllRemoteFilesClients();
-}

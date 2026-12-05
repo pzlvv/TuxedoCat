@@ -18,10 +18,10 @@ import type { ThinkingEffort, SettingsSnapshot } from '../shared/settingsSnapsho
 import type { McpServerDefinition } from '../shared/mcp/parse.js';
 import type { McpServerInfo } from '../shared/webviewTypes.js';
 
-export { DEEPSEEK_BASE_URL };
+;
 
 /** 返回给设置面板的 provider 信息 */
-export interface LLMProviderInfo {
+interface LLMProviderInfo {
   key: string;
   baseURL: string;
   apiKey: string;

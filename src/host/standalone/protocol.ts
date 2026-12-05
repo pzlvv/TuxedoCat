@@ -61,13 +61,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** 判别字段 `kind` 的取值；非帧结构返回 null */
-export function frameKind(value: unknown): string | null {
-  if (!isRecord(value)) return null;
-  const kind = value['kind'];
-  return typeof kind === 'string' ? kind : null;
-}
-
 export function isCoreToUiFrame(value: unknown): value is CoreToUiFrame {
   if (!isRecord(value)) return false;
   switch (value['kind']) {

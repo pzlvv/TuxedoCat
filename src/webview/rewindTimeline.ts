@@ -7,7 +7,7 @@
  */
 
 /** 禁用原因（同时是 i18n 键的一部分：`rewindDisabled.<reason>`） */
-export type RewindDisabledReason =
+type RewindDisabledReason =
   /** 末节点：其后没有可删内容 */
   | 'lastNode'
   /** 会话未空闲（跑查询 / 等待用户 / 压缩 / 后台任务 / 子代理） */
@@ -109,7 +109,7 @@ function rowKeyOf(message: RewindPreviewMessage): string | undefined {
  * UI 消息数不等于 JSONL 行数，所以这里只用于确认框的规模提示；真正删除的条数以 core
  * 回执为准。
  */
-export function rewindCutIndex(messages: readonly RewindPreviewMessage[], targetUuid: string): number {
+function rewindCutIndex(messages: readonly RewindPreviewMessage[], targetUuid: string): number {
   const index = messages.findIndex(
     (message) => message.messageUuid === targetUuid || message.toolCallId === targetUuid,
   );

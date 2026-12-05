@@ -250,7 +250,7 @@ export interface UIHost extends WorkspaceProvider {
    *
    * 「关视图」与「卸内存」是两件事，归属也不同：
    * - 销毁视图：宿主（本方法）
-   * - 释放运行时内存：core（UiEvent.conversationClosed → releaseSessionResources）
+   * - 释放运行时内存：core（UiEvent.conversationClosed → `Core::on_conversation_closed`）
    */
   closeConversationView(sessionId: string): Promise<void>;
 
@@ -259,7 +259,7 @@ export interface UIHost extends WorkspaceProvider {
   /**
    * 串行化「读-改-写」settings.json（~/<CONFIG_DIR_NAME>/settings.json）。
    *
-   * 配置文件是宿主资源：**写**由宿主承担，core 只读（``docs/architecture/layering.md 第 2 节规则 9）。
+   * 配置文件是宿主资源：**写**由宿主承担，core 只读（`docs/architecture/layering.md` 第 2 节规则 9）。
    * `mutator` 同步修改 cfg；返回非 undefined 时作为新的完整配置写回。
    * 两个宿主共用 `src/host/settingsFile.ts` 的实现（串行队列 + 写后清 core 读缓存）。
    */

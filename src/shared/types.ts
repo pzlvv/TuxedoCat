@@ -29,7 +29,7 @@ export type Message =
 /**
  * 助手消息
  */
-export interface AssistantMessage {
+interface AssistantMessage {
   type: 'assistant'
   message: {
     role: 'assistant'
@@ -49,7 +49,7 @@ export interface AssistantMessage {
  * content 用于拼进摘要的「用户输入历史」章节。不存原始 content blocks，
  * 避免把图片 base64 等大块内容带进摘要。
  */
-export interface UserInputHistoryEntry {
+interface UserInputHistoryEntry {
   uuid: string
   content: string
 }
@@ -57,7 +57,7 @@ export interface UserInputHistoryEntry {
 /**
  * 用户消息
  */
-export interface UserMessage {
+interface UserMessage {
   type: 'user'
   message: {
     role: 'user'
@@ -106,7 +106,7 @@ export interface UserMessage {
 /**
  * 系统消息
  */
-export interface SystemMessage {
+interface SystemMessage {
   type: 'system'
   subtype?: 'compact_boundary' | 'api_error' | 'local_command'
   content: string
@@ -118,7 +118,7 @@ export interface SystemMessage {
 /**
  * 流事件
  */
-export interface StreamEvent {
+interface StreamEvent {
   type: 'stream_event'
   event: {
     type: 'message_start' | 'message_delta' | 'message_stop' | string
@@ -130,14 +130,14 @@ export interface StreamEvent {
 /**
  * 流请求开始消息
  */
-export interface StreamRequestStartMessage {
+interface StreamRequestStartMessage {
   type: 'stream_request_start'
 }
 
 /**
  * 附件消息
  */
-export interface AttachmentMessage {
+interface AttachmentMessage {
   type: 'attachment'
   attachment: {
     type: 'edited_text_file' | 'max_turns_reached' | 'queued_command' | string
@@ -150,17 +150,9 @@ export interface AttachmentMessage {
 /**
  * 墓碑消息 - 用于标记需要删除的消息
  */
-export interface TombstoneMessage {
+interface TombstoneMessage {
   type: 'tombstone'
   message: Message
-}
-
-/**
- * 终止状态 - 循环退出时的返回值
- */
-export type Terminal = {
-  reason: string
-  error?: unknown
 }
 
 /**

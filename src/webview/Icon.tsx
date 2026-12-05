@@ -30,4 +30,4 @@ export const Icon: React.FC<IconProps> = ({ name, size = 14, className, style })
   />
 );
 
-export type { IconName };
+;

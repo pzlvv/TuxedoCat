@@ -20,10 +20,10 @@ import { ConversationManager } from './host/ConversationManager.js';
 import { isTemporarySessionId } from './shared/sessionResources.js';
 
 /** 非激活对话空闲多久后自动关闭（2 小时） */
-export const SESSION_IDLE_CLOSE_MS = 2 * 60 * 60 * 1000;
+const SESSION_IDLE_CLOSE_MS = 2 * 60 * 60 * 1000;
 
 /** 空闲巡检间隔（1 分钟） */
-export const SESSION_IDLE_CHECK_INTERVAL_MS = 60 * 1000;
+const SESSION_IDLE_CHECK_INTERVAL_MS = 60 * 1000;
 
 export class SingleWebViewConversationManager extends ConversationManager {
   constructor(host: UIHost) {

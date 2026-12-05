@@ -22,7 +22,7 @@ export interface UiImage {
   height?: number;
 }
 
-export interface ImageContentBlock {
+interface ImageContentBlock {
   type: 'image';
   source: {
     type: 'base64';
@@ -31,7 +31,7 @@ export interface ImageContentBlock {
   };
 }
 
-export interface TextContentBlock {
+interface TextContentBlock {
   type: 'text';
   text: string;
 }
@@ -48,7 +48,7 @@ export type UserContentBlock = TextContentBlock | ImageContentBlock;
 const TITLE_MAX_CHARS = 50;
 
 /** 从 dataUrl 中解析 media type 与 base64 数据 */
-export function parseDataUrl(dataUrl: string): { mediaType: string; data: string } {
+function parseDataUrl(dataUrl: string): { mediaType: string; data: string } {
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl);
   if (match) {
     return { mediaType: match[1] || 'image/png', data: match[2] };
@@ -58,7 +58,7 @@ export function parseDataUrl(dataUrl: string): { mediaType: string; data: string
 }
 
 /** 将图片块转为 UI 使用的 dataUrl */
-export function imageBlockToDataUrl(block: unknown): string | null {
+function imageBlockToDataUrl(block: unknown): string | null {
   if (!block || typeof block !== 'object') return null;
   const b = block as { type?: string; source?: { type?: string; media_type?: string; data?: string } };
   if (b.type !== 'image' || !b.source || b.source.type !== 'base64' || typeof b.source.data !== 'string') {
@@ -123,16 +123,6 @@ export function extractUserContent(content: string | unknown[]): { text: string;
     }
   }
   return { text: textParts.join('\n'), images };
-}
-
-/** 判断 content 数组是否包含普通用户可见的图片（排除 tool_result 内的图片） */
-export function hasUserVisibleImages(content: unknown): boolean {
-  if (!Array.isArray(content)) return false;
-  return content.some((block) => {
-    if (!block || typeof block !== 'object') return false;
-    const b = block as { type?: string };
-    return b.type === 'image';
-  });
 }
 
 /**
