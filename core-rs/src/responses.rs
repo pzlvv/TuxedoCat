@@ -490,8 +490,8 @@ pub fn stream_responses(
     body.insert("max_output_tokens".to_string(), json!(provider.max_tokens));
     body.insert("temperature".to_string(), json!(1.0));
     body.insert("top_p".to_string(), json!(0.95));
-    // reasoning.effort 支持 none | low | high | max；`off` 必须显式传 none
-    // （服务端默认开启思考，不传无法关闭）
+    // effort 值原样透传（含 qwen 模型的 `xhigh`，specs/064 FR-003）；`off` 必须
+    // 显式传 none（服务端默认开启思考，不传无法关闭）
     if !provider.thinking_effort.is_empty() {
         let effort = if provider.thinking_effort == "off" {
             "none"

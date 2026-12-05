@@ -204,6 +204,7 @@ export const zhDict: Record<string, string> = {
   'inputArea.thinkingLow': '低',
   'inputArea.thinkingHigh': '高',
   'inputArea.thinkingMax': '最高',
+  'inputArea.thinkingXhigh': '超高',
   'inputArea.createNewSession': 'Create a new session',
   'inputArea.unlimitedBalance': '余额 无限',
   'inputArea.balanceAmount': '余额 {symbol}{amount}',

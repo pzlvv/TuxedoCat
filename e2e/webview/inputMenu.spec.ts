@@ -43,6 +43,54 @@ test('US-8 功能菜单：切换询问模式 / 思考强度', async () => {
   expect(thinking.mode).toBe('max');
 });
 
+test('US-8 qwen 模型思考强度：xhigh 取代 max，切回非 qwen 顶档互转（specs/064）', async () => {
+  const { page, host } = handle;
+  // 模型列表加入 qwen 模型（大小写混合，验证不区分大小写匹配）
+  await host.send({
+    type: 'setModels',
+    providers: [{ key: 'mock-provider', models: ['mock-model', 'Qwen3-Max'] }],
+    activeProvider: 'mock-provider',
+  });
+
+  // 选中 qwen 模型（模型行定位收窄到可见的飞出弹层，避免命中已关闭弹层的残留 DOM）
+  await page.locator('button[title="功能开关"]').click();
+  let menu = page.locator('ul.agent-mode-menu');
+  await menu.getByText('模型', { exact: true }).click();
+  const providerItem = page.getByText('mock-provider', { exact: true }).last();
+  await expect(providerItem).toBeVisible({ timeout: 10_000 });
+  await providerItem.hover();
+  const qwenPopup = page.locator('.model-list-submenu:visible').last();
+  const qwenItem = qwenPopup.getByText('Qwen3-Max', { exact: true });
+  await expect(qwenItem).toBeVisible();
+  await qwenItem.click({ force: true });
+  await host.waitForSentWhere('setModel', (m) => m.model === 'Qwen3-Max');
+
+  // 重开菜单：选项集为 关/低/高/超高，不含「最高」
+  await page.locator('button[title="功能开关"]').click();
+  menu = page.locator('ul.agent-mode-menu');
+  await expect(menu.getByRole('button', { name: '超高', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: '最高', exact: true })).toHaveCount(0);
+
+  // 点「超高」→ setThinkingMode 携带 xhigh
+  await menu.getByRole('button', { name: '超高', exact: true }).click({ force: true });
+  const xhigh = await host.waitForSentWhere('setThinkingMode', (m) => m.mode === 'xhigh');
+  expect(xhigh.mode).toBe('xhigh');
+
+  // 切回非 qwen 模型：顶档互转 xhigh → max 自动补发
+  await page.locator('button[title="功能开关"]').click();
+  menu = page.locator('ul.agent-mode-menu');
+  await menu.getByText('模型', { exact: true }).click();
+  const providerBack = page.getByText('mock-provider', { exact: true }).last();
+  await expect(providerBack).toBeVisible({ timeout: 10_000 });
+  await providerBack.hover();
+  const backPopup = page.locator('.model-list-submenu:visible').last();
+  const backItem = backPopup.getByText('mock-model', { exact: true });
+  await expect(backItem).toBeVisible();
+  await backItem.click({ force: true });
+  const maxAgain = await host.waitForSentWhere('setThinkingMode', (m) => m.mode === 'max');
+  expect(maxAgain.mode).toBe('max');
+});
+
 test('US-8 功能菜单不出现相邻分隔线', async () => {
   const { page } = handle;
   await page.locator('button[title="功能开关"]').click();

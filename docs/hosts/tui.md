@@ -213,7 +213,7 @@ tui-rs/
 | Ctrl+L 打开会话 | 旧会话 `flushSessionRequested`（切换前等落盘收尾）→ `conversationLoadRequested` → 完成后 `conversationOpened`；加载翻译含默认值补齐（thinkingMode / webSearch）、模型身份校验（失效时 `modelChanged` 回写）、agentMode 三级回退（core 权威值 → meta.json → 配置默认） |
 | 菜单删除 / 重命名 | `conversationDeleted` / `conversationRenamed` |
 | 智能命名 | `smartNamingRequested` → 回包设标题 + `conversationRenamed` 落盘 |
-| 模型 / 思考 / MCP 菜单 | `modelChanged` / `thinkingEffortChanged` / `mcpEnabledChanged` |
+| 模型 / 思考 / MCP 菜单 | `modelChanged` / `thinkingEffortChanged` / `mcpEnabledChanged`；思考选项集由当前会话模型名派生（模型名含 `qwen`（不区分大小写）→ 关/低/高/超高，否则 关/低/高/最高），切换模型时 `max ↔ xhigh` 顶档互转并同步 Core（specs/064） |
 | 压缩上下文 | `compactRequested` |
 | 选择覆盖层应答 | response 帧 `{ index, reply? }`（Esc 转自由输入提交 `{ index: -1, reply }`，与 webview 同语义）+ `userChoicePendingChanged(false)` |
 

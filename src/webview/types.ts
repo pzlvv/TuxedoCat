@@ -7,6 +7,7 @@ import type { ModelRef } from '../shared/llm/modelRef';
 import type { MessageOrigin, TodoEntry } from '../shared/types';
 import type { McpServerInfo } from '../shared/webviewTypes';
 import type { SessionCreator } from '../shared/sessionCreator';
+import type { ThinkingEffort } from '../shared/llm/thinkingEffort';
 import type { WebviewToHostMessage } from '../host/webviewMessages';
 import type { UiLanguage } from './i18n';
 import type { UiFontSize } from './fontSize';
@@ -66,7 +67,8 @@ export type { TodoEntry };
 
 export type Theme = 'dark' | 'light';
 export type AgentMode = 'manual' | 'risk' | 'auto';
-export type ThinkingMode = 'off' | 'low' | 'high' | 'max';
+/** 思考强度：值域单源在 `src/shared/settingsSnapshot.ts` 的 `ThinkingEffort`（specs/064 FR-003） */
+export type ThinkingMode = ThinkingEffort;
 
 /**
  * settings.json 中的默认值（新对话一次性使用，避免创建后跳变）。

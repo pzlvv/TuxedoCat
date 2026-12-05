@@ -207,6 +207,7 @@ export const enDict: Record<string, string> = {
   'inputArea.thinkingLow': 'Low',
   'inputArea.thinkingHigh': 'High',
   'inputArea.thinkingMax': 'Max',
+  'inputArea.thinkingXhigh': 'XHigh',
   'inputArea.createNewSession': 'Create a new session',
   'inputArea.unlimitedBalance': 'Balance Unlimited',
   'inputArea.balanceAmount': 'Balance {symbol}{amount}',

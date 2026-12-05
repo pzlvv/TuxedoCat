@@ -7,6 +7,7 @@
  * 工具状态条目与 UI 消息映射（toToolStatusEntry / toUiMessage）。
  */
 import { modelRefOf } from '../../../shared/llm/modelRef';
+import { THINKING_EFFORT_VALUES } from '../../../shared/llm/thinkingEffort';
 import { MessageData } from '../../../shared/types';
 import { extractUserContent } from '../../../shared/utils/contentBlocks';
 import { DiffHunk } from '../../../shared/utils/editDiff';
@@ -441,8 +442,7 @@ export function applyLoadedConversationState(
  */
 export function missingPanelFields(payload: LlmConfigPanelPayload): string[] {
   const problems: string[] = [];
-  if (payload.thinkingEffort !== 'off' && payload.thinkingEffort !== 'low'
-    && payload.thinkingEffort !== 'high' && payload.thinkingEffort !== 'max') {
+  if (!(THINKING_EFFORT_VALUES as readonly string[]).includes(payload.thinkingEffort)) {
     problems.push('thinkingEffort');
   }
   if (payload.defaultAgentMode !== 'manual' && payload.defaultAgentMode !== 'risk'

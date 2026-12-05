@@ -29,8 +29,13 @@ import { isPlainObject, type McpServerDefinition } from './mcp/parse.js';
 
 export type { McpServerDefinition };
 
-/** 思考强度取值（与 `settings.json` 的 `llm.thinking_effort` 一致） */
-export type ThinkingEffort = 'off' | 'low' | 'high' | 'max';
+// 思考强度值名单与选项派生规则在 `src/shared/llm/thinkingEffort.ts`（specs/064）：
+// 那里独立成模块是因为 webview 被守卫禁止 import 本文件（配置默认值唯一来源），
+// 而选项派生是 UI 表现规则。本文件 re-export 保持既有 import 路径不变。
+import { THINKING_EFFORT_VALUES, type ThinkingEffort } from './llm/thinkingEffort.js';
+
+export { THINKING_EFFORT_VALUES };
+export type { ThinkingEffort };
 
 /**
  * 单个模型的**已解析**限值：内置模型注册表与用户覆盖合并后的结果。
@@ -278,9 +283,11 @@ function resolveAgentMode(raw: unknown): AgentMode {
   return raw === 'manual' || raw === 'auto' ? raw : DEFAULT_AGENT_MODE;
 }
 
-/** 规范化思考强度：白名单外的取值回落到 `high` */
+/** 规范化思考强度：白名单（`THINKING_EFFORT_VALUES`）外的取值回落到 `high` */
 function resolveThinkingEffort(raw: unknown): ThinkingEffort {
-  return raw === 'off' || raw === 'low' || raw === 'high' || raw === 'max' ? raw : DEFAULT_THINKING_EFFORT;
+  return (THINKING_EFFORT_VALUES as readonly string[]).includes(raw as string)
+    ? (raw as ThinkingEffort)
+    : DEFAULT_THINKING_EFFORT;
 }
 
 /**

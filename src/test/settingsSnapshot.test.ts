@@ -17,6 +17,11 @@ import * as path from 'path';
 import { createChecker, runTests } from './helpers/harness';
 import { makeTempDir } from './helpers/fixtures';
 import { resolveSettingsSnapshot } from '../shared/settingsSnapshot';
+import {
+  isQwenModelName,
+  thinkingEffortOptionsForModel,
+  remapThinkingEffortForModel,
+} from '../shared/llm/thinkingEffort';
 import { parseMcpServerDefinitions } from '../shared/mcp/parse';
 import { SettingsStore } from '../host/SettingsStore';
 import { DEFAULT_API_TYPE, FALLBACK_MODEL_PARAMS } from '../shared/utils/modelConfig';
@@ -76,6 +81,33 @@ runTests('settingsSnapshot', async () => {
   check('thinking_effort 合法值保留', whitelist.llm.thinkingEffort === 'off');
   check('defaultAgentMode 合法值保留', whitelist.defaultAgentMode === 'auto');
   check('mcp.enabled 只留字符串项', whitelist.mcp.enabled.join(',') === 'a,b');
+
+  // ==================== specs/064：qwen 模型思考强度选项以 xhigh 取代 max ====================
+
+  const xhighSnapshot = resolveSettingsSnapshot({ llm: { thinking_effort: 'xhigh' } });
+  check('thinking_effort xhigh：白名单保留', xhighSnapshot.llm.thinkingEffort === 'xhigh');
+
+  check('isQwenModelName：大小写不敏感子串', isQwenModelName('Qwen3-Max') && isQwenModelName('qwen-max'));
+  check('isQwenModelName：非 qwen / 未确定不命中', !isQwenModelName('gpt-4o') && !isQwenModelName(undefined) && !isQwenModelName(''));
+
+  check(
+    '选项集：qwen 模型 xhigh 取代 max',
+    thinkingEffortOptionsForModel('Qwen3-Max').join(',') === 'off,low,high,xhigh',
+  );
+  check(
+    '选项集：非 qwen 与未确定维持含 max',
+    thinkingEffortOptionsForModel('gpt-4o').join(',') === 'off,low,high,max'
+      && thinkingEffortOptionsForModel(undefined).join(',') === 'off,low,high,max',
+  );
+
+  check('顶档互转：切到 qwen max → xhigh', remapThinkingEffortForModel('qwen3', 'max') === 'xhigh');
+  check('顶档互转：切离 qwen xhigh → max', remapThinkingEffortForModel('gpt-4o', 'xhigh') === 'max');
+  check(
+    '顶档互转：选项集内的值原样返回',
+    remapThinkingEffortForModel('qwen3', 'high') === 'high'
+      && remapThinkingEffortForModel('qwen3', 'xhigh') === 'xhigh'
+      && remapThinkingEffortForModel('gpt-4o', 'max') === 'max',
+  );
 
   // ==================== provider 规范化 ====================
 

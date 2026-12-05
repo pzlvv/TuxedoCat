@@ -5,6 +5,8 @@ import { ConfigProvider, Dropdown } from 'antd';
 import type { Colors, QueuedMessagePayload, ThinkingMode, AgentMode, IdleSuspendedMessage } from './types';
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes';
 import type { ModelRef } from '../shared/llm/modelRef';
+import { thinkingEffortOptionsForModel } from '../shared/llm/thinkingEffort';
+import { THINKING_EFFORT_LABEL_KEYS } from './thinkingEffortLabels';
 import { postMessage, getWindowSessionId } from './webviewEnv';
 import { abortHoverTipEnabled, type AbortButtonState } from '../host/abortButtonState';
 import type { TodoProgress } from '../host/todoProgress';
@@ -339,22 +341,23 @@ const AskModeSegmentControl = ({
 const ThinkingSegmentControl = ({
   value,
   onChange,
+  modelName,
   colors,
 }: {
   value: ThinkingMode | undefined;
   onChange: (mode: ThinkingMode) => void;
+  /** 当前模型名：选项集由它派生（qwen → xhigh 取代 max，specs/064 FR-001） */
+  modelName?: string;
   colors: Colors;
 }) => (
   <SegmentControl
     value={value}
     onChange={onChange}
     colors={colors}
-    segments={[
-      { key: 'off', label: t('inputArea.thinkingOff') },
-      { key: 'low', label: t('inputArea.thinkingLow') },
-      { key: 'high', label: t('inputArea.thinkingHigh') },
-      { key: 'max', label: t('inputArea.thinkingMax') },
-    ]}
+    segments={thinkingEffortOptionsForModel(modelName).map((key) => ({
+      key,
+      label: t(THINKING_EFFORT_LABEL_KEYS[key]),
+    }))}
   />
 );
 
@@ -1420,6 +1423,7 @@ const ToggleMenu = memo(({
           <ThinkingSegmentControl
             value={thinkingMode}
             onChange={onThinkingModeChange}
+            modelName={modelRef?.model}
             colors={colors}
           />
         </div>

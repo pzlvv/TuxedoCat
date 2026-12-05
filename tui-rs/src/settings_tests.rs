@@ -350,3 +350,41 @@ fn refresh_from_disk_replaces_stored_snapshot() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+// ── specs/064：qwen 模型思考强度选项以 xhigh 取代 max ──
+
+#[test]
+fn snapshot_accepts_xhigh_thinking_effort() {
+    let snapshot = snapshot_of(json!({ "llm": { "thinking_effort": "xhigh" } }));
+    assert_eq!(snapshot.thinking_effort, "xhigh");
+}
+
+#[test]
+fn thinking_effort_options_follow_qwen_model_name() {
+    // qwen 命中：xhigh 取代 max（大小写不敏感）
+    assert_eq!(
+        thinking_effort_options(Some("Qwen3-Max")),
+        ["off", "low", "high", "xhigh"]
+    );
+    assert_eq!(
+        thinking_effort_options(Some("qwen-max")),
+        ["off", "low", "high", "xhigh"]
+    );
+    // 非 qwen 与模型名未确定：维持含 max 的选项集
+    assert_eq!(
+        thinking_effort_options(Some("gpt-4o")),
+        ["off", "low", "high", "max"]
+    );
+    assert_eq!(thinking_effort_options(None), ["off", "low", "high", "max"]);
+}
+
+#[test]
+fn remap_thinking_effort_swaps_top_tier_on_model_change() {
+    // 切到 qwen：max → xhigh；切离 qwen：xhigh → max
+    assert_eq!(remap_thinking_effort(Some("qwen3"), "max"), "xhigh");
+    assert_eq!(remap_thinking_effort(Some("gpt-4o"), "xhigh"), "max");
+    // 选项集内的值原样返回
+    assert_eq!(remap_thinking_effort(Some("qwen3"), "high"), "high");
+    assert_eq!(remap_thinking_effort(Some("gpt-4o"), "max"), "max");
+    assert_eq!(remap_thinking_effort(Some("qwen3"), "xhigh"), "xhigh");
+}

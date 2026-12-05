@@ -6,6 +6,7 @@ import { UiLanguage, setUiLanguage, t } from '../../i18n';
 import { setUiFontSize, type UiFontSize } from '../../fontSize';
 import { setUiThinkingAnimation, type UiThinkingAnimation } from '../../thinkingAnimationStyle';
 import { AgentMode, ApplyDefaultsPrompt, LlmConfigPanelPayload, ThinkingMode } from '../../types';
+import type { ThinkingEffort } from '../../../shared/llm/thinkingEffort';
 import type { SessionState } from '../../types';
 import { postMessage } from '../../webviewEnv';
 import { sameMcpEnabledList } from '../../../shared/utils/mcpList';
@@ -196,7 +197,7 @@ export function handleConfigSettingsDefaults(
           // 从扩展端接收 settings.json 中的默认值（model / thinkingMode / agentMode），
           // 供新对话创建时一次性使用，避免先显示 manual 再跳变
           {
-            const defaults = msg as { model?: string; provider?: string; thinkingMode?: 'off' | 'low' | 'high' | 'max'; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean; language?: UiLanguage; fontSize?: UiFontSize; thinkingAnimation?: UiThinkingAnimation; providerConfigured?: boolean };
+            const defaults = msg as { model?: string; provider?: string; thinkingMode?: ThinkingEffort; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean; language?: UiLanguage; fontSize?: UiFontSize; thinkingAnimation?: UiThinkingAnimation; providerConfigured?: boolean };
             // wire 消息是扁平的 model / provider，这里组装成模型身份（provider 为空 → undefined = 未配置）
             const defaultsModelRef = modelRefOf(defaults.provider, defaults.model);
             profileLog(`[Webview] settingsDefaults received: model=${defaults.model}, provider=${defaults.provider}, thinkingMode=${defaults.thinkingMode}, agentMode=${defaults.agentMode}, webSearch=${defaults.webSearch}, language=${defaults.language}, fontSize=${defaults.fontSize}, thinkingAnimation=${defaults.thinkingAnimation}, providerConfigured=${defaults.providerConfigured}`);
@@ -267,7 +268,7 @@ export function handleConfigSetNewConversationDefaults(
   const { props, propsRef } = ctx;
           // 从扩展端接收新对话的默认 model、thinkingMode、agentMode 和 webSearch（来自 settings.json）
           {
-            const defaults = msg as { sessionId: string; model: string; provider?: string; thinkingMode: 'off' | 'low' | 'high' | 'max'; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean };
+            const defaults = msg as { sessionId: string; model: string; provider?: string; thinkingMode: ThinkingEffort; agentMode?: 'manual' | 'risk' | 'auto'; webSearch?: boolean };
             profileLog(`[Webview] setNewConversationDefaults received: model=${defaults.model}, provider=${defaults.provider}, thinkingMode=${defaults.thinkingMode}, agentMode=${defaults.agentMode}, webSearch=${defaults.webSearch}, currentSessionId=${props.currentSessionIdRef.current}`);
             // 会话级默认值已下发：解除发送按钮禁用
             props.setConfigReady(true);
@@ -322,6 +323,7 @@ function thinkingModeText(mode: ThinkingMode | undefined): string {
   if (mode === 'low') return t('inputArea.thinkingLow');
   if (mode === 'high') return t('inputArea.thinkingHigh');
   if (mode === 'max') return t('inputArea.thinkingMax');
+  if (mode === 'xhigh') return t('inputArea.thinkingXhigh');
   return '—';
 }
 
