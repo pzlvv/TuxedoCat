@@ -87,6 +87,7 @@ import { createAttentionSound, traySoundEnabled } from './trayAttentionSound.js'
 import { createTraySoundPlayer } from './traySoundWindow.js';
 import { backfillCompletionAttention, diffCompletionAttention, pickReadCompletions, type CompletionAttentionFacts } from './completionAttention.js';
 import { SleepBlocker } from './powerSaveBlocker.js';
+import { attachTitlebarWindowStateSync } from './titlebarWindowStateSync.js';
 import {
   selectClosableIdleSessions,
   selectClosableIdleSessionsAcrossWorkspaces,
@@ -1167,15 +1168,12 @@ function createMainWindow(): void {
   // 「无焦点视图」），据此关菜单会让菜单刚弹出就被自己关掉。关闭触发点改为：
   // 侧栏 / 聊天视图获得焦点（点了别处）、窗口失活、窗口移动或缩放、Esc、点标题栏空白。
 
-  // 最大化 / 全屏状态变化推给标题栏（切换「最大化 / 还原」按钮图标）
-  const pushTitlebarWindowState = (): void => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    sendToTitlebar('titlebar:window-state', { maximized: mainWindow.isMaximized() });
-  };
-  mainWindow.on('maximize', pushTitlebarWindowState);
-  mainWindow.on('unmaximize', pushTitlebarWindowState);
-  mainWindow.on('enter-full-screen', pushTitlebarWindowState);
-  mainWindow.on('leave-full-screen', pushTitlebarWindowState);
+  // 最大化 / 全屏状态推给标题栏（切换「最大化 / 还原」按钮图标）：事实事件之外，
+  // snap / 托盘往返 / 显示器变更等对账信号也重推 isMaximized()——丢一条推送图标能
+  // 自愈（specs/defects/titlebar-maximize-state-desync.md）
+  attachTitlebarWindowStateSync(mainWindow, (maximized) => {
+    sendToTitlebar('titlebar:window-state', { maximized });
+  });
 
   // ── 右侧聊天视图管理器 ──
   let uiLanguage: 'auto' | 'zh' | 'en' = 'auto';

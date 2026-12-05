@@ -619,13 +619,10 @@ async function init(): Promise<void> {
     }
   });
 
-  // 双击标题栏空白处最大化/还原（macOS 由系统行为处理）
-  titlebarEl.addEventListener('dblclick', (event) => {
-    if (isMac) return;
-    const target = event.target as HTMLElement | null;
-    if (target && target.closest('.menubar, .workspace-tabs, .window-controls, .tb-btn')) return;
-    api.toggleMaximize();
-  });
+  // 双击标题栏空白处切换最大化/还原交给系统处理：标题栏空白区是 -webkit-app-region:
+  // drag，Windows 原生把拖拽区当 caption、双击由原生切换，Linux 交窗口管理器（拖拽区
+  // 按 caption 命中测试），macOS 沿用系统行为。页面曾自绘双击处理器，与原生处理双触发，
+  // 一次双击切换两次（窗口闪动、双击看似无效）——specs/defects/titlebar-maximize-state-desync.md。
 
   api.onWindowState((s) => applyWindowState(s?.maximized === true));
   api.onMenuState((s) => {
