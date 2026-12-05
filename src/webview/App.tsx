@@ -26,6 +26,7 @@ import { shouldAutoExpandSubSessions } from '../host/ui/conversationTreeDefaults
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes';
 import type { ModelRef } from '../shared/llm/modelRef';
 import type { SessionCreator } from '../shared/sessionCreator';
+import { remapThinkingEffortForModel } from '../shared/llm/thinkingEffort';
 import { t } from './i18n';
 import { ConversationTreeItem } from './ConversationTreeItem';
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog';
@@ -311,6 +312,17 @@ const App = () => {
       postMessage({ type: 'setThinkingMode', mode: thinkingMode, sessionId: currentSessionId });
     }
   }, [thinkingMode, currentSessionId]);
+
+  // 思考强度与模型身份的汇合互转（specs/064 FR-002）：模型切换 / 会话恢复 /
+  // 默认值填充后，当前 effort 不在按模型名派生的选项集内时做顶档互转
+  // （max ↔ xhigh）。改写由上面的 setThinkingMode 下发 effect 自动补发，
+  // legacy 越界值（历史落盘的 max 配 qwen 模型）也经这里自愈。
+  // 依赖用 modelRef.model 标量而非对象本身，与下方 setModel 下发 effect 同口径。
+  useEffect(() => {
+    if (!modelRef || thinkingMode === undefined) return;
+    const remapped = remapThinkingEffortForModel(modelRef.model, thinkingMode);
+    if (remapped !== thinkingMode) setThinkingMode(remapped);
+  }, [modelRef?.model, thinkingMode]);
 
   // 当联网搜索开关变化时通知 extension（会话级，持久化到 meta.json）。
   // 未获取到配置前 webSearch 为 undefined：此时不下发，避免用 webview 的猜测

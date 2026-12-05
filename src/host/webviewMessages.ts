@@ -17,6 +17,7 @@
 import type { MessageData, MessageOrigin, TodoEntry } from '../shared/types.js';
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
+import type { ThinkingEffort } from '../shared/settingsSnapshot.js';
 
 /** 用户消息携带的图片（仅用于 UI 展示，LLM 请求使用 content blocks） */
 interface WebviewImagePayload {
@@ -57,7 +58,7 @@ type BidirectionalWebviewMessage = {
 } | {
   type: 'setThinkingMode';
   sessionId: string;
-  mode: 'off' | 'low' | 'high' | 'max';
+  mode: ThinkingEffort;
 } | {
   type: 'setAgentMode';
   sessionId: string;
@@ -346,7 +347,7 @@ export type HostToWebviewMessage = {
     metadata?: {
       sessionId?: string;
       title?: string;
-      context?: { currentFile?: string; selectedLines?: WebviewSelectedLines; agentMode?: 'manual' | 'risk' | 'auto'; thinkingMode?: 'off' | 'low' | 'high' | 'max'; webSearch?: boolean; totalContextTokens?: number; isCompacted?: boolean; isExpanded?: boolean; model?: string; provider?: string };
+      context?: { currentFile?: string; selectedLines?: WebviewSelectedLines; agentMode?: 'manual' | 'risk' | 'auto'; thinkingMode?: ThinkingEffort; webSearch?: boolean; totalContextTokens?: number; isCompacted?: boolean; isExpanded?: boolean; model?: string; provider?: string };
       parentSessionId?: string;
       model?: string;
       provider?: string;
@@ -364,7 +365,7 @@ export type HostToWebviewMessage = {
   };
   pendingToolUseIds?: string[];
   /** 从 meta.json 恢复的上下文，webview 加载后直接应用 */
-  savedContext?: { currentFile?: string; selectedLines?: WebviewSelectedLines; agentMode?: 'manual' | 'risk' | 'auto'; thinkingMode?: 'off' | 'low' | 'high' | 'max'; webSearch?: boolean; totalContextTokens?: number; isCompacted?: boolean; isExpanded?: boolean; provider?: string };
+  savedContext?: { currentFile?: string; selectedLines?: WebviewSelectedLines; agentMode?: 'manual' | 'risk' | 'auto'; thinkingMode?: ThinkingEffort; webSearch?: boolean; totalContextTokens?: number; isCompacted?: boolean; isExpanded?: boolean; provider?: string };
   parentSessionId?: string;
   /** 会话创建者（specs/025 FR-002）：返回按钮按它跨工作区跳发起方或跳本地父会话 */
   creator?: { kind: 'user' } | { kind: 'agent'; workspaceId: string | null; sessionId: string };
@@ -404,7 +405,7 @@ export type HostToWebviewMessage = {
   model: string;
   /** 默认模型所属 provider（model + provider 一起表征一个模型） */
   provider?: string;
-  thinkingMode: 'off' | 'low' | 'high' | 'max';
+  thinkingMode: ThinkingEffort;
   agentMode?: 'manual' | 'risk' | 'auto';
   webSearch?: boolean;
 } | {
@@ -417,7 +418,7 @@ export type HostToWebviewMessage = {
    * 会话级默认值。读取 settings.json 失败时宿主无法给出这些值，
    * 会显式下发 undefined，由 webview 保持「未配置」状态（发送按钮禁用）。
    */
-  thinkingMode?: 'off' | 'low' | 'high' | 'max';
+  thinkingMode?: ThinkingEffort;
   agentMode?: 'manual' | 'risk' | 'auto';
   webSearch: boolean;
   language?: 'auto' | 'zh' | 'en';
@@ -620,7 +621,7 @@ export type HostToWebviewMessage = {
   activeModel?: string;
   /** 当前会话应使用的模型所属 provider（与 activeModel 配套） */
   activeModelProvider?: string;
-  thinkingEffort?: 'off' | 'low' | 'high' | 'max';
+  thinkingEffort?: ThinkingEffort;
   defaultAgentMode?: 'manual' | 'risk' | 'auto';
   webSearch?: boolean;
   /**
@@ -819,7 +820,7 @@ export interface SendMessagePayload {
   fileHidden?: boolean;
   selectedLines?: WebviewSelectedLines;
   agentMode?: 'manual' | 'risk' | 'auto';
-  thinkingMode?: 'off' | 'low' | 'high' | 'max';
+  thinkingMode?: ThinkingEffort;
   webSearch?: boolean;
   /** 本次发送携带的模型身份（model + provider 一起表征；缺省沿用会话已选模型） */
   model?: string;
@@ -1074,7 +1075,7 @@ export type WebviewToHostMessage = (
   providers?: SaveLlmConfigProvider[];
   activeProvider?: string;
   webSearch?: boolean;
-  thinkingEffort?: 'off' | 'low' | 'high' | 'max';
+  thinkingEffort?: ThinkingEffort;
   defaultAgentMode?: 'manual' | 'risk' | 'auto';
   language?: 'auto' | 'zh' | 'en';
   /** 界面字号（顶层 `uiFontSize`）；只有 UI 消费 */

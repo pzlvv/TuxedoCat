@@ -22,6 +22,7 @@ use crate::composer::{self, EditorKey, EditorState};
 use crate::host::{Host, SessionOverrides};
 use crate::i18n::tt;
 use crate::markdown::{self, MdColor, MdLine, MdSpan};
+use crate::settings::{remap_thinking_effort, thinking_effort_options};
 use crate::store::{
     active_session, runtime_dot, runtime_of, Action, LocalAction, NoticeLevel, Overlay,
     OverlayColor, Role, ToolStatus, TuiMessage, TuiState,
@@ -467,6 +468,17 @@ impl App {
             Menu::Models { provider } => {
                 if let Some(session_id) = self.state.active_session_id.clone() {
                     self.host.set_model(&session_id, &item.key, &provider);
+                    // 模型切换后的思考强度顶档互转（specs/064 FR-002）：当前值不在
+                    // 按新模型名派生的选项集内时 max ↔ xhigh 互转，并同步 Core。
+                    if let Some(session) = active_session(&self.state) {
+                        let current = session.thinking_mode.as_deref().unwrap_or("");
+                        if !current.is_empty() {
+                            let remapped = remap_thinking_effort(Some(&item.key), current);
+                            if remapped != current {
+                                self.host.set_thinking_mode(&session_id, &remapped);
+                            }
+                        }
+                    }
                 }
                 self.close_menu();
             }
@@ -833,7 +845,13 @@ impl App {
                             tt("思考强度", "Thinking"),
                             mode_value(session.and_then(|session| session.thinking_mode.as_ref()))
                         ),
-                        hint: Some("off/low/high/max".into()),
+                        // hint 与选项集同源：按当前会话模型名派生（specs/064 FR-001）
+                        hint: Some(
+                            thinking_effort_options(
+                                session.and_then(|session| session.model.as_deref()),
+                            )
+                            .join("/"),
+                        ),
                     },
                     MenuItem {
                         key: "webSearch".into(),
@@ -871,14 +889,17 @@ impl App {
                     hint: None,
                 })
                 .collect(),
-            Some(Menu::ThinkingMode) => ["off", "low", "high", "max"]
-                .iter()
-                .map(|mode| MenuItem {
-                    key: (*mode).into(),
-                    label: (*mode).into(),
-                    hint: None,
-                })
-                .collect(),
+            // 选项集由当前会话模型名派生（qwen → xhigh 取代 max，specs/064 FR-001）
+            Some(Menu::ThinkingMode) => thinking_effort_options(
+                active_session(&self.state).and_then(|session| session.model.as_deref()),
+            )
+            .iter()
+            .map(|mode| MenuItem {
+                key: (*mode).into(),
+                label: (*mode).into(),
+                hint: None,
+            })
+            .collect(),
             Some(Menu::Mcp) => self
                 .state
                 .mcp_servers

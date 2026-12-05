@@ -211,7 +211,7 @@ export type CoreEvent =
       /** 只带被改动的字段（判别联合，避免可选字段） */
       change:
         | { key: 'model'; ref: ModelRef }
-        | { key: 'thinkingEffort'; value: 'off' | 'low' | 'high' | 'max' }
+        | { key: 'thinkingEffort'; value: ThinkingEffort }
         | { key: 'agentMode'; value: AgentMode }
         | { key: 'webSearch'; value: boolean }
         | { key: 'mcpEnabled'; value: string[] };
@@ -585,7 +585,7 @@ export type UiEvent =
       fileHidden?: boolean;
       /** 本次消息携带的会话覆盖（缺省时沿用会话已有取值） */
       agentMode?: AgentMode;
-      thinkingMode?: 'off' | 'low' | 'high' | 'max';
+      thinkingMode?: ThinkingEffort;
       model?: ModelRef;
       webSearch?: boolean;
       /**
@@ -702,7 +702,7 @@ export type UiEvent =
 
   // ===== 会话配置 =====
   | { type: 'modelChanged'; sessionId: string; ref: ModelRef }
-  | { type: 'thinkingEffortChanged'; sessionId: string; mode: 'off' | 'low' | 'high' | 'max' }
+  | { type: 'thinkingEffortChanged'; sessionId: string; mode: ThinkingEffort }
   | { type: 'agentModeChanged'; sessionId: string; mode: AgentMode }
   | { type: 'webSearchChanged'; sessionId: string; enabled: boolean }
   | { type: 'mcpEnabledChanged'; sessionId: string; name: string; enabled: boolean }

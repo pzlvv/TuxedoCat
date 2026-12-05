@@ -13,6 +13,7 @@
  */
 
 import type { AssistantEventBus, CoreEvent, CoreEventHandlers, CoreRequestHandlers, SpinDesignReadResult } from '../shared/AssistantEventBus.js';
+import type { ThinkingEffort } from '../shared/settingsSnapshot.js';
 import { requireEventBus } from '../shared/AssistantEventBus.js';
 import type { AgentMode, MessageData, StreamMessageData, StreamEndData, TodoEntry } from '../shared/types.js';
 import type { ModelRef } from '../shared/llm/modelRef.js';
@@ -1059,7 +1060,7 @@ export class WebViewUI implements WebViewUiPort {
     sessionId: string,
     change:
       | { key: 'model'; ref: ModelRef }
-      | { key: 'thinkingEffort'; value: 'off' | 'low' | 'high' | 'max' }
+      | { key: 'thinkingEffort'; value: ThinkingEffort }
       | { key: 'agentMode'; value: 'manual' | 'risk' | 'auto' }
       | { key: 'webSearch'; value: boolean }
       | { key: 'mcpEnabled'; value: string[] },

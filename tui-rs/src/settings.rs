@@ -196,6 +196,39 @@ const DEFAULT_THINKING_EFFORT: &str = "high";
 const DEFAULT_AGENT_MODE: &str = "risk";
 const DEFAULT_ENABLE_USAGE_STATS: bool = true;
 
+/// 思考强度全部合法取值（与 TS 侧 `ThinkingEffort` 同值域，specs/064 FR-003）。
+/// 名单只此一份：快照白名单与选项派生都从这里推导。
+pub const THINKING_EFFORT_VALUES: [&str; 5] = ["off", "low", "high", "max", "xhigh"];
+
+/// 模型名是否命中 qwen：不区分大小写的子串匹配（specs/064 FR-001）。
+/// 只认模型名字符串这一个事实，不做模型家族 / API 协议嗅探。
+pub fn is_qwen_model_name(model: Option<&str>) -> bool {
+    model.unwrap_or("").to_ascii_lowercase().contains("qwen")
+}
+
+/// 由模型名派生思考强度选项集（specs/064 FR-001）：qwen 模型以 `xhigh` 取代
+/// `max`；其余模型（含模型名未确定：None / 空串）维持含 `max` 的选项集。
+pub fn thinking_effort_options(model: Option<&str>) -> [&'static str; 4] {
+    if is_qwen_model_name(model) {
+        ["off", "low", "high", "xhigh"]
+    } else {
+        ["off", "low", "high", "max"]
+    }
+}
+
+/// 模型变更后的思考强度顶档互转（specs/064 FR-002）：值在新选项集内则原样返回；
+/// 越界时 `max ↔ xhigh` 互转（两者都是顶档）。
+pub fn remap_thinking_effort(model: Option<&str>, mode: &str) -> String {
+    if thinking_effort_options(model).contains(&mode) {
+        return mode.to_string();
+    }
+    match mode {
+        "max" => "xhigh".to_string(),
+        "xhigh" => "max".to_string(),
+        _ => mode.to_string(),
+    }
+}
+
 fn fallback_limits() -> ModelLimits {
     ModelLimits {
         context: FALLBACK_CONTEXT_WINDOW,
@@ -359,7 +392,7 @@ pub fn resolve_settings_snapshot(raw: &Value) -> SettingsSnapshot {
     let thinking_effort = llm
         .and_then(|llm| llm.get("thinking_effort"))
         .and_then(Value::as_str)
-        .filter(|mode| matches!(*mode, "off" | "low" | "high" | "max"))
+        .filter(|mode| THINKING_EFFORT_VALUES.contains(mode))
         .unwrap_or(DEFAULT_THINKING_EFFORT);
 
     let max_tokens = llm

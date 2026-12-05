@@ -183,6 +183,7 @@ thinking 动画风格也走这条：它决定 thinking 指示第一次绘制用�
 | 事项 | 落点 |
 | --- | --- |
 | 配置默认值（唯一来源） | `src/shared/settingsSnapshot.ts` |
+| 思考强度选项派生（值名单 / qwen 规则 / 顶档互转，specs/064） | `src/shared/llm/thinkingEffort.ts` |
 | 跨层服务地址常量 | `src/shared/endpoints.ts` |
 | 会话配置状态（`undefined` 起） | `src/webview/App.tsx`、`src/webview/sessionState.ts` |
 | 等待态渲染 | `src/webview/InputArea.tsx` |

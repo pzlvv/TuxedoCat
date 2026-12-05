@@ -72,4 +72,4 @@ content block 上只服务 UI / 内部流程的字段在请求载荷里剔除（
 | --- | --- | --- |
 | 线格式转换与字段取舍 | Core（`core-rs/src/llm.rs` / `core-rs/src/responses.rs`） | 宿主不复刻，也不在转发时二次改写 |
 | 协议选择 | Core（`ProviderConfig.api_type`） | 宿主经配置快照下发，不按 URL 嗅探 |
-| 思考强度 | Core（会话级 `thinking_effort`） | 落盘字段名是 `thinkingMode`，见 [docs/architecture/events.md 第 2.3 节](../architecture/events.md#23-uieventui--core单向) |
+| 思考强度 | Core（会话级 `thinking_effort`） | 落盘字段名是 `thinkingMode`，见 [docs/architecture/events.md 第 2.3 节](../architecture/events.md#23-uieventui--core单向)；effort 值原样透传（值域含 qwen 模型的 `xhigh`，选项派生在宿主侧，specs/064） |

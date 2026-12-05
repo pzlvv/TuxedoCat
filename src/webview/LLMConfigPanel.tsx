@@ -7,6 +7,8 @@ import { DEEPSEEK_BASE_URL as DEFAULT_BASE_URL } from '../shared/endpoints.js';
 import { DEFAULT_API_TYPE as DEFAULT_MODEL_API_TYPE } from '../shared/utils/modelConfig.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 import type { Colors, ThinkingMode, AgentMode } from './types';
+import { thinkingEffortOptionsForModel, remapThinkingEffortForModel } from '../shared/llm/thinkingEffort';
+import { THINKING_EFFORT_LABEL_KEYS } from './thinkingEffortLabels';
 import type { McpServerInfo } from '../shared/webviewTypes';
 import { t } from './i18n';
 import { uiFontSizePx, type UiFontSize } from './fontSize';
@@ -612,6 +614,14 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
   const statsRefreshTrailingRef = useRef(false);
 
   const activeProvider = providers.find((p) => p.id === activeTabId) || providers[0];
+
+  // 默认模型与默认思考强度的汇合互转（specs/064 FR-002）：默认模型变更后，
+  // 当前 effort 不在按模型名派生的选项集内时做顶档互转（max ↔ xhigh）。
+  const activeDefaultModel = activeProvider?.defaultModel;
+  useEffect(() => {
+    const remapped = remapThinkingEffortForModel(activeDefaultModel, thinkingEffort);
+    if (remapped !== thinkingEffort) setThinkingEffort(remapped);
+  }, [activeDefaultModel, thinkingEffort]);
 
   // 当前 provider 的地址是否与列表内其它 provider 重复（按 provider key 判断，避免仅路径不同）
   const activeDuplicateKey = activeProvider
@@ -1879,12 +1889,11 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = ({
               {t('llmConfig.defaultThinkingEffortLabel')}
             </label>
             <SegmentControl
-              segments={[
-                { key: 'off' as const, label: t('inputArea.thinkingOff') },
-                { key: 'low' as const, label: t('inputArea.thinkingLow') },
-                { key: 'high' as const, label: t('inputArea.thinkingHigh') },
-                { key: 'max' as const, label: t('inputArea.thinkingMax') },
-              ]}
+              // 选项集由默认模型名派生（qwen → xhigh 取代 max，specs/064 FR-001）
+              segments={thinkingEffortOptionsForModel(activeDefaultModel).map((key) => ({
+                key,
+                label: t(THINKING_EFFORT_LABEL_KEYS[key]),
+              }))}
               value={thinkingEffort}
               onChange={setThinkingEffort}
               colors={colors}
