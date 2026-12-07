@@ -36,8 +36,16 @@ pub struct HostEnvironment {
 }
 
 static HOST_ENV: Mutex<Option<HostEnvironment>> = Mutex::new(None);
-static ACTIVE_WORKSPACE: Mutex<Option<String>> = Mutex::new(None);
 static SESSION_WORKSPACES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// 仅测试构建：沙箱的默认工作目录。
+///
+/// 生产链路的工作目录按会话登记，不存在进程级「活动工作目录」
+/// （`docs/architecture/events.md` 第 2.2 节）。既有用例大多绑定同一个沙箱目录、
+/// 又不逐个传 sessionId，夹具用这份默认值替代已删除的产品兜底；`session_workspace`
+/// 只在测试构建里回退到它。
+#[cfg(test)]
+static TEST_DEFAULT_WORKSPACE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn set_host_environment(env: HostEnvironment) {
     *HOST_ENV.lock().unwrap() = Some(env);
@@ -266,8 +274,10 @@ fn backfill_project_settings(root: &std::path::Path) {
 
 // ==================== 工作目录 ====================
 
-pub fn set_active_workspace(workspace: Option<String>) {
-    *ACTIVE_WORKSPACE.lock().unwrap() = workspace.filter(|path| !path.is_empty());
+/// 仅测试构建：设置沙箱的默认工作目录（`None` 清除）。
+#[cfg(test)]
+pub fn set_test_default_workspace(workspace: Option<String>) {
+    *TEST_DEFAULT_WORKSPACE.lock().unwrap() = workspace.filter(|path| !path.is_empty());
 }
 
 pub fn set_session_workspace(session_id: &str, workspace: Option<String>) {
@@ -290,28 +300,32 @@ pub fn reset_session_workspaces() {
 }
 
 pub fn session_workspace(session_id: &str) -> Option<String> {
-    SESSION_WORKSPACES
+    if let Some(path) = SESSION_WORKSPACES
         .lock()
         .unwrap()
         .as_ref()
         .and_then(|table| table.get(session_id).cloned())
-}
-
-/// 活动工作目录；宿主未打开工作目录时为 `None`
-/// （`None` = 没有项目对话目录）。
-pub fn active_workspace() -> Option<String> {
-    ACTIVE_WORKSPACE.lock().unwrap().clone()
-}
-
-/// 会话工作目录；未登记时回退到活动工作目录。两者皆无时返回 Err。
-pub fn project_root(session_id: &str) -> Result<String, String> {
-    if let Some(path) = session_workspace(session_id) {
-        return Ok(path);
+    {
+        return Some(path);
     }
-    ACTIVE_WORKSPACE.lock().unwrap().clone().ok_or_else(|| {
-        "Project root is not configured. The active workspace is written by \
-             UiEvent.workspaceChanged."
-            .to_string()
+    #[cfg(test)]
+    {
+        TEST_DEFAULT_WORKSPACE.lock().unwrap().clone()
+    }
+    #[cfg(not(test))]
+    {
+        None
+    }
+}
+
+/// 会话工作目录；未登记时报错——不存在的「当前工作目录」不是合法兜底，
+/// 详见 `docs/architecture/principles.md` 第 1 节。
+pub fn project_root(session_id: &str) -> Result<String, String> {
+    session_workspace(session_id).ok_or_else(|| {
+        format!(
+            "Project root is not configured for session {session_id}. \
+             The host registers it via UiEvent.sessionWorkspaceAssigned."
+        )
     })
 }
 

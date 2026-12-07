@@ -113,7 +113,11 @@ fn ui_events_before_the_host_environment_are_rejected() {
 
     dispatch(
         &harness,
-        json!({ "type": "workspaceChanged", "workspacePath": "D:/repo" }),
+        json!({
+            "type": "sessionWorkspaceAssigned",
+            "sessionId": "s1",
+            "workspacePath": "D:/repo",
+        }),
     );
 
     // 事件被拒绝：core 侧状态不变，且记一条 log 暴露顺序错误
@@ -176,25 +180,27 @@ fn mcp_defaults_change_resyncs_registered_sessions() {
     assert!(changed);
 }
 
+/// RT-1（specs/defects/project-root-active-workspace-fallback）：遗留事件
+/// `workspaceChanged` 不在 `UiEvent` 词汇表里，Core 不据它维护任何全局目录；未登记
+/// 会话的 `project_root` 必须报错，不能回退到「当前活动工作目录」。
 #[test]
-fn workspace_changed_event_updates_the_active_workspace() {
-    let sandbox = Sandbox::new("main-workspace");
+fn legacy_workspace_changed_does_not_resolve_project_root() {
+    let sandbox = Sandbox::new("main-project-root-no-fallback");
     let harness = EngineHarness::allow_all();
 
     dispatch(
         &harness,
-        json!({ "type": "workspaceChanged", "workspacePath": sandbox.workspace.to_string_lossy() }),
-    );
-    assert_eq!(
-        config::project_root("s1").unwrap(),
-        sandbox.workspace.to_string_lossy()
+        json!({
+            "type": "workspaceChanged",
+            "workspacePath": sandbox.workspace.to_string_lossy(),
+        }),
     );
 
-    dispatch(
-        &harness,
-        json!({ "type": "workspaceChanged", "workspacePath": null }),
+    assert_eq!(config::session_workspace("s1"), None);
+    assert!(
+        config::project_root("s1").is_err(),
+        "未登记会话不得回退到遗留活动工作目录"
     );
-    assert!(config::project_root("s1").is_err());
 }
 
 /// `userChoicePendingChanged`：宿主上报选择框弹出 / 应答，core 据此更新
@@ -323,10 +329,10 @@ fn conversation_started_without_a_workspace_is_silent() {
 }
 
 #[test]
-fn conversation_started_falls_back_to_the_active_workspace() {
-    let sandbox = Sandbox::new("main-conversation-started-fallback");
+fn conversation_started_resolves_the_registered_session_workspace() {
+    let sandbox = Sandbox::new("main-conversation-started-workspace");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_session_workspace("s1", Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     dispatch(
@@ -350,7 +356,7 @@ fn conversation_started_falls_back_to_the_active_workspace() {
 fn conversation_lifecycle_events_are_dispatched() {
     let sandbox = Sandbox::new("main-lifecycle");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
     let harness = EngineHarness::allow_all();
 
@@ -404,7 +410,7 @@ fn conversation_lifecycle_events_are_dispatched() {
 fn work_view_requests_use_owner_session() {
     let sandbox = Sandbox::new("main-work-view-owner");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let core = test_core();
     config::set_session_workspace("parent-iso", Some(workspace.clone()));
     config::set_session_workspace("sub-iso", Some(workspace.clone()));
@@ -468,7 +474,7 @@ fn work_view_requests_use_owner_session() {
 fn work_view_requests_fail_closed_when_owner_is_unknown() {
     let sandbox = Sandbox::new("main-work-view-owner-missing");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let core = test_core();
     config::set_session_workspace("sub-lost", Some(workspace.clone()));
     history::create_sub_agent_metadata(
@@ -504,7 +510,7 @@ fn work_view_requests_fail_closed_when_owner_is_unknown() {
 fn closing_and_deleting_sub_agent_keeps_shared_view() {
     let sandbox = Sandbox::new("main-work-view-lifecycle");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
     for id in ["parent-iso", "sub-iso", "plain"] {
         config::set_session_workspace(id, Some(workspace.clone()));
@@ -602,7 +608,7 @@ fn view_teardown_distinguishes_owner_user_and_unknown() {
 fn conversation_space_cleared_removes_space_files_and_resets_state() {
     let sandbox = Sandbox::new("main-space-cleared");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "s1",
         &workspace,
@@ -694,7 +700,7 @@ fn conversation_space_cleared_reports_error_for_missing_space() {
 fn session_config_events_are_dispatched() {
     let sandbox = Sandbox::new("main-session-config");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
     let harness = EngineHarness::allow_all();
 
@@ -906,7 +912,7 @@ fn user_message_submitted_runs_a_turn() {
     let workspace = sandbox.workspace.to_string_lossy().to_string();
     let llm = crate::test_support::FakeLlm::fixed(crate::test_support::openai_text_sse(&["收到"]));
     sandbox.write_llm_settings(&llm.base_url, "auto");
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
 
     let harness = EngineHarness::allow_all();
     dispatch(
@@ -953,22 +959,22 @@ fn emit_writes_a_single_event_frame() {
 
 #[test]
 fn ui_events_are_counted_on_the_bus() {
-    let sandbox = Sandbox::new("main-event-count");
+    let _sandbox = Sandbox::new("main-event-count");
     let harness = EngineHarness::allow_all();
     dispatch(
         &harness,
-        json!({ "type": "workspaceChanged", "workspacePath": null }),
+        json!({ "type": "userChoicePendingChanged", "sessionId": "s1", "pending": true }),
     );
     dispatch(
         &harness,
-        json!({ "type": "workspaceChanged", "workspacePath": sandbox.workspace.to_string_lossy() }),
+        json!({ "type": "userChoicePendingChanged", "sessionId": "s1", "pending": false }),
     );
     assert_eq!(
         harness
             .bus
             .lock()
             .unwrap()
-            .ui_event_count("workspaceChanged"),
+            .ui_event_count("userChoicePendingChanged"),
         2
     );
 }
@@ -1058,7 +1064,8 @@ fn frame_loop_dispatches_ui_events_and_responses() {
         "{}\n{}\n{}\n",
         json!({ "kind": "hello", "protocol": crate::frame::CORE_PROTOCOL_VERSION }),
         json!({ "kind": "uiEvent", "event": {
-            "type": "workspaceChanged",
+            "type": "sessionWorkspaceAssigned",
+            "sessionId": "s1",
             "workspacePath": sandbox.workspace.to_string_lossy()
         } }),
         json!({ "kind": "response", "id": 1, "ok": true, "result": { "index": 0 } })
@@ -1076,7 +1083,7 @@ fn frame_loop_dispatches_ui_events_and_responses() {
             .bus
             .lock()
             .unwrap()
-            .ui_event_count("workspaceChanged"),
+            .ui_event_count("sessionWorkspaceAssigned"),
         1
     );
 }
@@ -1172,7 +1179,7 @@ fn decode_frame_tolerates_lone_surrogate_escapes() {
 
 /// 余额查询不得阻塞帧循环（specs/defects/balance-fetch-blocks-frame-loop）：
 /// `balanceRequested` 由独立线程执行、应答异步回写，挂起的 HTTP 期间帧循环
-/// 仍要处理后续帧（`workspaceChanged` 的事件先于余额应答帧出现在输出里）。
+/// 仍要处理后续帧（`conversationSpacesRequested` 的应答先于余额应答帧出现在输出里）。
 /// 假服务器接受连接后不响应，同步实现会在 30s 超时前卡死帧循环。
 #[test]
 fn balance_request_does_not_block_the_frame_loop() {
@@ -1288,26 +1295,34 @@ fn ui_request_lists_conversations_of_the_requested_workspace() {
     assert_eq!(ids, vec!["cleared", "newer", "older"]);
 }
 
+/// RT-2（specs/defects/project-root-active-workspace-fallback）：Core 不感知「当前工作
+/// 目录是谁」，`conversationListRequested` 缺省 `workspacePath` 时没有可读的目录，
+/// 返回空表；不能回退到遗留 `workspaceChanged` 写入的全局目录。
 #[test]
-fn ui_request_list_falls_back_to_the_active_workspace() {
-    let sandbox = Sandbox::new("main-ui-request-list-active");
-    // 没有活动工作目录 → 空表而不是报错
-    assert_eq!(
-        dispatch_ui_request(
-            &test_core(),
-            &json!({ "type": "conversationListRequested" })
-        )
-        .unwrap(),
-        json!([]),
+fn conversation_list_without_workspace_path_returns_empty() {
+    let sandbox = Sandbox::new("main-ui-request-list-no-fallback");
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    history::create_conversation(
+        "s1",
+        &project,
+        json!({ "sessionId": "s1", "messageCount": 1, "updatedAt": 1 }),
+    )
+    .unwrap();
+    let harness = EngineHarness::allow_all();
+    dispatch(
+        &harness,
+        json!({ "type": "workspaceChanged", "workspacePath": project }),
     );
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+
+    let listed = dispatch_ui_request(
+        &test_core(),
+        &json!({ "type": "conversationListRequested" }),
+    )
+    .unwrap();
     assert_eq!(
-        dispatch_ui_request(
-            &test_core(),
-            &json!({ "type": "conversationListRequested" })
-        )
-        .unwrap(),
+        listed,
         json!([]),
+        "缺省 workspacePath 不回退到遗留活动工作目录"
     );
 }
 
@@ -1421,7 +1436,7 @@ fn ui_request_conversation_spaces_counts_files_and_projects() {
 fn conversation_space_cleared_remove_mode_deletes_the_directory() {
     let sandbox = Sandbox::new("main-space-removed");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
     let dir_name = config::project_conversation_dir(&workspace)
         .unwrap()
@@ -1452,7 +1467,7 @@ fn conversation_space_cleared_remove_mode_deletes_the_directory() {
 fn conversation_space_cleared_without_mode_defaults_to_clear() {
     let sandbox = Sandbox::new("main-space-default-clear");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
     let dir_name = config::project_conversation_dir(&workspace)
         .unwrap()

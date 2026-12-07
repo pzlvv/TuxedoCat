@@ -193,9 +193,10 @@ Spin 设计器）。core 不感知「当前工作目录是谁」，因此没有�
 工作目录是**对话的属性**：Core 进程持有一份会话工作目录表（`core-rs/src/config.rs` 的
 `set_session_workspace` / `session_workspace`），登记时机为宿主在会话首次被 Core 解析目录
 之前提供（新建 / 加载对话，见[docs/hosts/host-bootstrap.md 第 2 节](../hosts/host-bootstrap.md#2-启动期状态写入入口与读取器)）、加载对话读到元数据 `project` 后校正、子对话继承父对话。
-`project_root(sessionId)` 只按会话解析，未登记时报错。Core 里需要工作目录的地方
-（history / mcp / tools / spin / prompt）都按会话解析，不读单一全局值；
-工具侧一律以工具执行上下文里的 `cwd` 为基准展开相对路径，不需要总线参与。
+`project_root(sessionId)` 只按会话解析，未登记时报错（没有进程级「活动工作目录」兜底：
+遗留 `workspaceChanged` 不在词汇表里，Core 不据它解析目录）。Core 里需要工作目录的地方
+（history / mcp / tools / spin / prompt）都按会话解析，不读单一全局值；`conversationListRequested`
+缺省 `workspacePath` 时没有可读目录、返回空表；工具侧以执行上下文的 `cwd` 为基准展开相对路径。
 
 ### 2.3 UiEvent（UI → core，单向）
 

@@ -92,7 +92,7 @@ impl Sandbox {
         // 就绪前收到其它事件会被 Core 拒绝。需要「快照尚未到达」状态的用例
         // 自己调 `settings::reset_settings_snapshot()`。
         settings::apply_settings_snapshot(build_test_snapshot(&json!({})), Vec::new());
-        config::set_active_workspace(None);
+        config::set_test_default_workspace(None);
         config::reset_session_workspaces();
 
         Sandbox {
@@ -261,7 +261,7 @@ impl Drop for Sandbox {
         crate::shell_env::clear_forced_path_for_test();
         crate::shell_env::clear_bundled_dirs_for_test();
         settings::reset_settings_snapshot();
-        config::set_active_workspace(None);
+        config::set_test_default_workspace(None);
         config::reset_session_workspaces();
         let _ = std::fs::remove_dir_all(&self.root);
     }

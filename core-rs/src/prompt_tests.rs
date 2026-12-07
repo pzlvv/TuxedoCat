@@ -7,7 +7,9 @@ use serde_json::json;
 
 fn sandbox(name: &str) -> Sandbox {
     let sandbox = Sandbox::new(name);
-    crate::config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    crate::config::set_test_default_workspace(Some(
+        sandbox.workspace.to_string_lossy().to_string(),
+    ));
     sandbox
 }
 

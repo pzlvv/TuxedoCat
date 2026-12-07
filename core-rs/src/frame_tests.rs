@@ -76,12 +76,12 @@ fn response_defaults_result_and_error() {
 #[test]
 fn ui_event_decodes() {
     let frame: UiToCoreFrame = serde_json::from_str(
-        r#"{"kind":"uiEvent","event":{"type":"workspaceChanged","workspacePath":null}}"#,
+        r#"{"kind":"uiEvent","event":{"type":"sessionWorkspaceAssigned","sessionId":"s1","workspacePath":null}}"#,
     )
     .unwrap();
     match frame {
         UiToCoreFrame::UiEvent { event } => {
-            assert_eq!(event["type"], "workspaceChanged");
+            assert_eq!(event["type"], "sessionWorkspaceAssigned");
             assert!(event["workspacePath"].is_null());
         }
         other => panic!("unexpected frame: {other:?}"),

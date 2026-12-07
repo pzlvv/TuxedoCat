@@ -139,36 +139,56 @@ fn project_conversation_dir_hashes_overlong_names() {
 }
 
 #[test]
-fn workspace_resolution_prefers_session_then_active() {
+fn project_root_requires_a_registered_session_workspace() {
     let sandbox = Sandbox::new("config-workspace");
     assert!(project_root("s1").is_err(), "no workspace configured yet");
 
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    set_active_workspace(Some(workspace.clone()));
+    set_session_workspace("s1", Some(workspace.clone()));
     assert_eq!(project_root("s1").unwrap(), workspace);
-
-    set_session_workspace("s1", Some("D:/other".to_string()));
-    assert_eq!(session_workspace("s1").as_deref(), Some("D:/other"));
-    assert_eq!(project_root("s1").unwrap(), "D:/other");
-    // 其它会话仍回退到活动工作目录
-    assert_eq!(project_root("s2").unwrap(), workspace);
+    // 未登记会话不回退到任何全局目录
+    assert!(project_root("s2").is_err());
 
     set_session_workspace("s1", None);
     assert!(session_workspace("s1").is_none());
+    assert!(project_root("s1").is_err());
+}
+
+#[test]
+fn test_default_workspace_is_a_fixture_fallback_only() {
+    let sandbox = Sandbox::new("config-workspace-fixture");
+    let workspace = sandbox.workspace.to_string_lossy().to_string();
+
+    set_test_default_workspace(Some(workspace.clone()));
     assert_eq!(project_root("s1").unwrap(), workspace);
+
+    // 显式登记优先于夹具默认
+    set_session_workspace("s1", Some("D:/other".to_string()));
+    assert_eq!(project_root("s1").unwrap(), "D:/other");
+    // 其它会话仍取夹具默认
+    assert_eq!(project_root("s2").unwrap(), workspace);
+
+    // 清除登记后回到夹具默认
+    set_session_workspace("s1", None);
+    assert_eq!(project_root("s1").unwrap(), workspace);
+
+    set_test_default_workspace(None);
+    assert!(project_root("s1").is_err());
 }
 
 #[test]
 fn empty_workspace_values_are_treated_as_absent() {
     let sandbox = Sandbox::new("config-workspace-empty");
-    set_active_workspace(Some(String::new()));
+    let workspace = sandbox.workspace.to_string_lossy().to_string();
+    set_test_default_workspace(Some(String::new()));
     assert!(project_root("s1").is_err());
 
-    set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    set_session_workspace("s1", Some(workspace));
+    assert!(session_workspace("s1").is_some());
+    // 空串等价于清除登记；先清夹具默认才能观察到「无值」
     set_session_workspace("s1", Some(String::new()));
+    set_test_default_workspace(None);
     assert!(session_workspace("s1").is_none());
-
-    set_active_workspace(None);
     assert!(project_root("s1").is_err());
 }
 

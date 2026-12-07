@@ -144,9 +144,9 @@ pub fn load_compact_archive(session_id: &str, project: &str) -> Vec<Value> {
 
 /// 对话列表元数据。
 ///
-/// - `workspace_path` 为 `Some` 时读该工作目录的列表；`None` 时用活动工作目录；
-///   宿主未打开工作目录（活动目录为空）时返回**空表**而不是报错——异常会一路冒泡到
-///   webview 消息回调，变成 "rejected promise not handled within 1 second"。
+/// - `workspace_path` 为 `Some` 时读该工作目录的列表；`None` 时没有可读目录，返回
+///   **空表**——Core 不感知「当前工作目录是谁」，不存在全局目录兜底
+///   （`docs/architecture/events.md` 第 2.2 节）。
 /// - 只认 `<projectDir>/*.meta.json`；`messageCount === 0` 且没有 `clearedAt` 的空对话
 ///   跳过（清空过的会话保留条目）；单条损坏只跳过该条。
 /// - 按 `updatedAt ?? createdAt` 倒序排序。
@@ -154,12 +154,11 @@ pub fn load_compact_archive(session_id: &str, project: &str) -> Vec<Value> {
 /// 这里不做列表缓存：core 是磁盘的唯一写入方，
 /// 每次现读磁盘拿到的就是最新事实；宿主侧另有自己的快照缓存。
 pub fn load_conversation_list(workspace_path: Option<&str>) -> Vec<Value> {
-    let project = match workspace_path.filter(|path| !path.is_empty()) {
-        Some(path) => path.to_string(),
-        None => match config::active_workspace() {
-            Some(path) => path,
-            None => return Vec::new(),
-        },
+    let Some(project) = workspace_path
+        .filter(|path| !path.is_empty())
+        .map(str::to_string)
+    else {
+        return Vec::new();
     };
 
     let Ok(dir) = config::project_conversation_dir(&project) else {
