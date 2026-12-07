@@ -193,9 +193,9 @@ fn ready_design_creates_missing_metadata_and_broadcasts_the_list_refresh() {
     write_ready_design(&sandbox, "补一段说明");
     let harness = EngineHarness::allow_all();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    // 新会话尚无 meta.json，工作目录只能走活动工作目录兜底（daemon 内由
-    // UiEvent.workspaceChanged 写入）
-    config::set_active_workspace(Some(project.clone()));
+    // 新会话尚无 meta.json，工作目录按会话登记（生产链路由
+    // UiEvent.sessionWorkspaceAssigned 写入）
+    config::set_session_workspace("s1", Some(project.clone()));
     assert!(
         history::load_metadata("s1", &project).is_none(),
         "测试前提：无 meta.json"
@@ -230,7 +230,7 @@ fn spin_ready_bootstraps_list_timestamps() {
     write_ready_design(&sandbox, "补一段说明");
     let harness = EngineHarness::allow_all();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     harness.core.session("s1");
     harness
         .core
@@ -412,7 +412,7 @@ fn spin_run_feeds_replies_to_the_loop_not_the_main_llm() {
         }
     });
     sandbox.write_llm_settings(&llm.base_url, "auto");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     write_ready_design(&sandbox, "把 README 补一段说明");
     let harness = EngineHarness::allow_all();
@@ -630,7 +630,7 @@ fn spin_run_retries_when_sub_agent_ends_without_reply() {
         }
     });
     sandbox.write_llm_settings(&llm.base_url, "auto");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     write_ready_design(&sandbox, "把 README 补一段说明");
     let harness = EngineHarness::allow_all();

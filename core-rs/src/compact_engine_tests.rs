@@ -8,7 +8,7 @@ use std::path::Path;
 /// 让 `resolve_provider` 指向假 LLM，并登记活动工作目录
 fn prepare(sandbox: &Sandbox, base_url: &str, agent_mode: &str) {
     sandbox.write_llm_settings(base_url, agent_mode);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     // 会话工作目录也显式登记：`project_of` 先查会话表，避免落到全局活动工作目录
     config::set_session_workspace("s1", Some(sandbox.workspace.to_string_lossy().to_string()));
 }
@@ -341,7 +341,7 @@ fn auto_compact_triggers_when_the_context_exceeds_the_threshold() {
     settings["llm"]["providers"]["fake"]["modelConfigs"]["fake-model"]["context"] = json!(2000);
     settings["llm"]["providers"]["fake"]["modelConfigs"]["fake-model"]["output"] = json!(1000);
     sandbox.write_settings(settings);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     let project = sandbox.workspace.to_string_lossy().to_string();
@@ -1121,7 +1121,7 @@ fn todo_table_survives_auto_compact() {
     settings["llm"]["providers"]["fake"]["modelConfigs"]["fake-model"]["context"] = json!(2000);
     settings["llm"]["providers"]["fake"]["modelConfigs"]["fake-model"]["output"] = json!(1000);
     sandbox.write_settings(settings);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     let harness = EngineHarness::allow_all();
 
     let (_project, todos) = seed_with_early_todo(&harness, &sandbox);

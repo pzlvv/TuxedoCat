@@ -11,7 +11,7 @@ use std::sync::Arc;
 /// 让 `resolve_provider` 指向假 LLM，并登记活动工作目录
 fn prepare(sandbox: &Sandbox, base_url: &str, agent_mode: &str) {
     sandbox.write_llm_settings(base_url, agent_mode);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 }
 
 fn submit(harness: &EngineHarness, session_id: &str, content: &str, uuid: &str) {
@@ -573,7 +573,7 @@ fn drop_session_clears_the_read_guard_records_of_that_session() {
 }
 
 #[test]
-fn project_of_prefers_session_then_metadata_then_active_workspace() {
+fn project_of_prefers_state_then_metadata_then_session_workspace() {
     let sandbox = Sandbox::new("engine-project");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
     let harness = EngineHarness::allow_all();
@@ -581,11 +581,11 @@ fn project_of_prefers_session_then_metadata_then_active_workspace() {
     // 都没有 → 报错
     assert!(harness.core.project_of("s1").is_err());
 
-    // 活动工作目录兜底
-    config::set_active_workspace(Some(workspace.clone()));
+    // 会话工作目录登记
+    config::set_session_workspace("s1", Some(workspace.clone()));
     assert_eq!(harness.core.project_of("s1").unwrap(), workspace);
 
-    // meta.json 里的 project 优先于活动工作目录
+    // meta.json 里的 project 优先于会话工作目录
     history::create_conversation(
         "s1",
         "D:/from-meta",
@@ -600,17 +600,9 @@ fn project_of_prefers_session_then_metadata_then_active_workspace() {
 }
 
 #[test]
-fn workspace_and_host_environment_updates_are_recorded() {
+fn host_environment_updates_are_recorded() {
     let sandbox = Sandbox::new("engine-env");
     let harness = EngineHarness::allow_all();
-
-    harness
-        .core
-        .on_workspace_changed(Some(sandbox.workspace.to_string_lossy().to_string()));
-    assert_eq!(
-        config::project_root("s1").unwrap(),
-        sandbox.workspace.to_string_lossy()
-    );
 
     harness.core.on_host_environment(config::HostEnvironment {
         extension_path: "D:/ext".to_string(),
@@ -630,16 +622,13 @@ fn workspace_and_host_environment_updates_are_recorded() {
             .contains("Standalone Core ready"),
         "got {log}"
     );
-
-    harness.core.on_workspace_changed(None);
-    assert!(config::project_root("s1").is_err());
 }
 
 #[test]
 fn emit_runtime_reports_idle_and_waiting_flags() {
     let sandbox = Sandbox::new("engine-runtime");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace));
+    config::set_test_default_workspace(Some(workspace));
     let harness = EngineHarness::allow_all();
 
     let state = harness.core.session("s1");
@@ -675,7 +664,7 @@ fn emit_runtime_reports_idle_and_waiting_flags() {
 fn emit_runtime_reports_root_facts_and_busy_subagents() {
     let sandbox = Sandbox::new("engine-runtime-facts");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace));
+    config::set_test_default_workspace(Some(workspace));
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -965,7 +954,7 @@ fn local_sub_agent_runtime_creator_is_agent_form() {
 fn spin_reply_is_consumed_once_and_late_replies_are_ignored() {
     let sandbox = Sandbox::new("engine-spin-reply-once");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     history::create_conversation("s1", &project, json!({ "sessionId": "s1" })).unwrap();
     harness.core.session("s1").lock().unwrap().work_mode = WorkMode::Spin;
@@ -1025,7 +1014,7 @@ fn spin_reply_is_consumed_once_and_late_replies_are_ignored() {
 fn late_first_reply_from_spin_sub_agent_stays_silent() {
     let sandbox = Sandbox::new("engine-spin-late-reply");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     history::create_conversation("s1", &project, json!({ "sessionId": "s1" })).unwrap();
     harness.core.session("s1").lock().unwrap().work_mode = WorkMode::Normal;
@@ -1055,7 +1044,7 @@ fn late_first_reply_from_spin_sub_agent_stays_silent() {
 fn user_message_is_dropped_while_spin_mode() {
     let sandbox = Sandbox::new("engine-spin-input");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     history::create_conversation("s1", &project, json!({ "sessionId": "s1" })).unwrap();
     harness.core.session("s1").lock().unwrap().work_mode = WorkMode::Spin;
@@ -1080,7 +1069,7 @@ fn user_message_is_dropped_while_spin_mode() {
 fn reply_called_sub_agent_discards_user_messages() {
     let sandbox = Sandbox::new("engine-sub-reply-gate");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     history::create_conversation("sub1", &project, json!({ "sessionId": "sub1" })).unwrap();
     // 本地子代理的内存判据：创建时写 parent_session_id（creator 要等 ensure_loaded 恢复）
@@ -1139,7 +1128,7 @@ fn reply_called_sub_agent_discards_user_messages() {
 fn finished_sub_agent_rejects_user_message() {
     let sandbox = Sandbox::new("engine-sub-finished-guard");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
 
     // 进程内存路径：驱动已收尾（run_sub_agent 退出时落标记）
@@ -1268,7 +1257,7 @@ fn abort_request_stops_foreground_before_background() {
 fn conversation_lifecycle_updates_state_and_metadata() {
     let sandbox = Sandbox::new("engine-lifecycle");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
@@ -1319,7 +1308,7 @@ fn conversation_lifecycle_updates_state_and_metadata() {
 fn deleting_a_conversation_aborts_the_query_and_clears_its_tool_results() {
     let sandbox = Sandbox::new("engine-delete-cleanup");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
@@ -1368,7 +1357,7 @@ fn deleting_a_conversation_releases_its_sub_conversations_too() {
     // `releaseSessionResources`（中止 + 卸引擎 + 丢运行时状态），再删盘。
     let sandbox = Sandbox::new("engine-delete-closure");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     for (id, parent) in [("root", None), ("child", Some("root")), ("unrelated", None)] {
@@ -1407,7 +1396,7 @@ fn deleting_a_conversation_releases_its_sub_conversations_too() {
 fn run_consumer_does_not_resurrect_a_dropped_session() {
     let sandbox = Sandbox::new("engine-consumer-no-resurrect");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     let state = harness.core.session("s1");
@@ -1452,7 +1441,7 @@ fn rename_and_context_updates_are_noops_without_a_project() {
 fn session_config_changes_update_state_and_persist_model_identity() {
     let sandbox = Sandbox::new("engine-session-config");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
     let harness = EngineHarness::allow_all();
 
@@ -1502,7 +1491,7 @@ fn session_config_changes_update_state_and_persist_model_identity() {
 fn ensure_loaded_reads_messages_and_session_metadata() {
     let sandbox = Sandbox::new("engine-ensure-loaded");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "s1",
         &workspace,
@@ -1542,7 +1531,7 @@ fn ensure_loaded_reads_messages_and_session_metadata() {
 fn ensure_loaded_rejects_missing_or_invalid_creator() {
     let sandbox = Sandbox::new("engine-ensure-loaded-creator");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "s-no-creator",
         &workspace,
@@ -1580,7 +1569,7 @@ fn ensure_loaded_without_any_workspace_fails() {
 fn ensure_loaded_restores_work_mode_from_metadata() {
     let sandbox = Sandbox::new("engine-ensure-loaded-work-mode");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "spin-s1",
         &workspace,
@@ -1613,7 +1602,7 @@ fn ensure_loaded_restores_work_mode_from_metadata() {
 fn set_work_mode_persists_metadata_and_broadcasts() {
     let sandbox = Sandbox::new("engine-set-work-mode");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
 
     let harness = EngineHarness::allow_all();
@@ -1666,7 +1655,7 @@ fn set_work_mode_skips_deleted_sessions() {
 fn abort_does_not_exit_restored_spin_mode_of_idle_session() {
     let sandbox = Sandbox::new("engine-abort-restored-spin");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "s1",
         &workspace,
@@ -1698,7 +1687,7 @@ fn abort_does_not_exit_restored_spin_mode_of_idle_session() {
 fn abort_during_running_spin_aborts_sub_agents() {
     let sandbox = Sandbox::new("engine-abort-running-spin");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
 
     let harness = EngineHarness::allow_all();
@@ -1742,7 +1731,7 @@ fn abort_during_running_spin_aborts_sub_agents() {
 fn abort_request_for_spin_sub_agent_is_no_op() {
     let sandbox = Sandbox::new("engine-abort-spin-sub-agent");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation("s1", &workspace, json!({ "sessionId": "s1" })).unwrap();
 
     let harness = EngineHarness::allow_all();
@@ -2101,7 +2090,7 @@ fn compact_requested_while_busy_marks_pending_in_runtime_snapshot() {
     // 告知 UI（`docs/features/compaction.md` FR-002）；不再发 once 消息
     let sandbox = Sandbox::new("engine-compact-queued");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace));
+    config::set_test_default_workspace(Some(workspace));
     let harness = EngineHarness::allow_all();
 
     {
@@ -2856,7 +2845,7 @@ fn web_tools_follow_the_web_search_flag() {
             settings["llm"]["webSearch"] = json!(enabled);
         }
         sandbox.write_settings(settings);
-        config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+        config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
         let harness = EngineHarness::allow_all();
         submit(&harness, "s1", "搜一下", "u-1");
@@ -2906,7 +2895,7 @@ fn web_search_toggle_syncs_tool_list_and_prompt_details() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     // OpenAI 协议的 system prompt 是 messages 里 role=system 的首条
     let system_prompt_of = |body: &Value| -> String {
         body["messages"]
@@ -2999,7 +2988,7 @@ fn message_payload_does_not_override_established_web_search() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     let submit_with_web_search =
         |harness: &EngineHarness, session_id: &str, content: &str, uuid: &str, web_search: bool| {
             harness.core.on_user_message(&json!({
@@ -3146,7 +3135,7 @@ fn settings_features_max_turns_is_ignored() {
         }
     });
     write_settings_with_features_max_turns(&sandbox, &llm.base_url, "auto", 1);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑起来", "u-1");
@@ -3250,7 +3239,7 @@ fn allowed_tool_executes_without_permission_response() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     // 模拟孤儿：除 toolPermissionRequested 外都应答——它留在 pending 表无人理睬
     // （对端排水但不代答，specs/031 FR-005 的帧排水语义）。
@@ -3575,7 +3564,7 @@ fn anthropic_provider_runs_the_same_turn() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑一下", "u-1");
@@ -3635,7 +3624,7 @@ fn anthropic_start_signature_is_persisted_in_thinking_block() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑一下", "u-1");
@@ -3696,7 +3685,7 @@ fn anthropic_content_block_start_input_is_persisted_without_delta() {
             }
         }
     }));
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑一下", "u-1");
@@ -3836,7 +3825,7 @@ fn anthropic_stream_end_granularity() {
     let sandbox = Sandbox::new("engine-anthropic-block-granularity");
     let llm = FakeLlm::fixed(crate::test_support::anthropic_sse("想一想", "完成", None));
     sandbox.write_llm_settings_with_api_type(&llm.base_url, "auto", "Anthropic");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑一下", "u-1");
@@ -3890,7 +3879,7 @@ fn pure_tool_use_turn_emits_one_usage_carrying_stream_end() {
         }
     });
     sandbox.write_llm_settings_with_api_type(&llm.base_url, "auto", "Anthropic");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "跑一下", "u-1");
@@ -4367,7 +4356,7 @@ fn abort_during_responses_stream_reports_interruption_not_api_error() {
         },
     );
     sandbox.write_llm_settings_with_api_type(&llm.base_url, "auto", "Responses");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     *slot.lock().unwrap() = Some(Arc::clone(&harness.core));
@@ -5229,7 +5218,7 @@ fn rename_without_a_metadata_file_creates_it_and_broadcasts_title_changed() {
     // 否则重启 / 刷新列表后标题回到「未命名」。
     let sandbox = Sandbox::new("engine-rename-no-metadata");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     assert!(
@@ -6108,7 +6097,7 @@ fn first_message_creates_meta_json_with_the_session_model_only_when_chosen() {
         }
     }));
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
 
     // 未选模型：meta.json 不写 model / provider
     let harness = EngineHarness::allow_all();
@@ -6151,7 +6140,7 @@ fn capture_first_request_body(sandbox: &Sandbox, settings: Value) -> Value {
     let mut settings = settings;
     settings["llm"]["providers"]["fake"]["baseURL"] = json!(llm.base_url);
     sandbox.write_settings(settings);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
 
     let harness = EngineHarness::allow_all();
     submit(&harness, "s1", "你好", "u-1");
@@ -6226,7 +6215,7 @@ fn capture_requests(sandbox: &Sandbox) -> (Arc<std::sync::Mutex<Vec<Value>>>, Fa
     );
     settings["llm"]["providers"]["fake"]["baseURL"] = json!(llm.base_url);
     sandbox.write_settings(settings);
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     (bodies, llm)
 }
 
@@ -6270,7 +6259,7 @@ fn prompt_and_tool_list_are_never_trimmed_by_a_preset() {
 fn legacy_prompt_mode_in_metadata_is_inert() {
     let sandbox = Sandbox::new("engine-prompt-legacy");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     history::create_conversation(
         "s1",
         &workspace,
@@ -6366,7 +6355,7 @@ fn message_payload_overrides_apply_after_metadata_except_established_web_search(
 fn session_config_persists_before_first_message_and_restores() {
     let sandbox = Sandbox::new("engine-config-before-first-message");
     let workspace = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(workspace.clone()));
+    config::set_test_default_workspace(Some(workspace.clone()));
     let harness = EngineHarness::allow_all();
 
     // 新建对话：只建内存引擎，不落任何盘
@@ -6418,7 +6407,7 @@ fn session_config_persists_before_first_message_and_restores() {
 #[test]
 fn emit_runtime_is_silent_when_nothing_changed() {
     let sandbox = Sandbox::new("engine-runtime-diff");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     let harness = EngineHarness::allow_all();
 
     harness.core.session("s1");
@@ -6444,7 +6433,7 @@ fn emit_runtime_is_silent_when_nothing_changed() {
 #[test]
 fn session_runtime_states_follow_insertion_order() {
     let sandbox = Sandbox::new("engine-runtime-order");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     let harness = EngineHarness::allow_all();
 
     for id in ["s-b", "s-a", "s-c"] {
@@ -8559,7 +8548,7 @@ fn explorer_fixes_session_config_while_master_inherits() {
 #[test]
 fn runtime_snapshot_lists_background_tasks_in_registration_order() {
     let sandbox = Sandbox::new("engine-runtime-bg-tasks");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::bash_task::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -8620,7 +8609,7 @@ fn runtime_snapshot_lists_background_tasks_in_registration_order() {
 #[test]
 fn runtime_snapshot_carries_sub_agent_description() {
     let sandbox = Sandbox::new("engine-runtime-subagent-desc");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -8657,7 +8646,7 @@ fn runtime_snapshot_carries_sub_agent_description() {
 #[test]
 fn runtime_snapshot_republishes_when_task_mix_changes() {
     let sandbox = Sandbox::new("engine-runtime-task-mix");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::bash_task::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -8709,7 +8698,7 @@ fn runtime_snapshot_republishes_when_task_mix_changes() {
 #[test]
 fn runtime_snapshot_background_task_carries_started_at() {
     let sandbox = Sandbox::new("engine-runtime-bg-started-at");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::bash_task::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -8756,7 +8745,7 @@ fn runtime_snapshot_background_task_carries_started_at() {
 #[test]
 fn runtime_snapshot_carries_sub_agent_started_at() {
     let sandbox = Sandbox::new("engine-runtime-subagent-started-at");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
 
@@ -8800,7 +8789,7 @@ fn runtime_snapshot_carries_sub_agent_started_at() {
 #[test]
 fn runtime_snapshot_lists_remote_sub_agents_until_ended() {
     let sandbox = Sandbox::new("engine-runtime-remote-subagents");
-    config::set_active_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
     let _origin = harness.core.session("origin");
@@ -9416,7 +9405,7 @@ fn reply_tool_success_for_cross_workspace_target_emits_append_event() {
 fn reply_to_local_sub_agent_still_delivers() {
     let sandbox = Sandbox::new("engine-reply-local-sub-agent");
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     crate::subagent::reset_for_test();
     let harness = EngineHarness::allow_all();
     let parent = harness.core.session("s-reply-parent");
@@ -10489,7 +10478,7 @@ fn aborted_sub_agent_reports_cancel_notice_to_its_creator() {
     let sandbox = Sandbox::new("engine-sub-agent-cancel-notice");
     crate::subagent::reset_for_test();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     let parent = harness.core.session("s-cancel-parent");
     {
@@ -10536,7 +10525,7 @@ fn whole_tree_abort_reports_cancel_without_resurrecting_the_creator() {
     let sandbox = Sandbox::new("engine-sub-agent-cancel-tree");
     crate::subagent::reset_for_test();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     history::create_conversation(
         "s-tree-parent",
         &project,
@@ -10597,7 +10586,7 @@ fn aborted_cross_workspace_sub_agent_reports_cancel_to_the_origin_workspace() {
     let sandbox = Sandbox::new("engine-remote-sub-agent-cancel");
     crate::subagent::reset_for_test();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     let child = harness.core.session("sub_remote_cancel");
     {
@@ -10637,7 +10626,7 @@ fn cancel_notice_from_another_workspace_does_not_restart_an_aborted_creator() {
     let sandbox = Sandbox::new("engine-remote-cancel-notice");
     crate::subagent::reset_for_test();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     history::create_conversation(
         "s-remote-origin",
         &project,
@@ -10684,7 +10673,7 @@ fn finished_sub_agent_does_not_report_cancel() {
     let sandbox = Sandbox::new("engine-sub-agent-cancel-finished");
     crate::subagent::reset_for_test();
     let project = sandbox.workspace.to_string_lossy().to_string();
-    config::set_active_workspace(Some(project.clone()));
+    config::set_test_default_workspace(Some(project.clone()));
     let harness = EngineHarness::allow_all();
     let parent = harness.core.session("s-finished-parent");
     parent.lock().unwrap().project = Some(project.clone());

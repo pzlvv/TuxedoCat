@@ -1310,18 +1310,6 @@ fn dispatch_ui_event(core: &Arc<Core>, bus: &engine::SharedBus, event: Value) {
                 .unwrap_or("");
             core.on_cross_workspace_agent_completed(&session_id, sub_session_id);
         }
-        // 旧多工作目录模型的活动工作目录入口：`UiEvent` 词汇表已无此事件
-        // （工作目录按会话登记，见 `sessionWorkspaceAssigned`）。保留为测试 /
-        // 兜底路径：`conversationListRequested` 不带 workspacePath 时回退到它。
-        "workspaceChanged" => {
-            core.on_workspace_changed(
-                event
-                    .get("workspacePath")
-                    .and_then(Value::as_str)
-                    .map(|value| value.to_string()),
-            );
-        }
-
         // ===== 会话生命周期 =====
         "conversationStarted" => {
             start_conversation(core, &session_id, &event);

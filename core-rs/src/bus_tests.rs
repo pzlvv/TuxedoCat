@@ -42,10 +42,14 @@ fn request_assigns_increasing_ids_and_resolves_response() {
 #[test]
 fn ui_events_are_counted_by_type() {
     let mut bus = bus();
-    bus.handle_ui_event(&json!({ "type": "workspaceChanged", "workspacePath": null }));
-    bus.handle_ui_event(&json!({ "type": "workspaceChanged", "workspacePath": "D:/repo" }));
+    bus.handle_ui_event(
+        &json!({ "type": "userChoicePendingChanged", "sessionId": "s1", "pending": true }),
+    );
+    bus.handle_ui_event(
+        &json!({ "type": "userChoicePendingChanged", "sessionId": "s1", "pending": false }),
+    );
     bus.handle_ui_event(&json!({ "type": "conversationOpened", "sessionId": "s1" }));
-    assert_eq!(bus.ui_event_count("workspaceChanged"), 2);
+    assert_eq!(bus.ui_event_count("userChoicePendingChanged"), 2);
     assert_eq!(bus.ui_event_count("conversationOpened"), 1);
     assert_eq!(bus.ui_event_count("unknown"), 0);
 }

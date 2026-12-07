@@ -1154,10 +1154,6 @@ impl Core {
         false
     }
 
-    pub fn on_workspace_changed(&self, workspace: Option<String>) {
-        config::set_active_workspace(workspace);
-    }
-
     pub fn on_host_environment(&self, env: config::HostEnvironment) {
         config::set_host_environment(env);
         let _ = config::ensure_config_dirs();
