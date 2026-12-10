@@ -35,7 +35,7 @@ interface Frame {
   event?: { type: string; [key: string]: unknown };
 }
 
-/** 假 LLM：首轮发 Transfer（两端缺省 = 同工作区守卫错误），记录每轮请求的 messages */
+/** 假 LLM：首轮发 Transfer（只给一端 target，另一端按缺省 = 同工作区守卫错误），记录每轮请求的 messages */
 function startFakeLlm(): Promise<{
   url: string;
   requests: Array<Array<{ role?: string; content?: unknown }>>;
@@ -66,6 +66,10 @@ function startFakeLlm(): Promise<{
                         arguments: JSON.stringify({
                           sourcePath: path.join(REPO_ROOT, 'a.txt'),
                           targetPath: path.join(REPO_ROOT, 'copy.txt'),
+                          // target 规则（specs/028 FR-001）：两端有且只有一个为空——
+                          // 这里空着源端（= 本对话工作区），显式给出的目标端指向
+                          // 同一工作区，于是宿主解析后命中「两端同工作区」守卫
+                          destTarget: 'FAKE:/same-as-origin',
                         }),
                       },
                     },
@@ -174,7 +178,7 @@ async function run(): Promise<void> {
             } else if (frame.request?.type === 'userChoice') {
               send({ kind: 'response', id: frame.id, ok: true, result: { index: 0 } });
             } else if (frame.request?.type === 'crossWorkspaceTransferRequested') {
-              // 守卫错误：两端都是发起会话所属工作区（specs/028 FR-002）
+              // 宿主守卫错误：显式目标解析回发起会话工作区 → 两端同一工作区（specs/028 FR-002）
               send({
                 kind: 'response',
                 id: frame.id,

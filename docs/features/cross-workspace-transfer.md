@@ -9,8 +9,9 @@ last_reviewed: 2026-11-25
 目录在两个已打开工作区之间递归搬运——本机两个本地工作区之间直接复制，涉及 SSH
 远程工作区时由宿主经传输专用的 SSH 连接（SFTP）完成，SSH↔SSH 由宿主逐文件流式中继。
 两端以工作区代理身份寻址（与 `Agent.target` 同一口径，见
-[docs/features/cross-workspace-agent.md 第 2 节](cross-workspace-agent.md#fr-001工作区代理身份)），
-至少一端必须是发起对话所属的工作区。VS Code 宿主与 TUI 不提供本能力（调用返回工具错误），
+[docs/features/cross-workspace-agent.md 第 2 节](cross-workspace-agent.md#fr-001工作区代理身份)）：
+`sourceTarget` / `destTarget` **有且只有一个为空**——不传、`null`、空串（含纯空白）都算空，
+空的那一端即发起对话所属的工作区。VS Code 宿主与 TUI 不提供本能力（调用返回工具错误），
 但工具定义与提示词段恒定注入。
 
 交叉引用：工作区身份与跨工作区路由见
@@ -23,11 +24,11 @@ SSH 接入（SFTP 同源的凭证与链路）见
 ## 用户场景与验收标准
 
 - 场景 1：本地 ↔ 本地递归传输
-  - **AC-1**（FR-001）：GIVEN 合法四入参 WHEN 调用 THEN `sourceTarget` / `destTarget` 缺省按发起会话工作区解析、空字符串按入参错误拒绝。
+  - **AC-1**（FR-001）：GIVEN 一次调用 WHEN `sourceTarget` / `destTarget` 有且只有一个为空（不传、`null`、空串都算空）THEN 空端按发起会话工作区解析、请求照常发给宿主；两端都不为空或都为空 THEN 入参错误且宿主收不到请求。
 - - **AC-1**（FR-003）：GIVEN 两个本地工作区打开 WHEN `Transfer` 源目录到另一工作区的目标路径 THEN 目标端出现整棵子树（含点文件），目标父目录自动创建，无暂存残留。
   - **AC-2**（FR-003）：GIVEN 目标端已有同名文件与多余文件 WHEN 传输 THEN 同名文件被覆盖、多余文件保留。
 - 场景 2：两端解析守卫
-  - **AC-3**（FR-002）：GIVEN 两端缺省或解析后同工作区 WHEN 调用 THEN 工具错误提示同工作区用 Bash（cp / mv），两端零写入。
+  - **AC-3**（FR-002）：GIVEN 解析后两端同工作区（含显式身份指向发起会话工作区）WHEN 调用 THEN 工具错误提示同工作区用 Bash（cp / mv），两端零写入。
   - **AC-4**（FR-002）：GIVEN 任一 target 未命中打开集合或匹配多项 WHEN 调用 THEN 工具错误与 `Agent.target` 同族点名身份。
 - 场景 3：能力边界
   - **AC-5**（FR-004）：GIVEN manual 模式 WHEN 调 `Transfer` THEN 弹出含源 → 目标路径的确认框；Explorer 角色的工具清单不含 `Agent` 也不含 `Transfer`。
@@ -53,17 +54,24 @@ SSH 接入（SFTP 同源的凭证与链路）见
 ### FR-001：入参形态
 
 - `Transfer` 内置工具四入参：`sourcePath` / `targetPath`（必填，各自机器上的非空
-  绝对路径）+ `sourceTarget` / `destTarget`（可选，工作区代理身份；缺省 = 发起会话
-  所属工作区；空字符串是入参错误，与 `Agent.target` 同口径）。
+  绝对路径）+ `sourceTarget` / `destTarget`（工作区代理身份，**有且只有一个为空**——
+  不传、`null`、空串（含纯空白）都是「该端为空」的写法，空的那一端即发起会话所属
+  工作区）。
+- 该规则只写在一处：`core-rs/src/tools.rs` 的 `normalize_transfer_targets`，由
+  `validate_input`（跳过执行）、`run_transfer`（执行前复查）与权限层（deny 不弹确认框）
+  共用同一份文案；target 的非字符串形态由 `core-rs/src/tool_input.rs` 的 `StrOrNull`
+  按形状错误拒绝。
 - 权限判定为 ask（确认文案含源 → 目标路径），agentMode 加工如常；入参非法直接
   deny。`is_concurrency_safe` 恒为假（写类工具，不与相邻工具并行）。
 
 ### FR-002：两端解析守卫
 
 - 执行经 `CoreRequest.crossWorkspaceTransferRequested` 由宿主完成（宿主是唯一握有
-  两端事实的角色）：解析与守卫在 `resolveTransferEnds`（缺省端 = 来源、未命中 /
+  两端事实的角色）：解析与守卫在 `resolveTransferEnds`（空端 = 来源、未命中 /
   歧义 / 同工作区 / 双非来源逐项报错，文案与 `Agent.target` 同族）、执行在
   `src/host/workspaceTransfer.ts`。守卫违反即工具错误，两端零写入。
+- 宿主按载荷自查，不复用 Core 的入参规则——请求来自独立进程，「至少一端是发起工作区」
+  这条不变量在两侧各自成立（Core 靠 FR-001 的入参规则，宿主靠 `resolveTransferEnds`）。
 
 ### FR-003：传输语义
 
@@ -119,8 +127,9 @@ SSH 接入（SFTP 同源的凭证与链路）见
 
 - `Transfer` 在消息区有一张只读卡片：两端身份、文件数与字节数、跳过的符号链接数、
   文件清单。事实只来自工具入参与结果文本——卡片不依赖会话内额外状态，历史会话重开后
-  与传输当时一致。入参缺省端显示「当前工作区」；两端都是长路径时按中点截断，完整值进
-  `title`。
+  与传输当时一致。一端为空（FR-001 的三种写法同形）时该端身份回落结果文本的统计行，
+  读不到统计行（运行中 / 失败态）才显示「当前工作区」；两端都是长路径时按中点截断，
+  完整值进 `title`。
 - 结果文本的统计行（`✓ Transferred …`）形态不变；其后追加路径明细行（最多 20 条，
   超出时末尾一行「还有 M 个文件」）。卡片按同一上限展示，超出的部分是展示决策，
   不改工具结果的生成口径。
@@ -137,7 +146,8 @@ SSH 接入（SFTP 同源的凭证与链路）见
 | --- | --- | --- |
 | 传输请求 | `CoreRequest.crossWorkspaceTransferRequested`（两端身份缺省用 `null`；`originInView` 与两个相对路径是 Core 判定的事实） | 发起方 Core（阻塞等宿主应答） |
 | 传输执行器 | `src/host/workspaceTransfer.ts` 的端点抽象 + 递归引擎 + 会话取消注册表 | 宿主（`WebViewUI.requestCrossWorkspaceTransfer`） |
-| 两端解析 | `resolveTransferEnds`（缺省端 = 来源、未命中 / 歧义 / 同工作区 / 双非来源守卫） | 宿主 `crossWorkspaceRouting.ts` |
+| target 入参规则 | `normalize_transfer_targets`：两端有且只有一个为空（不传 / `null` / 空串），空端即发起会话工作区 | 发起方 Core（`validate_input` / `run_transfer` / 权限层共用这一处） |
+| 两端解析 | `resolveTransferEnds`（空端 = 来源、未命中 / 歧义 / 同工作区 / 双非来源守卫） | 宿主 `crossWorkspaceRouting.ts` |
 | 通道选择 | `planTransferChannels`（`originInView` + 「该端是发起工作区」→ 视图端 / 磁盘端） | 宿主 `crossWorkspaceRouting.ts` |
 | 视图端路径 | 相对发起会话工作区根的 POSIX 路径；越界即 `null`，宿主按错误拒绝 | 发起方 Core（`run_transfer` 的 `transfer_view_relative`） |
 | 对端身份 | 跨工作区子代理的发起方身份（`SessionState.transfer_counterpart`） | 目标 Core（会话创建时一次写入） |
@@ -145,9 +155,11 @@ SSH 接入（SFTP 同源的凭证与链路）见
 ### 2.2 守卫矩阵（违反即工具错误，两端零写入）
 
 - `sourcePath` / `targetPath` 缺失、空串、相对路径：入参错误 / 宿主报错。
-- `sourceTarget` / `destTarget` 空字符串：入参错误（不静默当缺省）。
-- 两端解析后是同一工作区（含两端都缺省）：提示同工作区复制用 Bash（cp / mv）。
-- 两端都不是发起会话所属工作区：至少一端必须是本对话的工作区。
+- `sourceTarget` / `destTarget` 不满足「有且只有一个为空」（两端都给身份，或都不给 /
+  都给 `null` / 空串）：入参错误，宿主收不到请求。
+- 两端解析后是同一工作区（含显式身份指向发起会话工作区）：提示同工作区复制用 Bash（cp / mv）。
+- 载荷两端都不是发起会话所属工作区：至少一端必须是本对话的工作区（宿主侧不变量，
+  Core 的入参规则已使它经由工具的请求不会长这样）。
 - 身份未命中 / 歧义 / 远程端连接未就绪：错误文案与 `Agent.target` 同族。
 - 源路径不存在：点名路径。类型冲突（目录 ↔ 文件）：报错，已完成项保留。
 - 对话是 Overlay 归属而视图不可用：Core 在发请求前就报错，宿主收不到请求。
@@ -260,7 +272,7 @@ Moves files or directories between open workspaces, only after a cross-workspace
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools.rs` 的 `definitions` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields` | `core-rs/src/tools_tests.rs` | 自动 |
+| FR-001 | `core-rs/src/tools.rs` 的 `definitions` / `normalize_transfer_targets` / `validate_input` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields`（`StrOrNull`） | `core-rs/src/tools_tests.rs`（`transfer_input_validation_matrix`、`transfer_empty_target_forms_map_to_the_default_end`）；对照表 `core-rs/fixtures/toolSchema.json` | 自动 |
 | FR-002 | `src/host/crossWorkspaceRouting.ts` 的 `resolveTransferEnds`；`src/host/WebViewUI.ts` 的 `requestCrossWorkspaceTransfer`；`core-rs/src/engine.rs` 的 `transfer_hook` | `src/test/crossWorkspaceTransfer.test.ts`、`src/test/standaloneTransfer.test.ts` | 自动 |
 | FR-003 | `src/host/workspaceTransfer.ts`（递归 / 覆盖合并 / 暂存改名 / 符号链接 / 中继）；`src/host/standalone/sshClient.ts` 的 `transferEndpoint` | `src/test/workspaceTransfer.test.ts`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
 | FR-004 | `core-rs/src/permission.rs` 的 `base_check` `Transfer` 分支 | `core-rs/src/tools_tests.rs`（角色绑定不变式） | 自动 |

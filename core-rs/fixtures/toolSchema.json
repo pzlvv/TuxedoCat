@@ -270,11 +270,11 @@
         },
         "sourceTarget": {
           "type": "string",
-          "description": "Source workspace agent ID (`hostname:path`). Omit for the current conversation's workspace"
+          "description": "Source workspace agent ID (`hostname:path`). Give exactly one of sourceTarget / destTarget; the omitted end is the current conversation's workspace"
         },
         "destTarget": {
           "type": "string",
-          "description": "Destination workspace agent ID (`hostname:path`). Omit for the current conversation's workspace"
+          "description": "Destination workspace agent ID (`hostname:path`). Give exactly one of sourceTarget / destTarget; the omitted end is the current conversation's workspace"
         }
       }
     },

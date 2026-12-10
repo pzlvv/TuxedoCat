@@ -871,8 +871,8 @@ pub fn definitions() -> Vec<Value> {
                 "properties": {
                     "sourcePath": { "type": "string", "description": "Absolute source path on the source workspace's machine" },
                     "targetPath": { "type": "string", "description": "Absolute target path on the target workspace's machine" },
-                    "sourceTarget": { "type": "string", "description": "Source workspace agent ID (`hostname:path`). Omit for the current conversation's workspace" },
-                    "destTarget": { "type": "string", "description": "Destination workspace agent ID (`hostname:path`). Omit for the current conversation's workspace" }
+                    "sourceTarget": { "type": "string", "description": "Source workspace agent ID (`hostname:path`). Give exactly one of sourceTarget / destTarget; the omitted end is the current conversation's workspace" },
+                    "destTarget": { "type": "string", "description": "Destination workspace agent ID (`hostname:path`). Give exactly one of sourceTarget / destTarget; the omitted end is the current conversation's workspace" }
                 },
                 "required": ["sourcePath", "targetPath"]
             }
@@ -1079,7 +1079,8 @@ pub fn validate_input(name: &str, input: &Value, cwd: &str) -> Option<String> {
                 }
             }
         }
-        // specs/028：路径非空语义校验（类型形状由 `parse_input` 的 schema 先行把关）
+        // specs/028：路径非空 + 两端 target「有且只有一个为空」的语义校验
+        // （类型形状由 `parse_input` 的 schema 先行把关）
         "Transfer" => {
             for key in ["sourcePath", "targetPath"] {
                 let value = input.get(key).and_then(Value::as_str).unwrap_or("");
@@ -1087,6 +1088,7 @@ pub fn validate_input(name: &str, input: &Value, cwd: &str) -> Option<String> {
                     return Some(format!("{key} must not be empty"));
                 }
             }
+            return normalize_transfer_targets(input).err();
         }
         "AskUserQuestion" => {
             // schema 已保证 questions 是数组且每项 question 是字符串；这里处理
@@ -2937,6 +2939,43 @@ fn transfer_view_relative(workspace: &std::path::Path, path: &str) -> Option<Str
     Some(segments.join("/"))
 }
 
+/// `Transfer` 两端 target 的入参规则（specs/028 FR-001）：`sourceTarget` /
+/// `destTarget` **有且只有一个为空**——不传、`null`、空串（含纯空白）都算空，
+/// 空的那一端即发起会话所属工作区。
+///
+/// 规则只写在这一处：`validate_input`（跳过执行前的语义校验）、`run_transfer`
+/// （执行前的同口径复查）与 `permission.rs`（不弹无效调用的确认框）都调它，
+/// 三处看到的文案一致。返回规范化后的两端身份（`None` = 缺省端）。
+///
+/// 身份本身能否解析到打开的工作区、两端是否同一工作区，只有宿主知道
+/// （`src/host/crossWorkspaceRouting.ts` 的 `resolveTransferEnds`）——Core 不比对
+/// 身份形态，只管入参形状。
+pub fn normalize_transfer_targets(
+    input: &Value,
+) -> Result<(Option<String>, Option<String>), String> {
+    let read_target = |key: &str| -> Result<Option<String>, String> {
+        match input.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(value)) if util::js_trim(value).is_empty() => Ok(None),
+            Some(Value::String(value)) => Ok(Some(value.clone())),
+            Some(_) => Err(format!("{key} must be a string")),
+        }
+    };
+    let source_target = read_target("sourceTarget")?;
+    let dest_target = read_target("destTarget")?;
+    match (source_target, dest_target) {
+        (Some(_), Some(_)) => Err(
+            "exactly one of sourceTarget / destTarget must be empty: omit the end that is the current conversation's workspace"
+                .to_string(),
+        ),
+        (None, None) => Err(
+            "one of sourceTarget / destTarget must name a workspace: the empty end is the current conversation's workspace"
+                .to_string(),
+        ),
+        (source_target, dest_target) => Ok((source_target, dest_target)),
+    }
+}
+
 /// `Transfer` 工具：跨工作区文件传输。
 ///
 /// Core 只做入参校验、能力位检查与结果文本组装；两端解析守卫与搬运都在宿主
@@ -2960,23 +2999,9 @@ fn run_transfer(input: &Value, ctx: &ToolContext) -> ToolOutcome {
         Ok(value) => value,
         Err(error) => return ToolOutcome::Error(error),
     };
-    // target 空串与 `Agent.target` 同口径：入参错误，不静默当缺省（FR-001）
-    let read_target = |key: &str| -> Result<Option<String>, String> {
-        match input.get(key) {
-            None | Some(Value::Null) => Ok(None),
-            Some(Value::String(value)) if value.is_empty() => {
-                Err(format!("{key} must not be empty"))
-            }
-            Some(Value::String(value)) => Ok(Some(value.clone())),
-            Some(_) => Err(format!("{key} must be a string")),
-        }
-    };
-    let source_target = match read_target("sourceTarget") {
-        Ok(value) => value,
-        Err(error) => return ToolOutcome::Error(error),
-    };
-    let dest_target = match read_target("destTarget") {
-        Ok(value) => value,
+    // target 形态（有且只有一个为空）走公共规则；不合规是入参错误，不发给宿主
+    let (source_target, dest_target) = match normalize_transfer_targets(input) {
+        Ok(targets) => targets,
         Err(error) => return ToolOutcome::Error(error),
     };
     // 能力位只作用于执行；定义与提示词恒定注入（FR-005）

@@ -108,7 +108,10 @@ export function planTransferChannels(options: {
 /**
  * 跨工作区传输的两端解析与守卫（specs/028 FR-002）。
  *
- * 纯函数：`Transfer` 的两端身份 → 打开集合里的工作区引用。判定顺序：
+ * 纯函数：`Transfer` 的两端身份 → 打开集合里的工作区引用。入参形态（两端 target
+ * 有且只有一个为空）由发起方 Core 的 `normalize_transfer_targets` 把关
+ * （`docs/features/cross-workspace-transfer.md` FR-001），本函数只按载荷守宿主侧的
+ * 不变量——请求来自独立进程，缺了哪条守卫都不该由宿主猜。判定顺序：
  * 1. 任一端为 `null`（缺省）或等于来源身份 → 来源工作区；
  * 2. 未命中 / 歧义 → 错误（与 `Agent.target` 同族文案）；
  * 3. 解析后守卫——两端同一工作区（本工具仅服务跨工作区，同工作区用 Bash）、

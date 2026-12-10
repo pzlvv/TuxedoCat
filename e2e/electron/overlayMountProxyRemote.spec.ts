@@ -1395,7 +1395,8 @@ test('US-60 FR-009 Overlay 会话的 Transfer 按视图取放：视图内的文�
         args: {
           sourcePath: path.join(localDir, 'local-source.md'),
           targetPath: inboundPath,
-          // 源端在本地工作区：缺省会按 origin（远端）解析，两端同工作区被守卫拒掉
+          // 源端在本地工作区，必须点名：空着源端就按 origin（远端）解析，两端同工作区
+          // 会被守卫拒掉（target 规则本身要求恰好空着一端，这里空的是目标端）
           sourceTarget: localId,
         },
       };
