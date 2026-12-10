@@ -383,7 +383,14 @@ function startFakeLlm(
                           tool === 'Agent'
                             ? { prompt: '代理任务', agentRole: 'Master', target: 'HOST:/b' }
                             : tool === 'Transfer'
-                              ? { sourcePath: '/nonexistent/src', targetPath: '/nonexistent/dst' }
+                              // target 规则（specs/028 FR-001）：两端有且只有一个为空——
+                              // 源端空着（= 本对话工作区），显式目标端指向同一工作区，
+                              // 于是走到宿主的「两端同工作区」守卫（下面的应答）
+                              ? {
+                                  sourcePath: '/nonexistent/src',
+                                  targetPath: '/nonexistent/dst',
+                                  destTarget: 'HOST:/same-as-origin',
+                                }
                               : { command, description: 'waiting probe' },
                         ),
                       },

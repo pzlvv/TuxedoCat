@@ -183,6 +183,9 @@ test('US-60 守卫：两端都是当前工作区 → 提示用 Bash、零写入�
         args: {
           sourcePath: path.join(path.resolve(workspaceA), 'a.md'),
           targetPath: path.join(path.resolve(workspaceA), 'copy.md'),
+          // target 规则（FR-001）：只空着一端，显式那端指回本工作区 →
+          // 宿主解析后两端同一工作区，命中「用 Bash」守卫（FR-002）
+          destTarget: agentId(workspaceA),
         },
       };
     }

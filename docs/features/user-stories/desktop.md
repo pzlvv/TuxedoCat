@@ -243,9 +243,9 @@ SSH 远程），以便跨工作区协作时不用手工复制——典型是先�
 
 验收标准：
 
-1. `Transfer` 工具以 `sourcePath` / `targetPath`（各自机器上的绝对路径）与
-   `sourceTarget` / `destTarget`（工作区代理身份，缺省 = 本对话工作区）寻址；至少
-   一端是本对话工作区，两端同工作区时提示用 Bash（specs/028 FR-001 / FR-002）。
+1. `Transfer` 工具以 `sourcePath` / `targetPath`（各自机器上的绝对路径）与 `sourceTarget` /
+   `destTarget`（工作区代理身份，有且只有一个为空：不传 / `null` / 空串都算空，空的那端即
+   本对话工作区）寻址；两端同工作区时提示用 Bash（specs/028 FR-001 / FR-002）。
 2. 传输递归整棵复制（含点文件），同名文件覆盖、同名目录合并、目标端多余项不删除，
    目标父目录自动创建；本地↔本地直接复制，涉 SSH 由宿主经既有 SSH 接入完成，
    SSH↔SSH 由宿主中继（specs/028 FR-003）。

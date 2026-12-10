@@ -7,7 +7,8 @@
 //!
 //! 复刻范围（对应 `src/core/tools/*/Types.ts` 与各工具内联 schema）：
 //! - `z.strictObject`：多字段报 `unrecognized_keys`；
-//! - `z.string()` / `.min(1, msg)`；
+//! - `z.string()` / `.min(1, msg)` / `z.string().nullable()`（`Transfer` 的两端 target：
+//!   缺省 / `null` / 空串同义，形状只管类型）；
 //! - `z.coerce.number().int().nonnegative()/.positive()`（含 NaN / Infinity / safeint 文案）；
 //! - `z.coerce.boolean()`；
 //! - `z.enum([...])`；
@@ -32,6 +33,10 @@ enum Range {
 enum Kind<'a> {
     /// 字符串；可选 `min`（长度下限 + 自定义错误文案）
     Str(Option<(usize, &'a str)>),
+    /// 字符串或 `null`（`z.string().nullable()`）：`Transfer` 的两端 target——
+    /// 缺省 / `null` / 空串都是「该端为空」的写法之一，形状层放行，
+    /// 「有且只有一个为空」由 `tools::normalize_transfer_targets` 判
+    StrOrNull,
     /// `z.coerce.number().int()...`
     CoerceInt(Range),
     /// `z.coerce.boolean()`
@@ -343,7 +348,9 @@ fn reply_fields() -> Vec<Field<'static>> {
 }
 
 /// specs/028：路径必填（非空语义在 `tools::validate_input` / `run_transfer` 双查）；
-/// 两端 target 可选，空串是执行侧错误（与 `Agent.target` 同口径），schema 不拦。
+/// 两端 target 允许缺省 / `null` / 空串——三者都是「该端为空」，规则是**有且只有一个
+/// 为空**，形状层只管类型（数字、对象等仍报 `invalid_type`），计数交给
+/// `tools::normalize_transfer_targets`。
 fn transfer_fields() -> Vec<Field<'static>> {
     vec![
         Field {
@@ -359,12 +366,12 @@ fn transfer_fields() -> Vec<Field<'static>> {
         Field {
             name: "sourceTarget",
             required: false,
-            kind: Kind::Str(None),
+            kind: Kind::StrOrNull,
         },
         Field {
             name: "destTarget",
             required: false,
-            kind: Kind::Str(None),
+            kind: Kind::StrOrNull,
         },
     ]
 }
@@ -506,6 +513,12 @@ fn validate_kind(kind: &Kind<'_>, value: &Value, path: &Value) -> Result<Value, 
                 }
             }
             Ok(value.clone())
+        }
+        Kind::StrOrNull => {
+            if value.is_null() {
+                return Ok(value.clone());
+            }
+            validate_kind(&Kind::Str(None), value, path)
         }
         Kind::CoerceInt(range) => coerce_int(value, *range, path),
         Kind::CoerceBool => Ok(Value::Bool(js_truthy(value))),

@@ -4704,7 +4704,8 @@ fn agent_target_rejected_when_host_does_not_support_it() {
 // ==================== Transfer（specs/028）====================
 
 /// `Transfer` 的位置与入参形态：位于 `Reply` 与 `AskUserQuestion` 之间
-/// （Skill 恒最后），必填 `sourcePath` / `targetPath`，两端 target 可选（FR-001）。
+/// （Skill 恒最后），必填 `sourcePath` / `targetPath`；两端 target 都不在 `required`
+/// 里——「有且只有一个为空」是语义规则，见 `transfer_input_validation_matrix`（FR-001）。
 #[test]
 fn transfer_definition_position_and_schema() {
     let tools = definitions();
@@ -4750,9 +4751,14 @@ fn transfer_follows_agent_in_role_whitelists() {
     assert!(!explorer.contains(&"Agent"));
 }
 
-/// 入参校验矩阵：schema 缺字段 / 未知字段、语义空路径、target 空串（FR-001）。
+/// 入参校验矩阵：schema 缺字段 / 未知字段 / target 非字符串、语义空路径，以及
+/// target 的「有且只有一个为空」规则——缺省、`null`、空串（含纯空白）都算空（FR-001）。
 #[test]
 fn transfer_input_validation_matrix() {
+    // 规则文案（工具错误与卡片失败态都逐字依赖它）
+    const BOTH_GIVEN: &str = "exactly one of sourceTarget / destTarget must be empty: omit the end that is the current conversation's workspace";
+    const BOTH_EMPTY: &str = "one of sourceTarget / destTarget must name a workspace: the empty end is the current conversation's workspace";
+
     let base = json!({
         "sourcePath": "/a/b.txt",
         "targetPath": "/c/d.txt",
@@ -4773,6 +4779,22 @@ fn transfer_input_validation_matrix() {
         crate::tool_input::parse_input("Transfer", &base).expect("合法入参应当通过 schema");
     assert_eq!(parsed["destTarget"], json!("host:/ws"));
 
+    // target 的非字符串形态是形状错误；`null` 是「该端为空」的写法之一，形状层放行
+    for wrong_type in [json!(7), json!(true), json!({ "a": 1 }), json!(["m:/w"])] {
+        let mut input = base.clone();
+        input["sourceTarget"] = wrong_type;
+        assert!(
+            crate::tool_input::parse_input("Transfer", &input).is_err(),
+            "target 非字符串应当 schema 失败"
+        );
+    }
+    let mut nullable = base.clone();
+    nullable["sourceTarget"] = Value::Null;
+    assert!(
+        crate::tool_input::parse_input("Transfer", &nullable).is_ok(),
+        "target 传 null 应按该端为空放行"
+    );
+
     let mut blank = base.clone();
     blank["sourcePath"] = json!("  ");
     assert_eq!(
@@ -4780,15 +4802,106 @@ fn transfer_input_validation_matrix() {
         Some("sourcePath must not be empty".to_string())
     );
 
-    // target 空串是执行侧入参错误，不静默当缺省（与 Agent.target 同口径）
+    // 语义规则：两端都给与两端都空都违反「有且只有一个为空」；只给一端通过
+    let both_given = json!({
+        "sourcePath": "/a/b.txt",
+        "targetPath": "/c/d.txt",
+        "sourceTarget": "m1:/a",
+        "destTarget": "m2:/b",
+    });
+    assert_eq!(
+        validate_input("Transfer", &both_given, "."),
+        Some(BOTH_GIVEN.to_string())
+    );
+    let both_empty = json!({ "sourcePath": "/a/b.txt", "targetPath": "/c/d.txt" });
+    assert_eq!(
+        validate_input("Transfer", &both_empty, "."),
+        Some(BOTH_EMPTY.to_string())
+    );
+    assert_eq!(
+        validate_input("Transfer", &base, "."),
+        None,
+        "只给一端是合法形态"
+    );
+
+    // 执行侧同口径：不合规是入参错误，请求不会发给宿主（宿主守卫不再兜形状）
     let _serial = crate::test_support::serial();
     set_cross_workspace_capability(true);
-    let ctx = transfer_test_context(None, None);
-    let mut target_empty = base.clone();
-    target_empty["destTarget"] = json!("");
-    match execute("Transfer", &target_empty, &ctx) {
-        ToolOutcome::Error(text) => assert_eq!(text, "destTarget must not be empty"),
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let counter = std::sync::Arc::clone(&calls);
+    let ctx = transfer_test_context(
+        Some(std::sync::Arc::new(move |_request, _cancel| {
+            *counter.lock().unwrap() += 1;
+            Ok(TransferSummary {
+                files: 0,
+                bytes: 0,
+                skipped_symlinks: 0,
+                source_workspace_id: String::new(),
+                dest_workspace_id: String::new(),
+                paths: Vec::new(),
+            })
+        })),
+        None,
+    );
+    match execute("Transfer", &both_given, &ctx) {
+        ToolOutcome::Error(text) => assert_eq!(text, BOTH_GIVEN),
         other => panic!("期望入参错误，得到 {other:?}"),
+    }
+    match execute("Transfer", &both_empty, &ctx) {
+        ToolOutcome::Error(text) => assert_eq!(text, BOTH_EMPTY),
+        other => panic!("期望入参错误，得到 {other:?}"),
+    }
+    assert_eq!(
+        *calls.lock().unwrap(),
+        0,
+        "入参不合规不得发请求给宿主（两端零写入）"
+    );
+}
+
+/// 「该端为空」的三种写法（不传 / `null` / 空串）等价：都通过校验，并以 `None`
+/// 下发给宿主（缺省端 = 发起会话所属工作区，FR-001 / FR-002）。
+#[test]
+fn transfer_empty_target_forms_map_to_the_default_end() {
+    let _serial = crate::test_support::serial();
+    set_cross_workspace_capability(true);
+    let empty_forms: Vec<(&str, Value)> = vec![
+        ("不传", Value::Null),
+        ("null", Value::Null),
+        ("空串", json!("")),
+        ("纯空白", json!("  ")),
+    ];
+    for (label, empty) in empty_forms {
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<TransferRequest>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = std::sync::Arc::clone(&seen);
+        let ctx = transfer_test_context(
+            Some(std::sync::Arc::new(move |request, _cancel| {
+                recorder.lock().unwrap().push(request);
+                Ok(TransferSummary {
+                    files: 1,
+                    bytes: 1,
+                    skipped_symlinks: 0,
+                    source_workspace_id: "m1:/ws1".to_string(),
+                    dest_workspace_id: "m2:/ws2".to_string(),
+                    paths: vec!["a.txt".to_string()],
+                })
+            })),
+            None,
+        );
+        let mut input = json!({ "sourcePath": "/a", "targetPath": "/b", "destTarget": "m2:/ws2" });
+        if label != "不传" {
+            input["sourceTarget"] = empty.clone();
+        }
+        match execute("Transfer", &input, &ctx) {
+            ToolOutcome::Success(_) => {}
+            other => panic!("{label} 形态应当被当作缺省放行，得到 {other:?}"),
+        }
+        let request = seen.lock().unwrap()[0].clone();
+        assert_eq!(
+            request.source_target, None,
+            "{label} 形态应当解析为缺省端（None）"
+        );
+        assert_eq!(request.dest_target.as_deref(), Some("m2:/ws2"));
     }
 }
 
@@ -4796,7 +4909,7 @@ fn transfer_input_validation_matrix() {
 #[test]
 fn transfer_capability_gate_and_missing_hook() {
     let _serial = crate::test_support::serial();
-    let input = json!({ "sourcePath": "/a", "targetPath": "/b" });
+    let input = json!({ "sourcePath": "/a", "targetPath": "/b", "destTarget": "m2:/ws2" });
     let ctx = transfer_test_context(None, None);
 
     set_cross_workspace_capability(false);
@@ -4903,7 +5016,7 @@ fn transfer_path_detail_caps_and_counts_the_rest() {
         })),
         None,
     );
-    let input = json!({ "sourcePath": "/a", "targetPath": "/b" });
+    let input = json!({ "sourcePath": "/a", "targetPath": "/b", "destTarget": "m2:/ws2" });
     match execute("Transfer", &input, &ctx) {
         ToolOutcome::Success(text) => {
             let lines: Vec<&str> = text.lines().collect();
@@ -4945,7 +5058,7 @@ fn transfer_path_detail_is_absent_for_empty_paths() {
         })),
         None,
     );
-    let input = json!({ "sourcePath": "/a", "targetPath": "/b" });
+    let input = json!({ "sourcePath": "/a", "targetPath": "/b", "destTarget": "m2:/ws2" });
     match execute("Transfer", &input, &ctx) {
         ToolOutcome::Success(text) => {
             assert_eq!(
@@ -4968,7 +5081,7 @@ fn transfer_cancel_maps_to_canceled_outcome() {
         })),
         Some(std::sync::atomic::AtomicBool::new(true)),
     );
-    let input = json!({ "sourcePath": "/a", "targetPath": "/b" });
+    let input = json!({ "sourcePath": "/a", "targetPath": "/b", "destTarget": "m2:/ws2" });
     match execute("Transfer", &input, &ctx) {
         ToolOutcome::Canceled(text) => {
             assert_eq!(text, "Tool was canceled due to abort")
@@ -5026,7 +5139,11 @@ fn transfer_view_unavailable_is_rejected_before_the_host() {
     );
     ctx.cwd = "/ws".to_string();
     ctx.work_view = crate::tools::WorkViewState::ViewUnavailable("代理缺失".to_string());
-    let input = json!({ "sourcePath": "/ws/a.txt", "targetPath": "/other/b.txt" });
+    let input = json!({
+        "sourcePath": "/ws/a.txt",
+        "targetPath": "/other/b.txt",
+        "destTarget": "m2:/ws2"
+    });
     match execute("Transfer", &input, &ctx) {
         ToolOutcome::Error(text) => {
             assert!(text.contains("Overlay view is unavailable"), "{text}");

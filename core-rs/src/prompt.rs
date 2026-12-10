@@ -372,8 +372,8 @@ Moves files or directories between open workspaces, only after a cross-workspace
 fn transfer_usage_lines(counterpart: &str) -> String {
     format!(
         "- sourcePath / targetPath: absolute paths, each on its own machine; a remote path is never translated into local form
-         - sourceTarget / destTarget: workspace agent ID (`hostname:path`). Omit the end that is the current conversation's workspace; the other end here is `{counterpart}`
-         - At least one end must be the current conversation's workspace
+         - sourceTarget / destTarget: workspace agent ID (`hostname:path`) — exactly one of them must name a workspace, the other must be left empty (omitted, null, or an empty string counts as empty)
+         - The empty end is the current conversation's workspace, so the end you give here is `{counterpart}`
          - Directories transfer recursively; existing files are overwritten, existing directories are merged, nothing extra at the destination is deleted; symlinks are skipped and reported in the result"
     )
 }

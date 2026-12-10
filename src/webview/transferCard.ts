@@ -68,15 +68,17 @@ export function truncateMiddle(text: string, width = PATH_DISPLAY_WIDTH): string
 }
 
 /**
- * 从入参读一端身份，区分「键缺失」与「键为空」：
+ * 从入参读一端身份。`Transfer` 的两端 target 有且只有一个为空（specs/028 FR-001），
+ * 「为空」的三种写法（不传 / `null` / 空串）说的是同一个事实，读法因此归一：
  *
- * - 键缺失（重放时 `toolArgs` 被裁剪）→ `undefined`，交给结果文本兜底；
- * - 空串 / `null` → `null`，即缺省端（specs/042 FR-001：显示「当前工作区」）。
+ * - 有身份 → 该串；
+ * - 为空（三种写法之一）与键缺失（重放时 `toolArgs` 被裁剪）同形 → `undefined`，
+ *   交给结果文本兜底真实身份；没有统计行（失败态 / 运行中）时按缺省端显示「当前工作区」
+ *   （specs/042 FR-001 第 3 段）。
  */
-function readEnd(args: Record<string, unknown>, key: string): string | null | undefined {
+function readEnd(args: Record<string, unknown>, key: string): string | undefined {
   const raw = args[key];
-  if (raw === undefined) return undefined;
-  if (typeof raw !== 'string' || raw.length === 0) return null;
+  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
   return raw;
 }
 
@@ -109,17 +111,18 @@ export function buildTransferCardModel(
     // （specs/042-transfer-tool-card/plan.md 的「派生纯函数」一节）
     return {
       stats: null,
-      source: argsSource === undefined ? null : argsSource,
-      dest: argsDest === undefined ? null : argsDest,
+      source: argsSource ?? null,
+      dest: argsDest ?? null,
       paths: [],
       moreCount: 0,
       failed,
     };
   }
 
-  // 结果文本里的两端只作兜底：入参缺失时（重放裁剪）才用，不额外造事实
-  const source = argsSource === undefined ? (statsMatch[3] ?? null) : argsSource;
-  const dest = argsDest === undefined ? (statsMatch[4] ?? null) : argsDest;
+  // 结果文本里的两端只作兜底：入参那端为空（不传 / `null` / 空串）时用真实身份，
+  // 不额外造事实
+  const source = argsSource ?? (statsMatch[3] ?? null);
+  const dest = argsDest ?? (statsMatch[4] ?? null);
 
   const paths: string[] = [];
   let moreCount = 0;

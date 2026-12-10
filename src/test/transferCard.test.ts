@@ -45,13 +45,15 @@ async function run(): Promise<void> {
 
   // ── AC-1：身份、统计与清单（夹具与生成侧同源）──
   {
+    // 入参形态（specs/028 FR-001）：两端 target 有且只有一个为空——这里空着源端，
+    // 源端身份由结果文本的统计行兜底
     const model = buildTransferCardModel(
-      { sourceTarget: 'm1:/ws1', destTarget: 'm2:/ws2' },
+      { destTarget: 'm2:/ws2' },
       fixtureText(),
       'success',
     );
     check('统计行：文件数与字节数原样解析', model.stats?.files === 3 && model.stats?.sizeText === '4.0 KB');
-    check('统计行：两端身份取入参', model.source === 'm1:/ws1' && model.dest === 'm2:/ws2');
+    check('统计行：入参给的一端与兜底的一端都出身份', model.source === 'm1:/ws1' && model.dest === 'm2:/ws2');
     check(
       '清单：逐条列出相对路径',
       JSON.stringify(model.paths) === JSON.stringify(['src/a.txt', 'src/sub/b.txt', 'src/sub/deep/c.txt']),
@@ -67,7 +69,12 @@ async function run(): Promise<void> {
     check('跳过项：结果不带 skipped 段时 skipped 为 0', model.stats?.skipped === 0);
     check('跳过项：结果带 skipped 段时按数字解析',
       buildTransferCardModel({}, fixtureText(), 'success').stats?.skipped === 2);
-    check('缺省端：空串入参按缺省端处理（null）', model.source === null);
+    // 「该端为空」的三种写法（不传 / `null` / 空串）同形：身份一律回落结果文本的统计行
+    check('空端：空串与不传同形（身份回落结果文本）', model.source === 'm1:/ws1');
+    check('空端：null 与不传同形（身份回落结果文本）',
+      buildTransferCardModel({ sourceTarget: null, destTarget: 'm2:/ws2' }, output, 'success').source === 'm1:/ws1');
+    check('空端：读不到统计行时按当前工作区',
+      buildTransferCardModel({ sourceTarget: '', destTarget: 'm2:/ws2' }, 'transfer canceled', 'fail').source === null);
   }
 
   // ── AC-3：超过上限时截断（工具侧折叠行 + 卡片侧上限叠加）──

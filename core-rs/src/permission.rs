@@ -546,19 +546,10 @@ fn base_check(
                     ));
                 }
             }
-            for key in ["sourceTarget", "destTarget"] {
-                match args.get(key) {
-                    None | Some(Value::Null) => {}
-                    Some(Value::String(value)) if value.is_empty() => {
-                        return CheckResult::deny(format!(
-                            "Invalid {key}: {key} must not be empty"
-                        ));
-                    }
-                    Some(Value::String(_)) => {}
-                    Some(_) => {
-                        return CheckResult::deny(format!("Invalid {key}: {key} must be a string"));
-                    }
-                }
+            // target 形态与执行侧共用一份规则（`tools::normalize_transfer_targets`）：
+            // 违反即 deny，不弹确认框
+            if let Err(message) = crate::tools::normalize_transfer_targets(args) {
+                return CheckResult::deny(format!("Invalid Transfer targets: {message}"));
             }
             CheckResult::ask(
                 ask_message(tool_name, args, cwd, files),
