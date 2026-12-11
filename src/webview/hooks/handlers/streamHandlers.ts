@@ -108,6 +108,13 @@ export function handleStreamQueryEnd(
             const targetState = props.sessionStates.get(endedSessionId);
             if (targetState) {
               targetState.hasActiveQuery = false;
+              // 压缩期间收到 queryEnd：压缩前的活跃查询已结束，收尾无处交还——
+              // 作废快照，压缩收尾不再把动画点亮（specs/defects/thinking-stays-lit-after-compact-when-idle.md）。
+              // 消费循环内的压缩不会收到交错的 queryEnd（循环同步阻塞在压缩里），
+              // 这里只影响「请求线程立即执行压缩」与消费循环收尾交错的窗口。
+              if (targetState.preCompressHasActiveQuery !== undefined) {
+                targetState.preCompressHasActiveQuery = false;
+              }
               // 查询结束（含中断）时同步关闭 thinking 动画，避免残留
               targetState.showThinkingAnimation = false;
               targetState.animationMode = 'thinking';
@@ -435,13 +442,18 @@ export function handleStreamCompressProgress(
                 targetState.showThinkingAnimation = true;
                 targetState.animationMode = 'compacting';
               } else if (msg.status === 'complete' || msg.status === 'error') {
-                restoredActiveQuery = targetState.preCompressHasActiveQuery ?? false;
+                // 自动压缩发生在本轮 aiBegin 之前，收尾时查询仍在进行：不能熄灭
+                // （否则压缩完成到下一轮 aiBegin 之间没有任何过程指示）。
+                // 快照可能陈旧（断线丢 queryEnd / queryEnd 与压缩事件交错），core 的
+                // 运行时事实有一票否决——判据与理由见 thinkingVisibility.ts
+                // （specs/defects/thinking-stays-lit-after-compact-when-idle.md）。
+                restoredActiveQuery = shouldShowThinkingAfterCompact(
+                  targetState.preCompressHasActiveQuery ?? false,
+                  props.sessionRuntimeStatesRef.current.get(targetSessionId)?.queryRunning,
+                );
                 targetState.hasActiveQuery = restoredActiveQuery;
                 targetState.preCompressHasActiveQuery = undefined;
-                // 自动压缩发生在本轮 aiBegin 之前，收尾时查询仍在进行：不能熄灭
-                // （否则压缩完成到下一轮 aiBegin 之间没有任何过程指示）
-                targetState.showThinkingAnimation =
-                  shouldShowThinkingAfterCompact(restoredActiveQuery);
+                targetState.showThinkingAnimation = restoredActiveQuery;
                 targetState.animationMode = 'thinking';
               }
             }
@@ -455,8 +467,9 @@ export function handleStreamCompressProgress(
             props.setShowThinkingAnimation(true);
             props.setHasActiveQuery(true);
           } else if (msg.status === 'complete') {
-            // 自动压缩收尾时查询仍在进行（紧接着是下一轮 aiBegin）：保持动画点亮
-            props.setShowThinkingAnimation(shouldShowThinkingAfterCompact(restoredActiveQuery ?? false));
+            // 自动压缩收尾时查询仍在进行（紧接着是下一轮 aiBegin）：保持动画点亮。
+            // restoredActiveQuery 已是经运行时事实否决后的恢复值，这里不再二次判定
+            props.setShowThinkingAnimation(restoredActiveQuery ?? false);
             props.setAnimationMode('thinking');
             // 恢复压缩前的查询状态（自动压缩仍在查询中时保持 true，手动压缩恢复 false）
             props.setHasActiveQuery(restoredActiveQuery ?? false);
@@ -473,8 +486,9 @@ export function handleStreamCompressProgress(
           } else if (msg.status === 'error') {
             // 压缩失败（多见于网络问题）：静默——不置 hasCompactArchive，避免出现一个
             // 点了没反应的「展开压缩」按钮。core 侧已记录错误日志，用户或后续循环会重新触发压缩。
-            // 失败与成功同口径：自动压缩失败后本轮照常继续，查询仍在进行时保持动画。
-            props.setShowThinkingAnimation(shouldShowThinkingAfterCompact(restoredActiveQuery ?? false));
+            // 失败与成功同口径：自动压缩失败后本轮照常继续，查询仍在进行时保持动画
+            // （restoredActiveQuery 已是经运行时事实否决后的恢复值）。
+            props.setShowThinkingAnimation(restoredActiveQuery ?? false);
             props.setAnimationMode('thinking');
             props.setHasActiveQuery(restoredActiveQuery ?? false);
             console.warn(`[Webview] compact failed for session ${targetSessionId}（详见 core 日志与对话内的系统消息）`);

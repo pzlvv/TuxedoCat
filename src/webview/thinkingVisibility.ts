@@ -19,11 +19,24 @@
  * 压缩完成时查询仍在进行，紧接着就是下一轮请求，因此不能熄灭。手动压缩在压缩前没有
  * 活跃查询时收尾必须熄灭，否则界面会凭空亮着动画等一个不会来的轮次。
  *
- * 判据因此就是「压缩前的活跃查询状态」（`preCompressHasActiveQuery` 的恢复值）：
+ * 判据是「压缩前的活跃查询状态」（`preCompressHasActiveQuery` 的恢复值）：
  * 压缩把这段时间的「进行中」接管了，压缩结束后由它决定交还给了谁。
+ *
+ * 但这份快照是 webview 本地事实，可能已经陈旧（断线丢失 `queryEnd` 后由
+ * `conversationLoaded` 恢复出来，或 `queryEnd` 恰好落在 `compactBegin` 与 `compactEnd`
+ * 之间），而 core 已 idle、不会再有任何事件来熄灭。因此 core 的运行时事实
+ * （`sessionRuntime.queryRunning`，流水灯 / abort 按钮的同一数据源）有一票否决：
+ * 快照说「有」而运行时会话说「没有」时，「交还对象」已不存在，收尾必须熄灭
+ * （specs/defects/thinking-stays-lit-after-compact-when-idle.md）。
+ *
+ * `runtimeQueryRunning === undefined` 表示该会话的运行时快照尚未到达——事实未到达
+ * 不猜值也不否决（docs/architecture/principles.md 第 10 节），维持快照判据。
  */
-export function shouldShowThinkingAfterCompact(restoredActiveQuery: boolean): boolean {
-  return restoredActiveQuery;
+export function shouldShowThinkingAfterCompact(
+  restoredActiveQuery: boolean,
+  runtimeQueryRunning: boolean | undefined,
+): boolean {
+  return restoredActiveQuery && runtimeQueryRunning !== false;
 }
 
 /**

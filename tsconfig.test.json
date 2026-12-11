@@ -9,6 +9,12 @@
     "moduleResolution": "node",
     "esModuleInterop": true
   },
+  "files": [
+    // webview 的全局 Window 声明：src/test 里驱动 webview handler 的用例沿 import 链
+    // 会编译到 debug.ts / webviewEnv.ts 等读 window 的模块，需要这份 ambient 声明
+    // （exclude 只过滤 include 的 glob，files 列出的文件不受影响）
+    "src/webview/declarations.d.ts"
+  ],
   "include": [
     "src/test/**/*.ts",
     "electron/fileOpen.ts",
