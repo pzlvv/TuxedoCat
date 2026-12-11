@@ -311,7 +311,11 @@ export class SessionUiState {
   路径（Spin 直连工具、收尾后才到的取消结果）才回 `idle` 并关动画；
 - 压缩同样夹在这条链上：自动压缩收尾时查询仍在进行，thinking 不得熄灭；手动压缩压缩前
   没有活跃查询，收尾必须熄灭。判据抽成纯函数 `shouldShowThinkingAfterCompact`
-  （`src/webview/thinkingVisibility.ts`，输入就是 `preCompressHasActiveQuery` 的恢复值）。
+  （`src/webview/thinkingVisibility.ts`），输入是 `preCompressHasActiveQuery` 的恢复值与
+  该会话运行时快照的 `queryRunning`。快照是 webview 本地事实，可能因断线丢失 `queryEnd`
+  或事件交错而陈旧，运行时事实 `queryRunning=false` 对它有一票否决（快照未到达不否决）；
+  压缩期间收到该会话的 `queryEnd` 时快照即作废（置 `false`）——两条都收在
+  [specs/defects/thinking-stays-lit-after-compact-when-idle.md](../../specs/defects/thinking-stays-lit-after-compact-when-idle.md)。
 - **spin 主对话不显示 thinking 动画**：spin 期间父会话的消费循环被 SpinLoop 占用，
   `queryBegin` / `queryEnd` 照发（消费循环级），但父对话不发起任何 LLM 轮次
   （[US-39](../features/user-stories/desktop.md#us-39-spin-设计器)）——thinking 表达的

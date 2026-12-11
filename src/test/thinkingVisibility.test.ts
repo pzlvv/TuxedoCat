@@ -16,16 +16,34 @@ runTests('thinkingVisibility', () => {
 
   // ── RT-1：自动压缩收尾（压缩前查询仍在进行）后保持点亮 ──
   check(
-    '自动压缩收尾（压缩前有活跃查询）→ 保持 thinking'
-      + `（实际：${shouldShowThinkingAfterCompact(true)}）`,
-    shouldShowThinkingAfterCompact(true) === true,
+    '自动压缩收尾（压缩前有活跃查询、查询仍在跑）→ 保持 thinking'
+      + `（实际：${shouldShowThinkingAfterCompact(true, true)}）`,
+    shouldShowThinkingAfterCompact(true, true) === true,
+  );
+  check(
+    '自动压缩收尾（运行时快照未到达）→ 不否决，维持快照判据'
+      + `（实际：${shouldShowThinkingAfterCompact(true, undefined)}）`,
+    shouldShowThinkingAfterCompact(true, undefined) === true,
   );
 
   // ── RT-2：手动压缩（压缩前没有活跃查询）收尾后必须熄灭 ──
   check(
     '手动压缩收尾（压缩前无活跃查询）→ 熄灭 thinking'
-      + `（实际：${shouldShowThinkingAfterCompact(false)}）`,
-    shouldShowThinkingAfterCompact(false) === false,
+      + `（实际：${shouldShowThinkingAfterCompact(false, false)}）`,
+    shouldShowThinkingAfterCompact(false, false) === false,
+  );
+
+  // ── RT-3：运行时事实一票否决（快照陈旧、core 已 idle）──
+  // specs/defects/thinking-stays-lit-after-compact-when-idle.md
+  check(
+    '快照说有活跃查询但运行时 queryRunning=false → 否决，熄灭 thinking'
+      + `（实际：${shouldShowThinkingAfterCompact(true, false)}）`,
+    shouldShowThinkingAfterCompact(true, false) === false,
+  );
+  check(
+    '快照无活跃查询且运行时 queryRunning=true → 仍熄灭（否决只单向）'
+      + `（实际：${shouldShowThinkingAfterCompact(false, true)}）`,
+    shouldShowThinkingAfterCompact(false, true) === false,
   );
 
   // ── spin 主对话：消费循环被 SpinLoop 占用但父对话不发起 LLM 轮次（US-39），
