@@ -96,7 +96,9 @@ test('US-21 侧栏智能命名：LLM 标题写入侧栏并落盘 meta.json', asy
   await expect(item).toBeVisible({ timeout: 30_000 });
 
   await item.hover();
-  await item.locator('[data-action="smart-name"]').click();
+  // 智能命名已收编进侧栏 ⋯ 菜单，不再有独立的行内按钮。
+  await item.locator('[data-action="menu"]').click();
+  await sb.getByRole('button', { name: '智能命名' }).click();
 
   // 侧栏标题被 LLM 结果替换（.title 精确匹配，防止与首条消息的子串混淆）；
   // 「智能命名中…」提示随命名结束清掉
@@ -126,7 +128,9 @@ test('US-21 悬浮窗 webview 智能命名：经总线到 standalone Core 生成
   const row = dropdown.locator('.group', { hasText: '帮我写一个Python排序函数' }).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
   await row.hover();
-  await row.locator('button[title="智能命名"]').click();
+  // 智能命名已收编进 ⋯ 菜单。
+  await row.locator('button[title="更多"]').click();
+  await chat.getByRole('button', { name: '智能命名' }).click();
 
   // 标题刷新走磁盘事实：daemon 落盘后 conversationsData 推回 webview
   await expect(dropdown.getByText(MOCK_TITLE)).toBeVisible({ timeout: 30_000 });
