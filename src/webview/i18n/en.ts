@@ -60,6 +60,12 @@ export const enDict: Record<string, string> = {
   'conversationTree.namingInProgress': 'Naming...',
   'conversationTree.messageCount': '{count} messages',
   'conversationTree.deleteConversation': 'Delete this conversation',
+  'conversationTree.more': 'More',
+  'conversationTree.publishOverlay': 'Publish Overlay to branch...',
+  'conversationTree.publishNotOverlay': 'This conversation is not an Overlay conversation; publishing is unavailable.',
+  'conversationTree.publishRunning': 'The conversation is running; publishing is unavailable.',
+  'conversationTree.publishSwitchFirst': 'Switch to this conversation before publishing.',
+  'conversationTree.overlayBadge': 'Overlay conversation (changes stay here; disk unchanged)',
 
   /* ── LLMConfigPanel.tsx ──────────────────────────────────── */
   'llmConfig.title': 'Settings',
@@ -448,11 +454,8 @@ export const enDict: Record<string, string> = {
   'notice.session.lockedChange': 'This conversation is in use by another window (pid {pid}); the change was rejected.',
 
   /* ── Overlay branch publish (specs/065) ─────────────────────── */
-  'overlayPublish.button': 'Publish overlay branch',
-  'overlayPublish.buttonTooltip': 'Right-click to publish the overlay branch',
   'overlayPublish.menuChecking': 'Checking publish state…',
   'overlayPublish.menuReady': 'Publish to branch…',
-  'overlayPublish.menuBlocked': 'Publish unavailable',
   'overlayPublish.dialogTitle': 'Publish overlay branch',
   'overlayPublish.base': 'Base branch',
   'overlayPublish.view': 'View branch',
@@ -468,9 +471,9 @@ export const enDict: Record<string, string> = {
   'overlayPublish.copy': 'Copy branch name',
   'overlayPublish.copied': 'Copied',
   'overlayPublish.close': 'Close',
+  'overlayPublish.reason.not-overlay': 'This conversation is not an Overlay conversation; publishing is unavailable.',
   'overlayPublish.reason.not-a-git-workspace': 'The workspace is not a git repository.',
   'overlayPublish.reason.unsupported-git-layout': 'This repository layout (worktree / submodule / bare) is not supported.',
-  'overlayPublish.reason.lfs': 'The workspace uses Git LFS; bundles do not carry LFS objects, so publishing is not supported.',
   'overlayPublish.reason.shallow-repository': 'Shallow repositories are not supported.',
   'overlayPublish.reason.submodule': 'The workspace contains submodules; publishing is not supported.',
   'overlayPublish.reason.detached-head': 'The base or view HEAD is not on a branch.',

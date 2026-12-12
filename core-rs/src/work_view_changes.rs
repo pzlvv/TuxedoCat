@@ -304,6 +304,48 @@ impl<'a> GitView<'a> {
         Ok(())
     }
 
+    /// 把视图的 LFS 对象库同步到真实仓库：只复制磁盘缺失的对象，按 OID 目录原样落位。
+    ///
+    /// LFS 对象不在 git bundle 里，`git lfs` 的对象目录又是内容寻址的；没传过磁盘的对象
+    /// 在这条分支 checkout 时会缺失。没有 LFS 对象目录时返回 0，不视为错误。
+    pub fn copy_missing_lfs_objects(&self, disk_lfs_objects: &Path) -> Result<usize, String> {
+        let mut run = self.prepare_runner()?;
+        let (code, stdout, stderr) = run.git(&["rev-parse", "--git-path", "lfs/objects"])?;
+        if code != 0 {
+            return Err(format!("读取视图 LFS 对象目录失败：{}", stderr.trim()));
+        }
+        let raw = stdout.trim();
+        if raw.is_empty() {
+            return Ok(0);
+        }
+        let view_lfs_objects = {
+            let path = PathBuf::from(raw);
+            if path.is_absolute() {
+                path
+            } else {
+                self.workspace.join(path)
+            }
+        };
+        let facts = self.proxy.stat(&view_lfs_objects).map_err(|error| {
+            format!(
+                "读取视图 LFS 对象目录 {} 失败：{error}",
+                view_lfs_objects.display()
+            )
+        })?;
+        if !facts.exists {
+            return Ok(0);
+        }
+        if !facts.is_dir {
+            return Err(format!(
+                "视图 LFS 对象路径不是目录：{}",
+                view_lfs_objects.display()
+            ));
+        }
+        let mut copied = 0;
+        copy_lfs_tree(self.proxy, &view_lfs_objects, disk_lfs_objects, &mut copied)?;
+        Ok(copied)
+    }
+
     /// 建临时索引：所有 git 命令都只写视图外的这份副本，视图与磁盘的索引都不被改动。
     ///
     /// 起点按「视图优先、磁盘兜底」挑一份（`mount/.git/index` → `workspace/.git/index`）：
@@ -350,6 +392,46 @@ impl<'a> GitView<'a> {
             index: Some(index),
         })
     }
+}
+
+/// 递归复制 LFS 对象目录：目标已存在的对象直接跳过，不覆盖。
+fn copy_lfs_tree(
+    proxy: &crate::mount_proxy::SessionProxy,
+    view_dir: &Path,
+    disk_dir: &Path,
+    copied: &mut usize,
+) -> Result<(), String> {
+    let entries = proxy
+        .list_dir(view_dir)
+        .map_err(|error| format!("列视图 LFS 目录 {} 失败：{error}", view_dir.display()))?;
+    for (name, is_dir) in entries {
+        // `list_dir` 的条目是单层文件名；防御异常实现给出的路径分隔符 / 父目录。
+        if name == "." || name == ".." || name.contains('/') || name.contains('\\') {
+            continue;
+        }
+        let view_child = view_dir.join(&name);
+        let disk_child = disk_dir.join(&name);
+        if is_dir {
+            std::fs::create_dir_all(&disk_child)
+                .map_err(|error| format!("建 LFS 目录 {} 失败：{error}", disk_child.display()))?;
+            copy_lfs_tree(proxy, &view_child, &disk_child, copied)?;
+            continue;
+        }
+        if disk_child.exists() {
+            continue;
+        }
+        let bytes = proxy
+            .read_file(&view_child, None)
+            .map_err(|error| format!("读取视图 LFS 对象 {} 失败：{error}", view_child.display()))?;
+        if let Some(parent) = disk_child.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("建 LFS 目录 {} 失败：{error}", parent.display()))?;
+        }
+        std::fs::write(&disk_child, bytes)
+            .map_err(|error| format!("写 LFS 对象 {} 失败：{error}", disk_child.display()))?;
+        *copied += 1;
+    }
+    Ok(())
 }
 
 /// 一次取数过程中共享的执行上下文（临时索引与 bind 目标）。

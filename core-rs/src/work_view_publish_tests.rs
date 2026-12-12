@@ -225,6 +225,36 @@ impl PublishView for DiskViewGit {
         }
         Ok(())
     }
+
+    fn copy_missing_lfs_objects(&self, disk_lfs_objects: &Path) -> Result<usize, String> {
+        copy_missing_tree(
+            &self.path.join(".git").join("lfs").join("objects"),
+            disk_lfs_objects,
+        )
+    }
+}
+
+/// 测试用：把普通目录里的 LFS 对象复制到目标，已存在的不覆盖。
+fn copy_missing_tree(src: &Path, dst: &Path) -> Result<usize, String> {
+    if !src.exists() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(dst).map_err(|error| format!("建 LFS 目录失败：{error}"))?;
+    let mut copied = 0;
+    for entry in std::fs::read_dir(src).map_err(|error| format!("列 LFS 目录失败：{error}"))?
+    {
+        let entry = entry.map_err(|error| format!("读 LFS 条目失败：{error}"))?;
+        let src_child = entry.path();
+        let dst_child = dst.join(entry.file_name());
+        if src_child.is_dir() {
+            copied += copy_missing_tree(&src_child, &dst_child)?;
+        } else if !dst_child.exists() {
+            std::fs::copy(&src_child, &dst_child)
+                .map_err(|error| format!("复制 LFS 对象失败：{error}"))?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
 }
 
 fn prepare_pair(label: &str) -> (TempDir, PathBuf, PathBuf) {
@@ -430,7 +460,7 @@ fn atomic_create_ref_rejects_existing_ref_without_moving_it() {
 }
 
 #[test]
-fn repo_shape_blocks_non_git_worktree_and_lfs_and_submodule() {
+fn repo_shape_classifies_non_git_worktree_and_submodule_and_allows_lfs() {
     let non_git = TempDir::new("non-git");
     assert_eq!(
         DiskGit::new(non_git.path()).repo_shape().unwrap(),
@@ -471,7 +501,7 @@ fn repo_shape_blocks_non_git_worktree_and_lfs_and_submodule() {
     .unwrap();
     git_ok(&lfs, &["add", ".gitattributes"]);
     git_ok(&lfs, &["commit", "-q", "-m", "lfs"]);
-    assert_eq!(DiskGit::new(&lfs).repo_shape().unwrap(), RepoShape::Lfs);
+    assert_eq!(DiskGit::new(&lfs).repo_shape().unwrap(), RepoShape::Ready);
 
     let sub_temp = TempDir::new("submodule");
     let sub = sub_temp.path().join("repo");
@@ -486,6 +516,63 @@ fn repo_shape_blocks_non_git_worktree_and_lfs_and_submodule() {
     assert_eq!(
         DiskGit::new(&sub).repo_shape().unwrap(),
         RepoShape::Submodule
+    );
+}
+
+#[test]
+fn publish_copies_missing_lfs_objects_and_keeps_worktree_unchanged() {
+    let temp = TempDir::new("lfs-publish");
+    let base = temp.path().join("base");
+    let view = temp.path().join("view");
+    init_repo(&base);
+    commit_file(
+        &base,
+        ".gitattributes",
+        "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+        "attrs",
+    );
+    clone_repo(&base, &view);
+
+    // 视图里已有、真实仓库里缺失的 LFS 对象：按 OID 目录落位。
+    let oid = "a".repeat(64);
+    let rel = format!("{}/{}", &oid[0..2], &oid[2..4]);
+    let view_object_dir = view.join(".git").join("lfs").join("objects").join(&rel);
+    fs::create_dir_all(&view_object_dir).unwrap();
+    let payload = b"lfs object payload\n";
+    fs::write(view_object_dir.join(&oid), payload).unwrap();
+
+    let view_commit = head_commit(&view);
+    let state = state(
+        &DiskViewGit::new(&view),
+        &DiskGit::new(&base),
+        "session-lfs",
+    );
+    assert_eq!(state.kind, "ready", "{state:?}");
+
+    let outcome = publish(
+        &DiskViewGit::new(&view),
+        &DiskGit::new(&base),
+        "session-lfs",
+        "overlay/lfs",
+        &temp.path().join("lfs.bundle"),
+    );
+    assert!(outcome.ok, "{outcome:?}");
+    assert_eq!(branch_tip(&base, "overlay/lfs"), Some(view_commit));
+
+    let disk_object = base
+        .join(".git")
+        .join("lfs")
+        .join("objects")
+        .join(&rel)
+        .join(&oid);
+    assert_eq!(fs::read(&disk_object).unwrap(), payload);
+
+    // LFS 对象补齐与 ref 创建都不碰工作树 / 当前分支。
+    assert_eq!(current_branch(&base), "main");
+    assert!(
+        status_porcelain(&base).trim().is_empty(),
+        "{:?}",
+        status_porcelain(&base)
     );
 }
 

@@ -39,6 +39,25 @@ function run(command, args) {
   }
 }
 
+/**
+ * 找可用的 Python 解释器。
+ *
+ * Windows 上裸 `python` 可能命中 Microsoft Store 的应用执行别名（实测 exit 49，
+ * 不会运行脚本）；优先用官方 `py -3` 启动器，失败再回退 `python`。POSIX 优先
+ * `python3`，保持旧 `python` 兼容。
+ */
+function resolvePython() {
+  const candidates = process.platform === 'win32'
+    ? [['py', ['-3']], ['python', []]]
+    : [['python3', []], ['python', []]];
+  for (const [command, prefix] of candidates) {
+    const probe = spawnCommandSync(command, [...prefix, '--version'], { stdio: 'ignore' });
+    if (!probe.error && probe.status === 0) return { command, prefix };
+  }
+  // 全失败时仍按旧命令执行：让 run() 报出真实错误，而不是静默跳过权限修复。
+  return { command: 'python', prefix: [] };
+}
+
 mkdirSync(project.releaseDir, { recursive: true });
 
 run('vsce', ['package', '--out', project.releaseDir]);
@@ -54,4 +73,5 @@ if (!vsix) {
   process.exit(1);
 }
 
-run('python', ['scripts/fix_vsix_permissions.py', vsix]);
+const python = resolvePython();
+run(python.command, [...python.prefix, 'scripts/fix_vsix_permissions.py', vsix]);

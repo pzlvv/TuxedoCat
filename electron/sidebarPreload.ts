@@ -6,6 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron';
+import type { WorkViewPublishResult } from '../src/shared/workViewPublish.js';
 
 contextBridge.exposeInMainWorld('sidebarAPI', {
   getConversations: (): Promise<unknown> => ipcRenderer.invoke('sidebar:get-conversations'),
@@ -28,6 +29,18 @@ contextBridge.exposeInMainWorld('sidebarAPI', {
   },
   openConversation: (sessionId: string, project?: string): void => {
     ipcRenderer.send('sidebar:open-conversation', sessionId, project);
+  },
+  /** 侧栏 ⋯ 菜单查询发布状态（ready / blocked）。 */
+  getWorkViewPublishState: (sessionId: string, project?: string): Promise<unknown> => {
+    return ipcRenderer.invoke('sidebar:work-view-publish-state', sessionId, project);
+  },
+  /** 侧栏分支名弹框确认后直接发布；不打开聊天视图。 */
+  publishWorkViewBranch: (
+    sessionId: string,
+    project: string | undefined,
+    branch: string,
+  ): Promise<WorkViewPublishResult> => {
+    return ipcRenderer.invoke('sidebar:work-view-publish', sessionId, project, branch);
   },
   newConversation: (): void => {
     ipcRenderer.send('sidebar:new-conversation');

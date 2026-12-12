@@ -35,7 +35,6 @@ pub enum RepoShape {
     UnsupportedLayout,
     Shallow,
     Submodule,
-    Lfs,
 }
 
 /// 发布状态：`kind` 为 `ready` / `blocked`，其余字段全必选，「没有」用 `null`。
@@ -154,6 +153,8 @@ pub trait PublishView {
         view_commit: &str,
         base: Option<&str>,
     ) -> Result<(), String>;
+    /// 把视图里存在、真实仓库 LFS 对象库缺失的对象复制到 `disk_lfs_objects`。
+    fn copy_missing_lfs_objects(&self, disk_lfs_objects: &Path) -> Result<usize, String>;
 }
 
 impl<'a> PublishView for crate::work_view::GitView<'a> {
@@ -168,6 +169,10 @@ impl<'a> PublishView for crate::work_view::GitView<'a> {
         base: Option<&str>,
     ) -> Result<(), String> {
         self.bundle_create(file, view_commit, base)
+    }
+
+    fn copy_missing_lfs_objects(&self, disk_lfs_objects: &Path) -> Result<usize, String> {
+        crate::work_view::GitView::copy_missing_lfs_objects(self, disk_lfs_objects)
     }
 }
 
@@ -274,20 +279,6 @@ impl DiskGit {
         if root.join(".gitmodules").exists() {
             return Ok(RepoShape::Submodule);
         }
-        if root.join(".git").join("lfs").exists() {
-            return Ok(RepoShape::Lfs);
-        }
-        for attributes in [
-            root.join(".gitattributes"),
-            root.join(".git").join("info").join("attributes"),
-            self.workspace.join(".gitattributes"),
-        ] {
-            if let Ok(text) = std::fs::read_to_string(&attributes) {
-                if text.contains("filter=lfs") {
-                    return Ok(RepoShape::Lfs);
-                }
-            }
-        }
         Ok(RepoShape::Ready)
     }
 
@@ -313,6 +304,27 @@ impl DiskGit {
             return Ok(None);
         }
         Err(format!("git rev-parse HEAD 失败：{}", stderr.trim()))
+    }
+
+    /// 真实仓库的 LFS 对象目录。没有 LFS 时路径可能不存在，调用方按「没有可复制对象」处理。
+    pub fn lfs_objects_path(&self) -> Result<PathBuf, String> {
+        let (code, stdout, stderr) = self.run(&["rev-parse", "--git-path", "lfs/objects"])?;
+        if code != 0 {
+            return Err(format!(
+                "git rev-parse --git-path lfs/objects 失败：{}",
+                stderr.trim()
+            ));
+        }
+        let raw = stdout.trim();
+        if raw.is_empty() {
+            return Ok(self.workspace.join(".git").join("lfs").join("objects"));
+        }
+        let path = PathBuf::from(raw);
+        Ok(if path.is_absolute() {
+            path
+        } else {
+            self.workspace.join(path)
+        })
     }
 
     pub fn branch_refs(&self) -> Result<Vec<String>, String> {
@@ -504,10 +516,6 @@ fn shape_blocked(shape: RepoShape) -> Option<PublishState> {
         ),
         RepoShape::Shallow => ("shallow-repository", "浅克隆仓库暂不支持发布"),
         RepoShape::Submodule => ("submodule", "工作区包含子模块，暂不支持发布"),
-        RepoShape::Lfs => (
-            "lfs",
-            "工作区使用 Git LFS，bundle 不会携带 LFS 对象，暂不支持发布",
-        ),
     };
     Some(PublishState::blocked(reason, message))
 }
@@ -630,6 +638,15 @@ pub fn publish(
                 )
             }
             Err(message) => return PublishOutcome::failure("object-transfer-failed", message),
+        }
+        // LFS 对象按内容寻址单独存放，不在 git bundle 里。先补齐真实仓库缺失的对象，
+        // 再做 ref 创建；这一步失败时目标 ref 仍不存在。
+        let disk_lfs_objects = match disk.lfs_objects_path() {
+            Ok(path) => path,
+            Err(message) => return PublishOutcome::failure("object-transfer-failed", message),
+        };
+        if let Err(message) = view.copy_missing_lfs_objects(&disk_lfs_objects) {
+            return PublishOutcome::failure("object-transfer-failed", message);
         }
         if let Err(failure) = disk.create_ref_atomic(branch, &commit) {
             return PublishOutcome::failure(failure.reason, failure.message);

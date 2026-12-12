@@ -1206,8 +1206,9 @@ fn balance_request_does_not_block_the_frame_loop() {
         let _socket = listener.accept().expect("accept");
         // 故意不响应；socket drop 即关闭
     });
-    // 余额接口指到假服务器：HTTP 分支可测且不会打到真实接口
-    crate::balance::set_base_url_for_test(Some(&format!("http://{addr}")));
+    // 余额接口指到假服务器：HTTP 分支可测且不会打到真实接口。
+    // override 是进程级全局状态，必须与其它余额用例串行；guard 离开作用域即恢复。
+    let _url = crate::balance::test_base_url_guard(Some(&format!("http://{addr}")));
 
     let input = format!(
         "{}{{\"kind\":\"request\",\"id\":7,\"request\":{{\"type\":\"balanceRequested\"}}}}\n\
@@ -1243,7 +1244,6 @@ fn balance_request_does_not_block_the_frame_loop() {
 
     // 收尾：等假服务器线程退出（socket 随 loop 结束被 drop）
     let _ = server.join();
-    crate::balance::set_base_url_for_test(None);
 }
 
 // ==================== UI → core 请求 ====================

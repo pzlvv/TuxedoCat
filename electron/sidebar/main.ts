@@ -8,6 +8,7 @@
  *   - closeConversation(id)     关闭对话聊天视图（释放资源）
  *   - renameConversation(id)    重命名
  *   - smartNameConversation(id) 智能命名（LLM 生成标题）
+ *   - publishWorkViewBranch(id, project, branch) 侧栏内发布 Overlay 分支（不打开聊天视图）
  *   - onConversationsUpdated()  主进程推送列表变化（纯磁盘元数据）
  *   - onSessionStatesUpdated()  主进程推送会话运行时状态（idle / waiting 全量）
  *   - onSessionLoadedChanged()  主进程推送「已打开会话」集合变化（视图层状态）
@@ -77,6 +78,11 @@ import {
 } from '../sidebarFilesMode.js';
 import { createLoadedSetTracker, type LoadedRefetchTicket } from '../sidebarLoadedSet.js';
 import type { ChangeScope } from '../sidebarDocView.js';
+import type {
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from '../../src/shared/workViewPublish.js';
+import { positionFloatingMenu } from '../../src/shared/floatingMenuPosition.js';
 
 interface ConversationMeta {
   sessionId: string;
@@ -172,6 +178,14 @@ interface SidebarAPI {
   activateWorkspace: (path: string) => void;
   closeWorkspace: (path: string) => void;
   openConversation: (sessionId: string, project?: string) => void;
+  /** 侧栏 ⋯ 菜单查询发布状态；未打开对话时宿主会先在 Core 后台装载会话。 */
+  getWorkViewPublishState: (sessionId: string, project?: string) => Promise<WorkViewPublishState>;
+  /** 侧栏分支名弹框确认后直接发布；不打开聊天视图。 */
+  publishWorkViewBranch: (
+    sessionId: string,
+    project: string | undefined,
+    branch: string,
+  ) => Promise<WorkViewPublishResult>;
   newConversation: () => void;
   deleteConversation: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   closeConversation: (sessionId: string) => void;
@@ -287,6 +301,11 @@ let activeSessionId: string | null = null;
 let workspacesState: WorkspacesState | null = null;
 /** 搜索框内容：按标题过滤当前活动工作目录的对话列表 */
 let searchQuery = '';
+/** 侧栏对话三点悬浮菜单（单例）。 */
+let conversationMenuEl: HTMLElement | null = null;
+let conversationMenuCleanup: (() => void) | null = null;
+/** 当前菜单所属会话：重复点击同一「更多」要收起，而不是重建菜单。 */
+let conversationMenuSessionId: string | null = null;
 /**
  * 活动工作目录代次：每次收到 workspaces-changed 时 +1。
  * 异步拉取（getConversations / getLoadedSessions / getActiveSession）的回包
@@ -444,10 +463,12 @@ function renderEmptyState(): void {
  * 两者语义不同，用同一个图形会让用户以为是同一件事。
  */
 const ICON_ISOLATED = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`;
-const ICON_RENAME = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`;
-const ICON_SMART_NAME = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>`;
-const ICON_DELETE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`;
-const ICON_CLOSE = `<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1" strokeLinecap="round"><path d="M9 3L3 9M3 3L9 9"/></svg>`;
+const ICON_MORE = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>`;
+const ICON_RENAME = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`;
+const ICON_SMART_NAME = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>`;
+const ICON_DELETE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>`;
+const ICON_CLOSE = `<svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"><path d="M9 3L3 9M3 3L9 9"/></svg>`;
+const ICON_PUBLISH = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/><path d="M18 8v8"/><path d="M14.5 12.5 18 16l3.5-3.5"/></svg>`;
 
 /** 清空列表与增量渲染缓存（切到空态 / 工作区引导态时调用） */
 function resetList(): void {
@@ -644,6 +665,14 @@ function render(): void {
     ? `${filtered.length} / ${list.length} 个对话`
     : `${filtered.length} 个对话`;
 
+  // 菜单打开期间列表可能因状态推送重建元素：把「保持按钮组 / 隐藏副标题」
+  // 的类补回去；目标会话已不在列表里时直接收起菜单。
+  if (conversationMenuSessionId) {
+    const menuItem = itemEls.get(conversationMenuSessionId);
+    if (menuItem) menuItem.classList.add('menu-open');
+    else closeConversationMenu();
+  }
+
   // 重建 DOM 后重新应用当前活跃会话高亮
   setActive(activeSessionId);
 
@@ -707,19 +736,15 @@ function itemHtml(
     ? `<input class="rename-input" type="text" value="${escapeHtml(renameValue)}" spellcheck="false" />`
     : `<div class="title">${subTagHtml}${isolatedTagHtml}${escapeHtml(title)}${isNaming ? ' <span class="naming-hint">智能命名中…</span>' : ''}</div>`;
 
-  // 操作按钮（hover 显示，与 webview 版本一致），固定 2 行 2 列：
-  // 重命名 / 智能命名 / 删除 / 关闭。
-  // - 根对话：四个按钮全部可用。
-  // - 子代理（subagent）：只保留「关闭」（关闭其聊天视图、释放资源），
-  //   不提供重命名 / 智能命名 / 删除——子代理历史由父会话管理，避免误删。
-  //   其余 3 格用不可见占位符占住，保证关闭按钮仍在第 2 列第 2 行，
-  //   与根对话的关闭按钮位置完全一致（只是其余 3 个按钮不显示）。
+  // 操作按钮组（hover 显示），保持原 2 行 2 列：
+  // 重命名 / ⋯（智能命名 + 发布 Overlay）/ 删除 / 关闭。
+  // 子代理只保留「关闭」，其余 3 格用占位符保持位置一致。
   const actionsHtml = isRenaming || isConfirming
     ? ''
     : depth === 0
       ? `<div class="item-actions">
          <button class="action-btn" data-action="rename" data-session-id="${c.sessionId}" title="重命名">${ICON_RENAME}</button>
-         <button class="action-btn" data-action="smart-name" data-session-id="${c.sessionId}" title="智能命名" ${isNaming ? 'disabled' : ''}>${isNaming ? '<span class="spinner"></span>' : ICON_SMART_NAME}</button>
+         <button class="action-btn" data-action="menu" data-session-id="${c.sessionId}" title="更多">${ICON_MORE}</button>
          <button class="action-btn danger" data-action="delete" data-session-id="${c.sessionId}" title="删除此对话">${ICON_DELETE}</button>
          <button class="action-btn" data-action="close" data-session-id="${c.sessionId}" title="关闭对话（释放资源）">${ICON_CLOSE}</button>
        </div>`
@@ -915,6 +940,379 @@ function syncOverlaySession(): void {
  * 增量渲染会不断增删 / 替换 .item 元素，逐元素绑定会随重建失效且开销大；
  * 统一在 listEl 上委托，元素怎么重建都不受影响。
  */
+/** 关闭侧栏对话菜单（幂等）。 */
+function closeConversationMenu(): void {
+  conversationMenuCleanup?.();
+  conversationMenuCleanup = null;
+  conversationMenuEl?.remove();
+  conversationMenuEl = null;
+  if (conversationMenuSessionId) {
+    itemEls.get(conversationMenuSessionId)?.classList.remove('menu-open');
+  }
+  conversationMenuSessionId = null;
+}
+
+/** 侧栏发布弹框（单例）。它属于侧栏自己，不依赖聊天视图是否存在。 */
+let publishDialogEl: HTMLElement | null = null;
+let publishDialogCleanup: (() => void) | null = null;
+
+function closePublishDialog(): void {
+  publishDialogCleanup?.();
+  publishDialogCleanup = null;
+  publishDialogEl?.remove();
+  publishDialogEl = null;
+}
+
+function shortCommit(commit: string | null): string {
+  return commit ? commit.slice(0, 8) : '—';
+}
+
+/** 发布失败的稳定原因 → 侧栏文案；未知原因回落到 Core 的 message。 */
+const PUBLISH_REASON_TEXT: Record<string, string> = {
+  'not-a-git-workspace': '当前工作区不是 git 仓库，无法发布。',
+  'unsupported-git-layout': '当前仓库布局不支持发布。',
+  'shallow-repository': '当前仓库是 shallow 仓库，无法发布。',
+  submodule: '当前仓库包含子模块，无法发布。',
+  'detached-head': '真实仓库或 Overlay 视图处于 detached HEAD，无法发布。',
+  'branch-mismatch': '真实仓库分支与 Overlay 视图分支不同名，请先切回同名分支。',
+  'no-commits': 'Overlay 视图还没有提交，无法发布。',
+  'view-unavailable': 'Overlay 视图当前不可用。',
+  busy: '对话正在运行，稍后再发布。',
+  'invalid-branch-name': '分支名不合法，请检查后重试。',
+  'branch-exists': '目标分支已存在，请换一个名称。',
+  'ref-conflict': '目标分支与已有 ref 前缀冲突，请换一个名称。',
+  'object-transfer-failed': '提交对象传输失败，未创建目标分支。',
+  'ref-create-failed': '目标分支创建失败，未创建或移动 ref。',
+};
+
+function describePublishReason(reason: string | null, message: string): string {
+  const known = reason ? PUBLISH_REASON_TEXT[reason] : undefined;
+  return known ?? (message || '发布失败。');
+}
+
+/**
+ * 侧栏内直接发布：状态查询已在菜单打开时完成，这里只收分支名并调 IPC。
+ *
+ * 弹框不打开聊天视图，因此未加载的对话也能发布；发布期间视图仍由 Core 在后台
+ * 按需建立。成功 / 失败都留在弹框里，失败可改名直接重试。
+ */
+function openPublishDialog(entry: ConversationMeta, state: WorkViewPublishState): void {
+  if (state.kind !== 'ready') return;
+  closeConversationMenu();
+  closePublishDialog();
+
+  const layer = document.createElement('div');
+  layer.className = 'publish-dialog-layer';
+  const dialog = document.createElement('div');
+  dialog.className = 'publish-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', '发布 Overlay 到分支');
+  dialog.dataset.publishDialog = '';
+  layer.appendChild(dialog);
+
+  const title = document.createElement('div');
+  title.className = 'publish-dialog-title';
+  title.textContent = '发布 Overlay 到分支';
+  dialog.appendChild(title);
+
+  const meta = document.createElement('div');
+  meta.className = 'publish-dialog-meta';
+  const baseLine = document.createElement('div');
+  baseLine.textContent = `真实仓库：${state.baseBranch ?? '—'} @ ${shortCommit(state.baseCommit)}`;
+  const viewLine = document.createElement('div');
+  viewLine.textContent = `Overlay 视图：${state.viewBranch ?? '—'} @ ${shortCommit(state.viewCommit)}`;
+  meta.append(baseLine, viewLine);
+  dialog.appendChild(meta);
+
+  const note = document.createElement('div');
+  note.className = 'publish-dialog-note';
+  note.textContent = '只同步已提交的 HEAD，不创建提交，也不切换真实工作区的当前分支。';
+  dialog.appendChild(note);
+
+  if (state.uncommittedChanges) {
+    const warning = document.createElement('div');
+    warning.className = 'publish-dialog-warning';
+    warning.textContent = '视图里还有未提交改动；它们不会进入发布分支，仍留在原处。';
+    dialog.appendChild(warning);
+  }
+
+  const label = document.createElement('label');
+  label.className = 'publish-dialog-label';
+  label.textContent = '新分支名';
+  dialog.appendChild(label);
+
+  const input = document.createElement('input');
+  input.className = 'publish-dialog-input';
+  input.dataset.publishBranch = '';
+  input.value = state.suggestedBranch ?? '';
+  input.placeholder = '例如 feature/overlay-change';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  dialog.appendChild(input);
+
+  const status = document.createElement('div');
+  status.className = 'publish-dialog-status';
+  dialog.appendChild(status);
+
+  const error = document.createElement('div');
+  error.className = 'publish-dialog-error';
+  error.dataset.publishError = '';
+  dialog.appendChild(error);
+
+  const success = document.createElement('div');
+  success.className = 'publish-dialog-success';
+  success.dataset.publishSuccess = '';
+  success.hidden = true;
+  dialog.appendChild(success);
+
+  const actions = document.createElement('div');
+  actions.className = 'publish-dialog-actions';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'publish-dialog-btn';
+  cancel.textContent = '取消';
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.className = 'publish-dialog-btn primary';
+  confirm.dataset.publishConfirm = '';
+  confirm.textContent = '发布';
+  actions.append(cancel, confirm);
+  dialog.appendChild(actions);
+
+  let submitting = false;
+  const syncConfirm = (): void => {
+    confirm.disabled = submitting || input.value.trim().length === 0;
+  };
+  syncConfirm();
+
+  input.addEventListener('input', syncConfirm);
+
+  const close = (): void => {
+    if (submitting) return;
+    closePublishDialog();
+  };
+  cancel.onclick = close;
+  layer.addEventListener('mousedown', (event) => {
+    if (event.target === layer) close();
+  });
+
+  const submit = (): void => {
+    const branch = input.value.trim();
+    if (submitting || branch.length === 0) return;
+    submitting = true;
+    input.disabled = true;
+    cancel.disabled = true;
+    error.textContent = '';
+    success.hidden = true;
+    status.textContent = '正在发布…';
+    syncConfirm();
+
+    const done = (result: WorkViewPublishResult): void => {
+      if (publishDialogEl !== layer) return;
+      submitting = false;
+      status.textContent = '';
+      if (result.ok) {
+        input.disabled = true;
+        confirm.remove();
+        cancel.remove();
+        success.hidden = false;
+        success.textContent = `已发布到分支 ${result.branch ?? branch}（${shortCommit(result.commit)}）`;
+        const copy = document.createElement('button');
+        copy.type = 'button';
+        copy.className = 'publish-dialog-btn';
+        copy.textContent = '复制分支名';
+        const closeButton = document.createElement('button');
+        closeButton.type = 'button';
+        closeButton.className = 'publish-dialog-btn primary';
+        closeButton.textContent = '关闭';
+        closeButton.onclick = () => closePublishDialog();
+        copy.onclick = () => {
+          void navigator.clipboard?.writeText(result.branch ?? branch).then(() => {
+            copy.textContent = '已复制';
+          }).catch(() => {
+            copy.textContent = '复制失败';
+          });
+        };
+        actions.append(copy, closeButton);
+        return;
+      }
+
+      input.disabled = false;
+      cancel.disabled = false;
+      error.textContent = describePublishReason(result.reason, result.message);
+      syncConfirm();
+      input.focus();
+      input.select();
+    };
+
+    const api = window.sidebarAPI;
+    if (!api) {
+      done({
+        ok: false,
+        reason: 'error',
+        message: '侧栏通信不可用，请重新打开侧栏。',
+        branch: null,
+        commit: null,
+      });
+      return;
+    }
+    api.publishWorkViewBranch(entry.sessionId, entry.project, branch)
+      .then(done)
+      .catch((reason: unknown) => {
+        done({
+          ok: false,
+          reason: 'error',
+          message: reason instanceof Error ? reason.message : String(reason),
+          branch: null,
+          commit: null,
+        });
+      });
+  };
+
+  confirm.onclick = submit;
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') submit();
+  });
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKeyDown);
+  publishDialogCleanup = () => document.removeEventListener('keydown', onKeyDown);
+  publishDialogEl = layer;
+  document.body.appendChild(layer);
+  input.focus();
+  input.select();
+}
+
+/**
+ * 对话项右上角 ⋯ 悬浮菜单：位置贴着触发按钮，与 webview 对话列表共用
+ * `positionFloatingMenu()`。
+ *
+ * 只把「智能命名」从按钮组收编进来，并新增「发布Overlay到分支...」；
+ * 重命名 / 删除 / 关闭仍留在原来的按钮位置。发布项不可用时置灰，
+ * 原因放在外层 `title` 的 hint 里。菜单展开期间按钮组保持显示、副标题隐藏；
+ * 再次点击同一个「更多」由调用方收起菜单。
+ */
+function showConversationMenu(entry: ConversationMeta, anchor: HTMLElement): void {
+  closeConversationMenu();
+  const menu = document.createElement('div');
+  menu.className = 'conversation-menu';
+  const anchorRect = anchor.getBoundingClientRect();
+  anchor.closest<HTMLElement>('.item')?.classList.add('menu-open');
+  conversationMenuSessionId = entry.sessionId;
+
+  const appendItem = (
+    icon: string,
+    label: string,
+    onClick: () => void,
+    hint?: string,
+    enabled = true,
+  ): HTMLButtonElement => {
+    const row = document.createElement('span');
+    row.className = 'conversation-menu-hint';
+    if (hint) row.title = hint;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'conversation-menu-item';
+    const iconEl = document.createElement('span');
+    iconEl.className = 'conversation-menu-icon';
+    iconEl.innerHTML = icon;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'conversation-menu-label';
+    labelEl.textContent = label;
+    button.append(iconEl, labelEl);
+    button.disabled = !enabled;
+    button.onclick = () => {
+      if (button.disabled) return;
+      closeConversationMenu();
+      onClick();
+    };
+    row.appendChild(button);
+    menu.appendChild(row);
+    return button;
+  };
+
+  const naming = namingSessions.has(entry.sessionId);
+  appendItem(
+    ICON_SMART_NAME,
+    naming ? '智能命名中…' : '智能命名',
+    () => smartName(entry.sessionId),
+    undefined,
+    !naming,
+  );
+
+  const publishUnsupported = entry.storage !== 'isolated';
+  let readyState: WorkViewPublishState | null = null;
+  const publishButton = appendItem(
+    ICON_PUBLISH,
+    '发布Overlay到分支...',
+    () => {
+      if (readyState) openPublishDialog(entry, readyState);
+    },
+    publishUnsupported ? '当前对话不是 Overlay 对话，无法发布。' : '正在检查发布状态…',
+    false,
+  );
+  if (!publishUnsupported) {
+    window.sidebarAPI?.getWorkViewPublishState(entry.sessionId, entry.project).then((state: WorkViewPublishState) => {
+      if (conversationMenuEl !== menu) return;
+      const row = publishButton.parentElement;
+      if (state.kind === 'ready') {
+        readyState = state;
+        publishButton.disabled = false;
+        if (row) row.title = '';
+      } else {
+        publishButton.disabled = true;
+        if (row) row.title = state.message || '暂不可发布';
+      }
+    }).catch((error: unknown) => {
+      if (conversationMenuEl !== menu) return;
+      console.error('[sidebar] publish state failed:', error);
+      const row = publishButton.parentElement;
+      if (row) row.title = '会话所属工作区未连接，请先打开该工作区。';
+    });
+  }
+
+  document.body.appendChild(menu);
+  conversationMenuEl = menu;
+  // 与 webview 对话列表共用同一份定位：右缘贴住触发按钮，向下留 2px；
+  // 底部放不下时翻到按钮上方。
+  const menuRect = menu.getBoundingClientRect();
+  const position = positionFloatingMenu(
+    anchorRect,
+    menuRect,
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+  menu.style.left = `${position.left}px`;
+  menu.style.top = `${position.top}px`;
+
+  const onMouseDown = (event: MouseEvent): void => {
+    const target = event.target as Node;
+    if (menu.contains(target)) return;
+    // 同一个触发按钮交给 click 处理：菜单已开时再次点击要收起，不能先被
+    // 外部点击关掉、再在 click 里重建一次。按 sessionId 查当前 DOM，列表重建
+    // 替换过按钮元素也能识别。
+    const trigger = (target as HTMLElement).closest<HTMLElement>('[data-action="menu"]');
+    if (trigger?.dataset.sessionId === conversationMenuSessionId) return;
+    closeConversationMenu();
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') closeConversationMenu();
+  };
+  const onClose = (): void => closeConversationMenu();
+  document.addEventListener('mousedown', onMouseDown);
+  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('blur', onClose);
+  window.addEventListener('resize', onClose);
+  conversationMenuCleanup = () => {
+    document.removeEventListener('mousedown', onMouseDown);
+    document.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('blur', onClose);
+    window.removeEventListener('resize', onClose);
+  };
+}
+
 function bindListEvents(): void {
   listEl.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
@@ -925,7 +1323,15 @@ function bindListEvents(): void {
       e.stopPropagation();
       const { action, sessionId } = actionEl.dataset;
       if (!action || !sessionId) return;
-      if (action === 'rename') startRename(sessionId);
+      if (action === 'menu') {
+        const entry = conversations?.find((c) => c.sessionId === sessionId);
+        if (!entry) return;
+        if (conversationMenuEl && conversationMenuSessionId === sessionId) {
+          closeConversationMenu();
+        } else {
+          showConversationMenu(entry, actionEl);
+        }
+      } else if (action === 'rename') startRename(sessionId);
       else if (action === 'smart-name') smartName(sessionId);
       else if (action === 'delete') armDelete(sessionId);
       else if (action === 'close') closeConversation(sessionId);
@@ -947,6 +1353,8 @@ function bindListEvents(): void {
     window.sidebarAPI?.openConversation(sessionId, project);
     setActive(sessionId);
   });
+
+  listEl.addEventListener('scroll', () => closeConversationMenu(), { passive: true });
 
   // 重命名输入框：回车提交 / Esc 取消
   listEl.addEventListener('keydown', (e) => {

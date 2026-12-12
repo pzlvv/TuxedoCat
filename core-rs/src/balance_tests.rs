@@ -167,6 +167,7 @@ fn active_provider_is_ignored() {
 
 #[test]
 fn balance_url_is_the_official_endpoint() {
+    let _url = crate::balance::test_base_url_guard(None);
     assert_eq!(balance_url(), "https://api.deepseek.com/user/balance");
 }
 
@@ -193,10 +194,9 @@ fn fetch_balance_parses_a_served_response() {
          {\"balance_infos\":[{\"total_balance\":\"12.34\",\"currency\":\"CNY\"}],\
          \"is_available\":true,\"is_unlimited\":false}",
     );
-    set_base_url_for_test(Some(&base));
+    let _url = crate::balance::test_base_url_guard(Some(&base));
 
     let balance = fetch_balance().expect("合法响应应解析出余额");
-    set_base_url_for_test(None);
     assert_eq!(balance["totalBalance"], json!(12.34));
     assert_eq!(balance["currency"], json!("CNY"));
     assert_eq!(balance["isUnlimited"], json!(false));
@@ -216,9 +216,8 @@ fn fetch_balance_returns_none_when_the_server_fails() {
     // 非 2xx：按失败处理（宿主清空旧余额）
     let base =
         serve_once("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    set_base_url_for_test(Some(&base));
+    let _url = crate::balance::test_base_url_guard(Some(&base));
     assert!(fetch_balance().is_none());
-    set_base_url_for_test(None);
 }
 
 /// 起一个只应答一次的 HTTP 假服务器，返回其 base url。

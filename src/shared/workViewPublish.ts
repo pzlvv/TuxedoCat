@@ -11,7 +11,6 @@
 export type WorkViewPublishReason =
   | 'not-a-git-workspace'
   | 'unsupported-git-layout'
-  | 'lfs'
   | 'shallow-repository'
   | 'submodule'
   | 'detached-head'

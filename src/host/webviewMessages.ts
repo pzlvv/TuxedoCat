@@ -275,6 +275,11 @@ export type HostToWebviewMessage = {
     updatedAt: number;
     messageCount: number;
     parentSessionId?: string;
+    /**
+     * 文件存储归属（specs/045 FR-001）：对话列表据此显示 Overlay 标记，也是发布项
+     * 是否可用的本地判据。缺失即存量 `workspace` 口径。
+     */
+    storage?: 'workspace' | 'isolated';
   }>;
 } | {
   /**

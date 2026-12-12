@@ -8,14 +8,15 @@ import type {
 import { postMessage } from './webviewEnv';
 
 /**
- * Overlay 分支发布入口（specs/065 FR-005）。
+ * Overlay 分支发布菜单 / 弹框（`docs/core/overlay-publish.md` 第 5 节）。
  *
- * 入口只负责「用户动作 → webview 消息」与「Core 事实 → 菜单 / 弹框」：
- * - 右键按钮：清掉上一次状态后向宿主索取最新状态；
+ * 组件本身不渲染触发器：App 把整个对话的 contextmenu 转成 `open(x, y)`（只在
+ * `isolated` 顶层对话启用），入口因此不依赖会话头部按钮。
+ *
+ * 只负责「用户动作 → webview 消息」与「Core 事实 → 菜单 / 弹框」：
+ * - 右键会话：清掉上一次状态后向宿主索取最新状态；
  * - 菜单 ready 才打开分支名弹框；blocked 只显示原因，发布项禁用；
  * - 发布结果（成功 / 失败）由宿主推回，本组件不计算 git 事实。
- *
- * 按钮只在 `isolated` 顶层对话显示（App 侧判据），子代理会话没有入口。
  */
 interface OverlayPublishProps {
   sessionId: string;
@@ -24,6 +25,14 @@ interface OverlayPublishProps {
   result: WorkViewPublishResult | null;
   /** 重新检查前清掉旧状态 / 旧结果，避免菜单把上一次的 blocked 当成当前事实。 */
   onReset: () => void;
+  /** 非 Overlay 对话的本地禁用原因；`null` = 继续向 Core 请求状态。 */
+  publishDisabledReason: string | null;
+}
+
+/** 会话区域的右键入口：由 App 把整个对话的 contextmenu 转成菜单打开请求。 */
+export interface OverlayPublishHandle {
+  /** `autoOpenDialog`：对话列表 ⋯ 菜单点发布时跳过菜单，状态 ready 后直接开分支名弹框。 */
+  open: (x: number, y: number, autoOpenDialog?: boolean) => void;
 }
 
 interface MenuPosition {
@@ -49,15 +58,16 @@ function describeReason(
 }
 
 const MENU_WIDTH = 280;
-const MENU_HEIGHT = 170;
+const MENU_HEIGHT = 48;
 
-export const OverlayPublish: React.FC<OverlayPublishProps> = ({
+export const OverlayPublish = React.forwardRef<OverlayPublishHandle, OverlayPublishProps>(function OverlayPublish({
   sessionId,
   colors,
   state,
   result,
   onReset,
-}) => {
+  publishDisabledReason,
+}, ref) {
   const [menu, setMenu] = React.useState<MenuPosition | null>(null);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [branch, setBranch] = React.useState('');
@@ -65,6 +75,7 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
   const [error, setError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const menuRef = React.useRef<HTMLDivElement | null>(null);
+  const autoDialogRef = React.useRef(false);
 
   // 菜单外点 / Esc / 窗口尺寸变化 / 失焦关闭（与既有 rewind 菜单同一口径）。
   React.useEffect(() => {
@@ -101,27 +112,45 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
     }
   }, [result]);
 
-  const openMenu = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    event.preventDefault();
-    event.stopPropagation();
+  const open = React.useCallback((
+    clientX: number,
+    clientY: number,
+    autoOpenDialog = false,
+  ): void => {
     // 清旧状态：菜单先显示「检查中」，不让上一次的 blocked 冒充当前事实。
     onReset();
     setError(null);
     setSubmitting(false);
     setDialogOpen(false);
-    const x = Math.max(4, Math.min(event.clientX, window.innerWidth - MENU_WIDTH - 4));
-    const y = Math.max(4, Math.min(event.clientY, window.innerHeight - MENU_HEIGHT - 4));
+    autoDialogRef.current = autoOpenDialog;
+    const x = Math.max(4, Math.min(clientX, window.innerWidth - MENU_WIDTH - 4));
+    const y = Math.max(4, Math.min(clientY, window.innerHeight - MENU_HEIGHT - 4));
     setMenu({ x, y });
-    postMessage({ type: 'requestWorkViewPublishState', sessionId });
-  };
+    if (publishDisabledReason === null) {
+      postMessage({ type: 'requestWorkViewPublishState', sessionId });
+    }
+  }, [onReset, publishDisabledReason, sessionId]);
 
-  const openDialog = (): void => {
-    if (!state || state.kind !== 'ready') return;
+  const openDialogFor = React.useCallback((nextState: WorkViewPublishState): void => {
+    if (publishDisabledReason !== null || nextState.kind !== 'ready') return;
     setMenu(null);
     setError(null);
     setSubmitting(false);
-    setBranch(state.suggestedBranch ?? '');
+    setBranch(nextState.suggestedBranch ?? '');
     setDialogOpen(true);
+  }, [publishDisabledReason]);
+
+  React.useImperativeHandle(ref, () => ({ open }), [open]);
+
+  // ⋯ 菜单点「发布Overlay到分支...」时直接进分支名弹框：状态请求回来后 ready 即打开。
+  React.useEffect(() => {
+    if (!state || !autoDialogRef.current) return;
+    autoDialogRef.current = false;
+    if (state.kind === 'ready') openDialogFor(state);
+  }, [state, openDialogFor]);
+
+  const openDialog = (): void => {
+    if (state) openDialogFor(state);
   };
 
   const closeDialog = (): void => {
@@ -145,22 +174,17 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
     void navigator.clipboard?.writeText(result.branch).then(() => setCopied(true)).catch(() => {});
   };
 
-  const ready = state?.kind === 'ready';
-  const stateLoading = state === null;
+  const ready = publishDisabledReason === null && state?.kind === 'ready';
+  const stateLoading = publishDisabledReason === null && state === null;
   const resultReady = result?.ok === true;
-  const buttonStyle: React.CSSProperties = {
-    width: 24,
-    height: 24,
-    border: 'none',
-    background: 'transparent',
-    color: colors.textSystem,
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 4,
-    flexShrink: 0,
-  };
+  // 菜单只保留一个发布项：不可发布时置灰，原因放在悬停提示里，不铺成正文。
+  const publishHint = publishDisabledReason
+    ?? (ready
+      ? undefined
+      : stateLoading
+        ? t('overlayPublish.menuChecking')
+        : describeReason(state?.reason ?? null, state?.message ?? ''));
+  const publishLabel = stateLoading ? t('overlayPublish.menuChecking') : t('overlayPublish.menuReady');
   const menuButtonStyle = (enabled: boolean): React.CSSProperties => ({
     display: 'block',
     width: '100%',
@@ -194,24 +218,6 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
 
   return (
     <>
-      <button
-        type="button"
-        data-overlay-publish-button
-        aria-label={t('overlayPublish.button')}
-        title={t('overlayPublish.buttonTooltip')}
-        onContextMenu={openMenu}
-        onClick={(event) => event.preventDefault()}
-        style={buttonStyle}
-      >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d="M4.5 2.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm0 3v5m0 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm7-4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Zm0 3v1c0 1.1-.9 2-2 2h-1"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-        </svg>
-      </button>
       {menu ? (
         <div
           ref={menuRef}
@@ -231,23 +237,20 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
             boxShadow: '0 4px 16px rgba(0, 0, 0, 0.3)',
           }}
           onMouseDown={(event) => event.stopPropagation()}
+          onContextMenu={(event) => event.stopPropagation()}
         >
-          <div style={{ padding: '6px 12px 4px', color: colors.textSystem, fontSize: 11 }}>
-            {stateLoading
-              ? t('overlayPublish.menuChecking')
-              : state?.kind === 'blocked'
-                ? describeReason(state.reason, state.message)
-                : `${state?.baseBranch ?? '—'} → ${state?.viewBranch ?? '—'}`}
-          </div>
-          <button
-            type="button"
-            data-overlay-publish-action="publish"
-            disabled={!ready}
-            onClick={openDialog}
-            style={menuButtonStyle(ready)}
-          >
-            {ready ? t('overlayPublish.menuReady') : t('overlayPublish.menuBlocked')}
-          </button>
+          <span data-overlay-publish-hint title={publishHint} style={{ display: 'block' }}>
+            <button
+              type="button"
+              data-overlay-publish-action="publish"
+              disabled={!ready}
+              title={publishHint}
+              onClick={openDialog}
+              style={menuButtonStyle(ready)}
+            >
+              {publishLabel}
+            </button>
+          </span>
         </div>
       ) : null}
       {dialogOpen && state ? (
@@ -262,6 +265,7 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
             alignItems: 'center',
             justifyContent: 'center',
           }}
+          onContextMenu={(event) => event.stopPropagation()}
         >
           <div
             style={{
@@ -385,4 +389,4 @@ export const OverlayPublish: React.FC<OverlayPublishProps> = ({
       ) : null}
     </>
   );
-};
+});

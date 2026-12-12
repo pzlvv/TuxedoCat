@@ -57,6 +57,12 @@ export const zhDict: Record<string, string> = {
   'conversationTree.namingInProgress': '智能命名中...',
   'conversationTree.messageCount': '{count} 条消息',
   'conversationTree.deleteConversation': '删除此对话',
+  'conversationTree.more': '更多',
+  'conversationTree.publishOverlay': '发布Overlay到分支...',
+  'conversationTree.publishNotOverlay': '当前对话不是 Overlay 对话，无法发布。',
+  'conversationTree.publishRunning': '对话正在运行，发布暂不可用。',
+  'conversationTree.publishSwitchFirst': '先切换到该对话再发布。',
+  'conversationTree.overlayBadge': 'Overlay 对话（改动只留在这个对话，磁盘不变）',
 
   /* ── LLMConfigPanel.tsx ──────────────────────────────────── */
   'llmConfig.title': '设置',
@@ -445,11 +451,8 @@ export const zhDict: Record<string, string> = {
   'notice.session.lockedChange': '该对话正被另一个窗口使用（pid {pid}），变更被拒绝。',
 
   /* ── Overlay 分支发布（specs/065）──────────────────────────── */
-  'overlayPublish.button': '发布 Overlay 分支',
-  'overlayPublish.buttonTooltip': '右键发布 Overlay 分支',
   'overlayPublish.menuChecking': '正在检查发布状态…',
   'overlayPublish.menuReady': '发布到分支…',
-  'overlayPublish.menuBlocked': '暂不可发布',
   'overlayPublish.dialogTitle': '发布 Overlay 分支',
   'overlayPublish.base': 'base 分支',
   'overlayPublish.view': '视图分支',
@@ -465,9 +468,9 @@ export const zhDict: Record<string, string> = {
   'overlayPublish.copy': '复制分支名',
   'overlayPublish.copied': '已复制',
   'overlayPublish.close': '关闭',
+  'overlayPublish.reason.not-overlay': '当前对话不是 Overlay 对话，无法发布。',
   'overlayPublish.reason.not-a-git-workspace': '工作区不在 git 仓库内，无法发布。',
   'overlayPublish.reason.unsupported-git-layout': '当前仓库形态（worktree / submodule / bare）暂不支持发布。',
-  'overlayPublish.reason.lfs': '工作区使用 Git LFS，bundle 不会携带 LFS 对象，暂不支持发布。',
   'overlayPublish.reason.shallow-repository': '浅克隆仓库暂不支持发布。',
   'overlayPublish.reason.submodule': '工作区包含子模块，暂不支持发布。',
   'overlayPublish.reason.detached-head': 'base 或视图当前 HEAD 不在分支上。',

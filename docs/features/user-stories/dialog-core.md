@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-12-04
+last_reviewed: 2026-12-12
 ---
 
 # 用户故事分册：对话与输入
@@ -380,9 +380,15 @@ last_reviewed: 2026-12-04
 
 验收标准：
 
-1. 发布入口是共享 webview 会话头部的按钮，只在 `isolated` 顶层对话显示；`workspace` 对话与
-   本地子代理对话不显示。右键按钮弹出 webview 内菜单；Electron 多视图与 VS Code 单视图呈现
-   同一套菜单与弹框，不走宿主原生菜单。
+1. 发布入口是对话项右上角的 ⋯ 悬浮菜单：该菜单只收编「智能命名」并新增「发布Overlay到分支...」，
+   重命名 / 删除 / 关闭保留原按钮位置。发布项只在 `isolated` 顶层对话可用；`workspace` 对话的
+   发布项置灰并由 hint 说明非 Overlay，子代理对话不提供 ⋯ 菜单。会话内容区右键仍可直接打开发布
+   菜单（快捷入口）。Electron 原生侧栏在侧栏内完成状态查询与分支名弹框，不打开 / 切换聊天视图；
+   webview 对话列表、Electron 多视图与 VS Code 单视图呈现同一套菜单与弹框，不走宿主原生菜单。
+   `isolated` 对话在原生侧栏与 webview 对话列表的标题前都显示三层堆叠的 Overlay 标记，用于区分
+   「改动只留在本对话」与直接改磁盘。Electron 原生侧栏与 webview 对话列表的 ⋯ 菜单都紧贴
+   更多按钮展开；菜单打开后鼠标离开对话行仍保持按钮组与菜单显示，时间 / 消息数隐藏；再次点
+   同一个更多会收起菜单，点击外部或按 Esc 也会关闭。
 2. 一致性判据只有 base 与视图当前分支同名；任一侧 detached 返回 `detached-head`，不同名返回
    `branch-mismatch`，视图 HEAD 无提交返回 `no-commits`。tip 前进、落后、分叉都不阻塞，也不自动
    rebase / merge；发布不修改 base 分支。
@@ -394,6 +400,7 @@ last_reviewed: 2026-12-04
    仍留在原地。
 5. 同名再次发布返回 `branch-exists`；下一次发布需要新的分支名。发布不记录「上次发布的分支」，
    分支直接在真实仓库里用 git 查看。
-6. 非 git、`.git` 文件（worktree / submodule）、bare、shallow、LFS、子模块、owner 组忙、视图
-   不可用时返回对应 blocked reason，不创建分支；对象传输 / ref 创建失败时目标 ref 不存在，
-   错误在弹框内可见。远端 Core 的分支建在 Core 所在机器。
+6. 非 git、`.git` 文件（worktree / submodule）、bare、shallow、子模块、owner 组忙、视图不可用时
+   返回对应 blocked reason，不创建分支；使用 Git LFS 不阻塞，发布时补齐真实仓库缺失的 LFS
+   对象。对象传输 / ref 创建失败时目标 ref 不存在，错误在弹框内可见。远端 Core 的分支建在
+   Core 所在机器。

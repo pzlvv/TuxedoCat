@@ -1,6 +1,6 @@
 ---
 owner: pzlvv
-last_reviewed: 2026-12-02
+last_reviewed: 2026-12-12
 ---
 
 # 规格：Overlay 分支发布（publish）
@@ -21,7 +21,7 @@ base 前进、落后、分叉——不由 publish 判断，也不自动 rebase /
 | 视图 refs / index / 工作树 | 不变 | 不变 |
 | 真实仓库当前分支 / index / 工作树 | 不变 | 不变 |
 | 真实仓库 refs | 目标分支不存在 | 只多一个 `refs/heads/<name>` |
-| 真实仓库对象 | 不含视图新增提交 | 含视图提交（bundle 解包） |
+| 真实仓库对象 | 不含视图新增提交 | 含视图提交（bundle 解包）与缺失的 LFS 对象 |
 
 publish 与 git commit 是两个动作：需要发布的内容先在视图里 `git commit`；publish 没有提交信息
 输入，也不跑 hooks / 签名。目标分支不会被 checkout，也不会推送远端。
@@ -64,31 +64,41 @@ HEAD，未提交改动（含 ignored）留在原地」。发布不写视图的 H
 1. 视图里 `git bundle create <git-scratch>/publish-<id>.bundle <view-ref> --not <base-tip>`；
    base tip 不在视图对象库里时生成完整 bundle（真实仓库已有公共历史，解包会去重）。
 2. 真实仓库里 `git bundle unbundle <bundle>`：只写对象，不创建 / 移动任何 ref。
-3. `git update-ref --stdin` 的 `create refs/heads/<name> <view-head>` 原子创建目标分支。
-4. 校验目标 ref 指向视图 HEAD，清理 bundle。
+3. 把视图 `.git/lfs/objects` 里存在、真实仓库缺失的 LFS 对象按 OID 目录复制过去；
+   没有 LFS 对象时是空操作。
+4. `git update-ref --stdin` 的 `create refs/heads/<name> <view-head>` 原子创建目标分支。
+5. 校验目标 ref 指向视图 HEAD，清理 bundle。
 
 对象传输与 ref 创建分离：传输失败发生在 ref 创建之前，目标 ref 不存在（对象可能残留，无害）；
 原子创建失败时目标 ref 不存在或保持原值。bundle 写在视图外的 `git-scratch`，不进 upper。
 
 ## 5. 入口与两种宿主
 
-publish 入口是共享 webview 会话头部的按钮，只在 `isolated` 的顶层对话显示；`workspace` 对话与
-本地子代理对话不显示。左键不触发发布；右键按钮弹出 webview 内自绘菜单：
+publish 入口是对话项右上角的 **⋯ 悬浮菜单**；Electron 原生侧栏与 webview 对话列表同一形态。
+该菜单只收编「智能命名」并新增「发布Overlay到分支...」；重命名 / 删除 / 关闭仍留在原来的
+按钮位置。`workspace` 对话的 ⋯ 菜单里发布项置灰（hint 说明非 Overlay）；子代理行不提供 ⋯
+菜单，只有关闭。会话内容区右键仍可直接打开发布菜单（既有快捷路径），已有局部右键菜单（如
+消息时间线状态点的回退菜单）先处理时不抢占：
 
-- 菜单打开时经 `UiRequest.workViewPublishStateRequested` 取最新状态；请求未回时显示检查中；
-- ready 显示「发布到分支…」，点击打开分支名弹框；
-- blocked 显示原因，发布项禁用，不打开弹框；
+- 发布项只有一条，不在菜单正文里铺 branch / commit 或原因；
+- Electron 原生侧栏查询未打开对话的状态时，宿主先登记会话工作区并让 Core 从磁盘后台装载
+  会话（不创建聊天视图）；点击发布时在侧栏内直接显示分支名弹框并调用 Core，不打开 / 切换
+  聊天视图，因此未加载的对话也能发布；
+- 发布项打开时经 `UiRequest.workViewPublishStateRequested` 取最新状态；请求未回时显示检查中并置灰；
+- ready 可点击，打开分支名弹框；
+- blocked 置灰，鼠标悬停的 hint（`title`）显示原因，不打开弹框；
 - 菜单在外部点击 / Esc / 窗口尺寸变化 / 失焦时关闭。
 
 弹框展示 base / 视图两支的 branch + commit、未提交改动的警告，以及「tip 差异由 base 对话合并 /
 解冲突」的说明。确认后经 `UiRequest.workViewPublishRequested` 发布；成功显示新分支名与复制入口，
 失败在弹框内显示原因并保持打开，方便改名重试。
 
-Electron 多视图与 VS Code 单视图呈现同一套按钮 / 菜单 / 弹框：webview 消息
-`requestWorkViewPublishState` / `publishWorkViewBranch` 经共享 `WebviewMessageHandler` 翻译成
-Core 的 `UiRequest`，结果分别以 `setWorkViewPublishState` / `setWorkViewPublishResult` 推回
-来源会话。宿主不计算 git 事实，也不缓存状态。远端 Core 的发布在 Core 所在机器执行，宿主只渲染
-结果。
+Electron 原生侧栏的弹框经 `sidebar:work-view-publish` IPC 直接转成 Core 的
+`UiRequest.workViewPublishRequested`，不经过聊天 webview；Electron 多视图与 VS Code 单视图
+仍呈现 webview 版的 ⋯ 悬浮菜单 / 弹框，webview 消息 `requestWorkViewPublishState` /
+`publishWorkViewBranch` 经共享 `WebviewMessageHandler` 翻译成同一组 `UiRequest`，结果分别以
+`setWorkViewPublishState` / `setWorkViewPublishResult` 推回来源会话。宿主不计算 git 事实，
+也不缓存状态。远端 Core 的发布在 Core 所在机器执行，宿主只渲染结果。
 
 ## 6. 支持边界
 
@@ -96,7 +106,7 @@ Core 的 `UiRequest`，结果分别以 `setWorkViewPublishState` / `setWorkViewP
 | --- | --- |
 | 非 git 工作区 | blocked `not-a-git-workspace`；无发布出口 |
 | `.git` 是文件（worktree / submodule）/ bare | blocked `unsupported-git-layout` |
-| 使用 Git LFS | blocked `lfs`；bundle 不带 LFS 对象 |
+| 使用 Git LFS | 允许；bundle 解包后补齐真实仓库缺失的 LFS 对象 |
 | shallow 仓库 | blocked `shallow-repository` |
 | 工作区包含子模块 | blocked `submodule` |
 | base / 视图 HEAD detached | blocked `detached-head` |

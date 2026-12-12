@@ -11,7 +11,7 @@ import { createSessionState, SessionStatesStore } from './sessionState';
 
 import UserChoiceOverlay from './UserChoiceOverlay';
 import LLMConfigPanel from './LLMConfigPanel';
-import { OverlayPublish } from './OverlayPublish';
+import { OverlayPublish, type OverlayPublishHandle } from './OverlayPublish';
 import { RewindConfirmDialog } from './components/RewindConfirmDialog';
 import { MountProxyDialog, type MountProxyDeployState } from './components/MountProxyDialog';
 import { rewindPreview as computeRewindPreview } from './rewindTimeline';
@@ -143,6 +143,7 @@ const App = () => {
   /** 发布状态 / 结果都由 Core 经宿主推来；webview 不计算 git 事实、不缓存。 */
   const [publishState, setPublishState] = useState<WorkViewPublishState | null>(null);
   const [publishResult, setPublishResult] = useState<WorkViewPublishResult | null>(null);
+  const publishRef = useRef<OverlayPublishHandle | null>(null);
   const [hasActiveQuery, setHasActiveQuery] = useState(false);
   const [contextLength, setContextLength] = useState<number>(0);
   const [maxContextTokens, setMaxContextTokens] = useState<number | null>(null);
@@ -723,7 +724,7 @@ const App = () => {
     showThinkingAnimation, animationMode, messages,
     setCurrentFile, setSelectedLines, setFileHidden, setConversations,
     setConversationsLoading, setConversationDropdownOpen, setConversationTitle,
-    setCurrentSessionId, setParentSessionId, setCreator, setSubAgentRole, setHasActiveQuery, setContextLength,
+    setCurrentSessionId, setParentSessionId, setConversationStorage, setCreator, setSubAgentRole, setHasActiveQuery, setContextLength,
     setMaxContextTokens, setAgentMode, setThinkingMode,
     setModelRef, setWebSearch, setHasCompactArchive, setCompactArchiveView, setCompactExpandDepth,
     setQueuedMessage,
@@ -1362,6 +1363,33 @@ const App = () => {
     );
   }
 
+  /**
+   * 发布入口跟随 Overlay 对话本身（`docs/core/overlay-publish.md` 第 5 节）：整个 webview 会话区域
+   * 右键都打开同一套 publish 菜单，不再在会话头部渲染独立分支按钮。
+   *
+   * `defaultPrevented` 让位给既有局部右键菜单（例如消息时间线状态点的回退菜单）。
+   */
+  // 顶层对话都可右键（运行中也一样）；是否 Overlay 由菜单项自己置灰并给 hint。
+  const publishEntryEnabled = currentSessionId !== null && !parentSessionId;
+  const handleConversationContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!publishEntryEnabled || event.defaultPrevented) return;
+    const overlayPublish = publishRef.current;
+    if (!overlayPublish) return;
+    event.preventDefault();
+    overlayPublish.open(event.clientX, event.clientY);
+  };
+
+  /** 浮窗 / VS Code 的对话列表在 webview 内且 portal 到 body：单独接当前对话的右键。 */
+  const handleConversationListContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!publishEntryEnabled) return;
+    const item = (event.target as HTMLElement).closest<HTMLElement>('[data-session-id]');
+    if (!item || item.dataset.sessionId !== currentSessionIdRef.current) return;
+    const overlayPublish = publishRef.current;
+    if (!overlayPublish) return;
+    event.preventDefault();
+    overlayPublish.open(event.clientX, event.clientY);
+  };
+
   return (
     <>
       <style>{`
@@ -1392,6 +1420,8 @@ const App = () => {
       <div
         key={`locale-${localeVersion}`}
         className={`app-viewport w-full flex flex-col overflow-hidden ${theme}`}
+        data-overlay-publish-enabled={publishEntryEnabled ? 'true' : 'false'}
+        onContextMenu={handleConversationContextMenu}
         style={{
           backgroundColor: 'transparent',
           color: colors.textPrimary,
@@ -1445,18 +1475,6 @@ const App = () => {
             <h1 className="ui-fs-13 font-semibold truncate" style={{ color: colors.textPrimary }}>{conversationTitle}</h1>
           </div>
           <div className="flex items-center gap-2">
-            {conversationStorage === 'isolated' && currentSessionId && !parentSessionId ? (
-              <OverlayPublish
-                sessionId={currentSessionId}
-                colors={colors}
-                state={publishState}
-                result={publishResult}
-                onReset={() => {
-                  setPublishState(null);
-                  setPublishResult(null);
-                }}
-              />
-            ) : null}
             {rendersConversationListInWebview(hostInfo) && (
             <Dropdown
               open={conversationDropdownOpen}
@@ -1485,6 +1503,7 @@ const App = () => {
                 return (
                 <div
                   className="conversation-dropdown"
+                  onContextMenu={handleConversationListContextMenu}
                   onScroll={handleConversationScroll}
                   style={{
                     width: '400px',
@@ -1564,6 +1583,10 @@ const App = () => {
                               sessionId: item.sessionId,
                               title: item.title,
                             });
+                          }}
+                          onPublishOverlay={(sessionId, x, y) => {
+                            if (sessionId !== currentSessionIdRef.current) return;
+                            publishRef.current?.open(x, y, true);
                           }}
                           colors={colors}
                           formatRelativeTime={formatRelativeTime}
@@ -1833,6 +1856,24 @@ onClick={handleNewConversation}
             onApply={handleApplyDefaults}
           />
         )}
+        {publishEntryEnabled && currentSessionId ? (
+          <OverlayPublish
+            ref={publishRef}
+            sessionId={currentSessionId}
+            colors={colors}
+            state={publishState}
+            result={publishResult}
+            publishDisabledReason={
+              conversationStorage === 'isolated'
+                ? null
+                : t('overlayPublish.reason.not-overlay')
+            }
+            onReset={() => {
+              setPublishState(null);
+              setPublishResult(null);
+            }}
+          />
+        ) : null}
         {settingsPanel}
         <NoticeToast notices={notices} colors={colors} onDismiss={dismissNotice} />
       </div>

@@ -61,6 +61,8 @@ export interface UseAppHandlersProps {
   setConversationTitle: (v: string) => void;
   setCurrentSessionId: (v: string | null) => void;
   setParentSessionId: (v: string | null) => void;
+  /** 会话归属投影（`docs/core/overlay-publish.md` 第 5 节）：受理首条消息时与 wire.storage 同步。 */
+  setConversationStorage: (v: 'workspace' | 'isolated') => void;
   /** 会话创建者（specs/025 FR-002）：返回按钮按它跨工作区跳发起方或跳本地父会话 */
   setCreator: (v: SessionCreator | null) => void;
   /** 当前会话的子代理角色（conversationLoaded.metadata.role，specs/020 FR-005）；普通会话为 null */
@@ -410,6 +412,9 @@ export function useAppHandlers(props: UseAppHandlersProps): UseAppHandlersReturn
       props.setCurrentSessionIdRef(sessionId);
       props.setCurrentSessionId(sessionId);
     }
+    // 归属以**实际受理**的提交为准：新建 Overlay 对话没有第二次 conversationLoaded，
+    // 不同步这一格，发布入口要等重新打开对话才会出现（`docs/core/overlay-publish.md` 第 5 节）。
+    props.setConversationStorage(wire.storage);
     // 新对话使用 settings.json 中的默认值（一次性设置，避免跳变）；
     // 未就绪时保留当前值，不写入兜底默认。
     if (!props.sessionStates.get(sessionId)) {
