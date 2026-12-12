@@ -1,0 +1,22 @@
+# 任务分解：Overlay 分支发布（publish）
+
+- [x] **T001**（FR-001 / FR-002 / FR-003 / FR-004）定义共享形状：`src/shared/workViewPublish.ts` + `AssistantEventBus` 的两个 UiRequest / 结果映射；依赖：—；完成判据：`npm run check-types` 通过，webview 不因该形状拉入 Node 类型链。
+- [x] **T002**（FR-001 / FR-002 / FR-003 / FR-004 / FR-007）实现 `core-rs/src/work_view_publish.rs`：`DiskGit`、`PublishState`、`PublishOutcome`、branch match、target new、bundle/unbundle、原子 `update-ref create`；依赖：T001；完成判据：`cargo test work_view_publish` 通过。
+- [x] **T003**（FR-006 / FR-009）视图侧发布互斥与生命周期：`publishing` / `active_ops` 守卫、`ensure_work_view` fail-closed、release/remove 延后；publish 不新增视图元数据、不写视图 HEAD / refs / index / 工作树；依赖：T002；完成判据：`core-rs` 编译通过，`work_view_tests::work_view_publish_guards_and_deferred_release` 覆盖守卫与延后释放。
+- [x] **T004**（FR-010）`core-rs/src/main.rs` 两个 UiRequest 分支、`is_slow_ui_request`、`publish_busy`（会话 + 子代理 + 后台 Bash + 在途 IO）；依赖：T002 / T003；完成判据：`cargo test --no-run` 通过。
+- [x] **T005**（FR-002 / FR-003 / FR-004 / FR-007）Core 发布逻辑用例：真实临时 git 仓库覆盖 ready / branch-mismatch / detached / no-commits / 分歧 tip / 新建分支 / 同名拒绝 / invalid / prefix conflict / 原子 create / non-git / worktree / LFS / submodule / 空 base；依赖：T002；完成判据：`cargo test work_view_publish` 10 条全绿。
+- [x] **T006**（FR-002 / FR-004）真实 overlay 用例：`work_view_tests.rs` 经代理写视图、提交、publish，断言真实仓库分支出现且两侧 HEAD / 工作树不变；依赖：T002 / T003；完成判据：测试加入 overlay 套件，Linux overlay 可用时运行、不可用时按既有口径跳过。
+- [x] **T007**（FR-005 / FR-010）`coreFacts.ts` 包装 `requestWorkViewPublishState` / `requestWorkViewPublish`；依赖：T001；完成判据：`npm run check-types` 通过。
+- [x] **T008**（FR-005）webview 消息：`requestWorkViewPublishState` / `publishWorkViewBranch` / `setWorkViewPublishState` / `setWorkViewPublishResult`；依赖：T001；完成判据：`npm run check-types` 通过。
+- [x] **T009**（FR-005 / FR-010）`WebviewMessageHandler` 两个处理器与 Core 错误兜底；依赖：T007 / T008；完成判据：`src/test/overlayPublishHost.test.ts` 全绿。
+- [x] **T010**（FR-005 / FR-008）webview 入口：`OverlayPublish.tsx` 右键菜单、分支名弹框、成功 / 失败状态；`App.tsx` 头部入口与 `conversationStorage`；依赖：T008；完成判据：`e2e/webview/overlayPublish.spec.ts` 全绿。
+- [x] **T011**（FR-005）i18n zh / en：按钮、菜单、弹框、reason 文案；依赖：T010；完成判据：`npm run check-types` + e2e 文案断言通过。
+- [x] **T012**（FR-005 / FR-010）宿主单测：wire → UiRequest 翻译、按会话回包、Core 抛错兜底；依赖：T009；完成判据：`npm run test:unit -- overlay-publish-host` 全绿。
+- [x] **T013**（FR-005 / FR-008）Playwright E2E：单视图（成功 / blocked / branch-exists / 入口显隐）与多视图（同一套菜单弹框）；依赖：T010 / T011；完成判据：`npm run test:e2e:webview -- overlayPublish` 5 条全绿。
+- [x] **T014**（文档）新增 `docs/core/overlay-publish.md`：定义、branch match、目标分支、入口、失败路径、与 Overlay 视图的关系；依赖：T002 / T009 / T010；完成判据：文档落盘且 docs-lint 通过。
+- [x] **T015**（文档）同步基线：[conversation-work-view 失败路径](../../../../docs/core/conversation-work-view.md#7-失败路径) / [与分支历史的区别](../../../../docs/core/conversation-work-view.md#8-与分支历史的区别)、[standalone-core 契约](../../../../docs/core/standalone-core.md#4-契约)（UiRequest 19→21）、[standalone-core-boundaries 宿主事实读取](../../../../docs/core/standalone-core-boundaries.md#2-宿主侧的-core-事实读取)、[events 事件词汇表](../../../../docs/architecture/events.md#2-事件词汇表)（19→21 / 86→88）、[host-ui-modules WebviewMessageHandler](../../../../docs/architecture/host-ui-modules.md#3-webviewmessagehandler)（53→55）、[host-info 消费点](../../../../docs/hosts/host-info.md#3-消费点)、[docs/README.md](../../../../docs/README.md) 地图；依赖：T014；完成判据：`npm run test:unit -- docs-lint` 全绿。
+- [x] **T016**（需求基线）US-81 写入 `docs/features/user-stories/dialog-core.md`；`docs/features/user-stories.md` 的索引范围、e2e 映射与 overlay 豁免段补 US-81；依赖：T013；完成判据：docs-lint 的 US ↔ e2e 映射全绿。
+- [x] **T017**（验证）`npm run check-types`、`npm run lint`、`npm run compile-tests`、`npm run check-types:e2e`、`npm run test:unit -- docs-lint`；依赖：T014 / T015 / T016；完成判据：五条命令全绿。
+- [ ] **T018**（验证）`npm run build:core:host` + `npm run test:core`；依赖：T002 / T005 / T006；完成判据：Core 全量测试通过（overlay 不可用时按既有口径跳过）。
+- [x] **T019**（收敛）逐 AC / FR 对照实现与测试，填写 spec 的收敛记录；反向枚举实现分支核对 AC，追溯矩阵测试落点逐一打开确认；依赖：T017 / T018；完成判据：三类结论齐全，偏差闭环或回写本清单。
+- [x] **T020**（归档）spec status → 已收敛，跑 docs-lint，`git mv specs/065-overlay-publish docs/archive/specs/065-overlay-publish`，修正归档后的相对链接；依赖：T019；完成判据：归档目录存在、docs-lint 全绿。

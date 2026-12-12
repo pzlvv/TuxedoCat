@@ -38,6 +38,13 @@ export interface FakeStorageCapabilities {
 export interface FakeHostInitOptions {
   /** 文件存储能力应答；缺省 `null` = 宿主不应答（复现能力未到达的等待态） */
   storageCapabilities?: FakeStorageCapabilities | null;
+  /**
+   * 注入的会话 id（多视图宿主「打开某个会话」的等价物）：页面启动即发
+   * `loadConversation`，不需要先点历史下拉。
+   */
+  initialSessionId?: string;
+  /** 注入期就位的对话种子（`initialSessionId` 的 loadConversation 应答数据）。 */
+  initialConversations?: Array<Record<string, unknown>>;
 }
 
 /**
@@ -68,10 +75,11 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
   window.__hasWorkspace = true;
   window.__highlightLanguages = [];
   window.logoUri = './logo1.png';
+  ${init.initialSessionId ? `window.__sessionId = ${JSON.stringify(init.initialSessionId)};` : ''}
 
   const state = {
     // conversationsData / sessionRuntimeStates / conversationSpacesData 的应答数据（测试可改写）
-    conversations: [],
+    conversations: ${JSON.stringify(init.initialConversations ?? [])},
     runtimeStates: [],
     conversationSpaces: [],
     // 脚本化助手轮次：每次 sendMessage 使用当时的值
@@ -83,6 +91,10 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     // expandCompact 的应答数据：完整展开序列 + 每代起始下标（压缩历史逐层展开场景）
     expandedMessages: [],
     expandedGenerationStarts: [],
+    // Overlay 发布（specs/065）：requestWorkViewPublishState / publishWorkViewBranch 的脚本化应答
+    publishState: null,
+    publishResult: null,
+    publishCalls: [],
     // 非空时，loadConversation 应答（conversationLoaded）之后**同批**补发一条
     // messagesReplaced：模拟「替换与加载落在同一帧窗口」——webview 的 rAF 必然晚于
     // 同一批 wire 消息处理，用来确定性复现加载窗口内的整批替换竞态
@@ -766,6 +778,31 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         });
         break;
       }
+      case 'requestWorkViewPublishState': {
+        // specs/065 FR-002：状态由 Core 计算，假宿主只回脚本化事实；未脚本化时回 error。
+        send({
+          type: 'setWorkViewPublishState',
+          sessionId: msg.sessionId,
+          state: state.publishState ?? {
+            kind: 'blocked', reason: 'error', message: 'publish state not scripted',
+            baseBranch: null, baseCommit: null, viewBranch: null, viewCommit: null,
+            suggestedBranch: null, uncommittedChanges: false,
+          },
+        });
+        break;
+      }
+      case 'publishWorkViewBranch': {
+        state.publishCalls.push({ sessionId: msg.sessionId, branch: msg.branch });
+        send({
+          type: 'setWorkViewPublishResult',
+          sessionId: msg.sessionId,
+          result: state.publishResult ?? {
+            ok: false, reason: 'error', message: 'publish result not scripted',
+            branch: null, commit: null,
+          },
+        });
+        break;
+      }
       case 'loadConversation': {
         // 单视图加载会话：回放该会话的历史消息（取自 state.conversations 的种子数据）；
         // metadata 整份来自 core（meta.json），一次性通知的 onceMessage 随之下发
@@ -775,10 +812,14 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           conversation: {
             metadata: {
               sessionId: msg.sessionId, title: conv ? conv.title : '', model: 'mock-model', provider: 'mock-provider',
+              // specs/065 FR-005：发布入口判据读这份归属；种子数据未给时按 workspace。
+              storage: conv && typeof conv.storage === 'string' ? conv.storage : 'workspace',
               ...(conv && conv.onceMessage ? { onceMessage: conv.onceMessage } : {}),
             },
             messages: conv && conv.messages ? conv.messages : [],
           },
+          // specs/065 FR-005：子代理会话不显示发布入口；种子数据可带 parentSessionId。
+          parentSessionId: conv && typeof conv.parentSessionId === 'string' ? conv.parentSessionId : null,
           hasCompactArchive: !!(conv && conv.hasCompactArchive),
           provider: 'mock-provider', model: 'mock-model', agentMode: 'risk',
         });
@@ -947,6 +988,29 @@ export class FakeHostDriver {
     await this.page.evaluate(
       (list) => { (window as any).__fakeHost.state.conversations = list; },
       conversations,
+    );
+  }
+
+  /** 脚本化 `requestWorkViewPublishState` 的应答（null = 未脚本化 → blocked error）。 */
+  async setPublishState(state: Record<string, unknown> | null): Promise<void> {
+    await this.page.evaluate(
+      (value) => { (window as any).__fakeHost.state.publishState = value; },
+      state,
+    );
+  }
+
+  /** 脚本化 `publishWorkViewBranch` 的应答（null = 未脚本化 → failed error）。 */
+  async setPublishResult(result: Record<string, unknown> | null): Promise<void> {
+    await this.page.evaluate(
+      (value) => { (window as any).__fakeHost.state.publishResult = value; },
+      result,
+    );
+  }
+
+  /** 读取 webview 上报的发布请求（断言分支名与目标会话）。 */
+  async publishCalls(): Promise<Array<{ sessionId: string; branch: string }>> {
+    return this.page.evaluate(
+      () => (window as any).__fakeHost.state.publishCalls,
     );
   }
 

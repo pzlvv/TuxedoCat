@@ -81,6 +81,41 @@ pub fn remove(_workspace: &str, _owner: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 非 Linux 上没有 Overlay 对话，发布互斥恒为空。
+pub fn is_publishing(_owner: &str) -> bool {
+    false
+}
+
+pub fn active_ops(_owner: &str) -> usize {
+    0
+}
+
+/// 与 Linux 实现同名的守卫类型（非 Linux 上不可构造）。
+pub struct ViewOpGuard;
+
+pub struct PublishGuard;
+
+pub fn begin_view_op(_owner: &str) -> Result<ViewOpGuard, String> {
+    Err("Overlay 对话只在 Linux Core 上可用".to_string())
+}
+
+pub fn begin_publish(_owner: &str) -> Result<PublishGuard, String> {
+    Err("Overlay 对话只在 Linux Core 上可用".to_string())
+}
+
+/// 同 `list_view_dir`：非 Linux 上没有 Overlay 对话，发布状态必然失败。
+pub fn publish_state(_owner: &str) -> Result<crate::work_view_publish::PublishState, String> {
+    Err("Overlay 对话只在 Linux Core 上可用".to_string())
+}
+
+/// 同 `publish_state`。
+pub fn publish(
+    _owner: &str,
+    _branch: &str,
+) -> Result<crate::work_view_publish::PublishOutcome, String> {
+    Err("Overlay 对话只在 Linux Core 上可用".to_string())
+}
+
 /// 非 Linux 上永远取不到句柄（`WorkViewHandle::of` 恒 `None`），列目录必然失败。
 ///
 /// 保留这个签名是为了让两个平台实现同一组符号，`main.rs` 的请求分支不必到处 `cfg`。

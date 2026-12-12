@@ -296,6 +296,10 @@ Core 进程内另有一份内存覆盖）优先，其次全局默认（`settings
 | `dispatchStates` | `host.sendToWebview({ type: 'sessionRuntimeStates', states })`——对话树流水灯 + abort 按钮的唯一数据源 | ① `sendToSidebar('sidebar:session-states-updated', states)`<br>② `statusListener(states)`（托盘）<br>③ 广播给所有聊天视图（abort 按钮） |
 | 空闲会话回收 | 承担（见下） | 不承担 |
 
+`conversationsData` 的每个条目都带 `storage`（缺失即存量 `workspace` 口径）。webview 对话列表据此
+显示 Overlay 标记，发布入口也用它判断当前对话是否 Overlay；Electron 的元数据 → wire 映射由
+`webviewConversations()` 一处完成，并有单测锁定该字段不会在映射时被丢掉。
+
 **空闲会话回收只在 VS Code 生效**（计时 owner 在宿主层，core 不参与计时）：
 
 | | VS Code | Electron |

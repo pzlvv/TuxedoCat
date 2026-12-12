@@ -182,6 +182,7 @@ import {
 import { selectAdjacentId, type TabSwitchDirection } from './tabSwitching.js';
 import { tt, onHostLocaleChanged, getHostLocale } from '../src/host/i18n.js';
 import { requireEventBus } from '../src/shared/AssistantEventBus.js';
+import { publishFromSidebar } from './sidebarPublish.js';
 import { getPreferenceDialogHtml, type PreferenceDialogState } from './preferenceDialogHtml.js';
 import { clampSoundVolume, readSoundSettings, type SoundSettings } from './soundSettings.js';
 import {
@@ -189,6 +190,8 @@ import {
   requestWorkViewChanges,
   requestWorkViewFileDiff,
   requestWorkViewFiles,
+  requestWorkViewPublish,
+  requestWorkViewPublishState,
 } from '../src/host/coreFacts.js';
 
 /**
@@ -5453,38 +5456,88 @@ function setupIpc(): void {
     if (typeof p === 'string' && p) void closeWorkspace(p);
   });
 
-  ipcMain.on('sidebar:open-conversation', (
-    _event,
-    sessionId: string,
-    project?: string,
-  ) => {
+  /**
+   * 发布前登记会话归属并让 Core 从磁盘装载会话元数据（`conversationOpened`）。
+   * 不创建聊天视图：侧栏查询状态、输入分支名并发布都不要求先打开对话。
+   *
+   * 返回会话所属的已打开工作区；工作区不在打开集合里时返回 `null`，调用方据此
+   * 返回可读的失败原因，而不是让 Core 抛 `No Connection can serve ...`。
+   */
+  function ensureCoreSessionLoaded(sessionId: string, project?: unknown): string | null {
+    const raw = typeof project === 'string' && project
+      ? project
+      : sessionWorkspaces.get(sessionId);
+    if (!raw) return null;
+    const workspace = canonicalWorkspacePath(raw);
+    if (!openWorkspaces.some((ref) => workspacePathMatches(ref, workspace))) return null;
+    sessionWorkspaces.set(sessionId, workspace);
+    registerCoreSessionWorkspace(sessionId, workspace);
+    try {
+      requireEventBus().emitToCore({ type: 'conversationOpened', sessionId });
+    } catch (err) {
+      console.error('[main] ensure session loaded for publish failed:', err);
+      return null;
+    }
+    return workspace;
+  }
+
+  /**
+   * 侧栏点击对话的打开入口。
+   * 返回 false 表示锁 / 工作区不可用 / 参数不合法，调用方不再继续。
+   */
+  function openConversationFromSidebar(sessionId: unknown, project?: unknown): boolean {
     // 部署确认框开着 / 提交还没拿到裁决：侧栏点选不打开对话（specs/059 FR-007）。
     // 侧栏在视图之外，webview 的遮罩管不到，这里是唯一的拦截点。
     if (isConversationSwitchLocked(null)) {
       console.warn('[main] ignore sidebar open-conversation while conversation switch is locked');
-      return;
+      return false;
     }
-    if (typeof sessionId === 'string' && sessionId) {
-      if (typeof project === 'string' && project) {
-        // 只接受仍处于打开集合中的目录：陈旧列表项（工作目录已关闭）不得把
-        // 会话重新登记到已关闭目录，否则会打开一张没有对应标签页的视图
-        const projectPath = canonicalWorkspacePath(project);
-        if (!openWorkspaces.some((ref) => workspacePathMatches(ref, projectPath))) {
-          console.warn('[main] ignore open-conversation for closed workspace:', projectPath);
-          return;
-        }
-        // 目录建链中 / 不可用：不开对话视图（聊天区由占位页占据）
-        if (!isWorkspaceUsableForConversation(projectPath)) {
-          console.warn('[main] ignore open-conversation for non-available workspace:', projectPath);
-          return;
-        }
-        sessionWorkspaces.set(sessionId, projectPath);
+    if (typeof sessionId !== 'string' || !sessionId) return false;
+    if (typeof project === 'string' && project) {
+      // 只接受仍处于打开集合中的目录：陈旧列表项（工作目录已关闭）不得把
+      // 会话重新登记到已关闭目录，否则会打开一张没有对应标签页的视图
+      const projectPath = canonicalWorkspacePath(project);
+      if (!openWorkspaces.some((ref) => workspacePathMatches(ref, projectPath))) {
+        console.warn('[main] ignore open-conversation for closed workspace:', projectPath);
+        return false;
       }
-      const workspace = sessionWorkspaces.get(sessionId);
-      if (workspace) void registerCoreSessionWorkspace(sessionId, workspace);
-      activateWorkspaceForPath(workspace);
-      chatViews?.openConversation(sessionId, workspaceIdForPath(workspace), workspace);
+      // 目录建链中 / 不可用：不开对话视图（聊天区由占位页占据）
+      if (!isWorkspaceUsableForConversation(projectPath)) {
+        console.warn('[main] ignore open-conversation for non-available workspace:', projectPath);
+        return false;
+      }
+      sessionWorkspaces.set(sessionId, projectPath);
     }
+    const workspace = sessionWorkspaces.get(sessionId);
+    if (workspace) void registerCoreSessionWorkspace(sessionId, workspace);
+    activateWorkspaceForPath(workspace);
+    chatViews?.openConversation(sessionId, workspaceIdForPath(workspace), workspace);
+    return true;
+  }
+
+  ipcMain.handle('sidebar:work-view-publish-state', async (_event, sessionId: unknown, project?: unknown) => {
+    if (typeof sessionId !== 'string' || !sessionId) {
+      throw new Error('invalid sessionId for work view publish state');
+    }
+    if (!ensureCoreSessionLoaded(sessionId, project)) {
+      throw new Error('会话所属工作区未打开或未连接，请先打开该工作区。');
+    }
+    return requestWorkViewPublishState(sessionId);
+  });
+
+  // 侧栏分支名弹框确认：不打开聊天视图，直接在 Core 的会话上发布。
+  ipcMain.handle('sidebar:work-view-publish', async (
+    _event,
+    sessionId: unknown,
+    project: unknown,
+    branch: unknown,
+  ) => publishFromSidebar(sessionId, project, branch, {
+    ensureSessionLoaded: (id, owner) => ensureCoreSessionLoaded(id, owner) !== null,
+    publish: requestWorkViewPublish,
+  }));
+
+  ipcMain.on('sidebar:open-conversation', (_event, sessionId: unknown, project?: unknown) => {
+    openConversationFromSidebar(sessionId, project);
   });
 
   ipcMain.on('sidebar:new-conversation', () => {

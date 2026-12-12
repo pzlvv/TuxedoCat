@@ -7,11 +7,15 @@
  * Circular reference protection: depth is capped at MAX_DEPTH.
  */
 
-import React, { memo, useState, useRef, useCallback, useEffect } from 'react';
+import React, { memo, useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import type { Colors } from './types';
 import { postMessage } from './webviewEnv';
 import { t, resolveTitle } from './i18n';
 import { uiFontSizePx } from './fontSize';
+import {
+  positionFloatingMenu,
+  type FloatingMenuPosition,
+} from '../shared/floatingMenuPosition';
 
 /* ------------------------------------------------------------------ */
 /*  Props                                                              */
@@ -48,12 +52,26 @@ export interface ConversationTreeItemProps {
   onChildDelete?: (sessionId: string, title: string) => void;
   /** 正在智能命名的会话 ID 集合 */
   namingSessions?: Set<string>;
+  /** 三点菜单里的「发布Overlay到分支...」：只对当前 Overlay 对话生效。 */
+  onPublishOverlay?: (sessionId: string, x: number, y: number) => void;
 }
 
 const MAX_DEPTH = 20; // circular reference / stack overflow protection
 
 /** 「任务完成」呼吸动画的时长（与 index.css 的 animation 周期一致）：到达后一个周期内带动画，之后常亮 */
 const COMPLETION_BREATH_MS = 1600;
+
+/** 对话项 ⋯ 菜单尺寸：与菜单内容（智能命名 + 发布）一致，用于贴边定位与越界翻转。 */
+const ACTIONS_MENU_WIDTH = 210;
+const ACTIONS_MENU_ESTIMATED_HEIGHT = 84;
+
+function actionsMenuPosition(button: DOMRect, height: number): FloatingMenuPosition {
+  return positionFloatingMenu(
+    button,
+    { width: ACTIONS_MENU_WIDTH, height },
+    { width: window.innerWidth, height: window.innerHeight },
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /*  Component                                                         */
@@ -98,11 +116,68 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
   onChildSelect,
   onChildDelete,
   namingSessions,
+  onPublishOverlay,
 }: ConversationTreeItemProps) {
   // 重命名状态
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionsMenuPos, setActionsMenuPos] = useState<FloatingMenuPosition | null>(null);
+  const actionsRef = useRef<HTMLDivElement>(null);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const onMouseDown = (event: MouseEvent): void => {
+      const target = event.target as Node;
+      if (actionsRef.current?.contains(target) || actionsMenuRef.current?.contains(target)) return;
+      setActionsOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setActionsOpen(false);
+    };
+    // 菜单是 fixed 视口坐标：列表 / 页面滚动或窗口缩放后按钮位置已变，直接收起，
+    // 不把菜单留在旧位置。
+    const closeOnViewportChange = (): void => setActionsOpen(false);
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('scroll', closeOnViewportChange, true);
+    window.addEventListener('resize', closeOnViewportChange);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('scroll', closeOnViewportChange, true);
+      window.removeEventListener('resize', closeOnViewportChange);
+    };
+  }, [actionsOpen]);
+
+  // 菜单挂载后按真实高度再校一次位置（首次点击用估算高度先摆到按钮下方）。
+  useLayoutEffect(() => {
+    if (!actionsOpen) return;
+    const button = moreButtonRef.current;
+    const menu = actionsMenuRef.current;
+    if (!button || !menu) return;
+    setActionsMenuPos(actionsMenuPosition(
+      button.getBoundingClientRect(),
+      menu.getBoundingClientRect().height,
+    ));
+  }, [actionsOpen]);
+
+  const toggleActions = (): void => {
+    if (actionsOpen) {
+      setActionsOpen(false);
+      return;
+    }
+    const button = moreButtonRef.current;
+    if (!button) return;
+    setActionsMenuPos(actionsMenuPosition(
+      button.getBoundingClientRect(),
+      ACTIONS_MENU_ESTIMATED_HEIGHT,
+    ));
+    setActionsOpen(true);
+  };
 
   // 当开始重命名时聚焦输入框
   useEffect(() => {
@@ -139,12 +214,15 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
     }
   }, [handleRenameSubmit]);
 
-  const handleSmartNaming = useCallback((e: React.MouseEvent) => {
-    e.stopPropagation();
-    onSmartNaming?.(item.sessionId);
-  }, [item.sessionId, onSmartNaming]);
-
   const isNaming = namingSessions?.has(item.sessionId) ?? false;
+  const publishHint = item.storage !== 'isolated'
+    ? t('conversationTree.publishNotOverlay')
+    : !isIdle
+      ? t('conversationTree.publishRunning')
+      : !isActive
+        ? t('conversationTree.publishSwitchFirst')
+        : null;
+  const publishEnabled = publishHint === null && onPublishOverlay !== undefined;
   // 空标题显示为本地化的"未命名"
   const displayTitle = resolveTitle(item.title);
 
@@ -157,6 +235,7 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
           backgroundColor: isActive ? (colors.harness + '26') : 'transparent',
           position: 'relative',
         }}
+        data-session-id={item.sessionId}
         onClick={isRenaming ? undefined : onSelect}
       >
         {!isIdle ? (
@@ -196,70 +275,128 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
             ) : (
               <div className="w-4 shrink-0" />
             )}
-            {/* 操作按钮组（hover 时显示） — 绝对定位在右上角，不占文档流，避免撑高行高；2 行 2 列排列。
-                子代理（subagent）会话不提供重命名/智能命名/删除等操作，hover 也不显示。 */}
+            {/* 操作按钮组（hover 时显示）：重命名 / ⋯ / 删除。
+                ⋯ 菜单只收编智能命名，并新增发布 Overlay 项。 */}
             {isRoot && (
-              <div className="hidden group-hover:grid grid-cols-2 shrink-0 absolute right-2 top-1/2 -translate-y-1/2 z-10 gap-0.5">
-                <button
-                  onClick={handleStartRename}
-                  className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 transition-colors"
-                  style={{ color: colors.textSystem }}
-                  title={t('conversationTree.rename')}
+              <div
+                ref={actionsRef}
+                className="shrink-0 absolute right-2 top-1/2 -translate-y-1/2 z-10"
+              >
+                <div
+                  data-conversation-actions
+                  className={actionsOpen ? 'grid grid-cols-2 gap-0.5' : 'hidden group-hover:grid grid-cols-2 gap-0.5'}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
-                    <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
-                  </svg>
-                </button>
-                <button
-                  onClick={handleSmartNaming}
-                  disabled={isNaming}
-                  className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 transition-colors disabled:opacity-30"
-                  style={{ color: colors.textSystem }}
-                  title={t('conversationTree.smartNaming')}
-                >
-                  {isNaming ? (
-                    <div
-                      className="animate-spin"
-                      style={{
-                        width: 14,
-                        height: 14,
-                        borderRadius: '50%',
-                        border: '2px solid transparent',
-                        borderTopColor: colors.harness,
-                        borderRightColor: colors.harness,
-                      }}
-                    />
-                  ) : (
+                  <button
+                    onClick={(event) => {
+                      setActionsOpen(false);
+                      handleStartRename(event);
+                    }}
+                    className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 transition-colors"
+                    style={{ color: colors.textSystem }}
+                    title={t('conversationTree.rename')}
+                  >
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
-                      <path d="M5 3v4" />
-                      <path d="M19 17v4" />
-                      <path d="M3 5h4" />
-                      <path d="M17 19h4" />
+                      <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                      <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
                     </svg>
-                  )}
-                </button>
-                {/* 删除（垃圾桶图标） */}
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete();
-                  }}
-                  className="w-5 h-5 flex items-center justify-center rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
-                  style={{ color: colors.textSystem }}
-                  title={t('conversationTree.deleteConversation')}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M3 6h18" />
-                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                    <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    <line x1="10" y1="11" x2="10" y2="17" />
-                    <line x1="14" y1="11" x2="14" y2="17" />
-                  </svg>
-                </button>
+                  </button>
+                  <button
+                    ref={moreButtonRef}
+                    data-conversation-actions-toggle
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleActions();
+                    }}
+                    className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 transition-colors"
+                    style={{ color: colors.textSystem }}
+                    title={t('conversationTree.more')}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="5" cy="12" r="1.7" />
+                      <circle cx="12" cy="12" r="1.7" />
+                      <circle cx="19" cy="12" r="1.7" />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActionsOpen(false);
+                      onDelete();
+                    }}
+                    className="w-5 h-5 flex items-center justify-center rounded hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                    style={{ color: colors.textSystem }}
+                    title={t('conversationTree.deleteConversation')}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 6h18" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                      <line x1="10" y1="11" x2="10" y2="17" />
+                      <line x1="14" y1="11" x2="14" y2="17" />
+                    </svg>
+                  </button>
+                </div>
               </div>
             )}
+            {isRoot && actionsOpen && actionsMenuPos ? (
+              <div
+                ref={actionsMenuRef}
+                data-conversation-actions-menu
+                onClick={(event) => event.stopPropagation()}
+                onMouseDown={(event) => event.stopPropagation()}
+                className="py-1 rounded-md border"
+                style={{
+                  position: 'fixed',
+                  left: actionsMenuPos.left,
+                  top: actionsMenuPos.top,
+                  zIndex: 10000,
+                  width: ACTIONS_MENU_WIDTH,
+                  backgroundColor: colors.bgSecondary,
+                  borderColor: colors.border,
+                  boxShadow: '0 4px 16px rgba(0, 0, 0, 0.35)',
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={isNaming}
+                  onClick={() => {
+                    setActionsOpen(false);
+                    onSmartNaming?.(item.sessionId);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-left ui-fs-12 disabled:opacity-50"
+                  style={{ color: colors.textPrimary, background: 'transparent', border: 'none' }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: colors.textSystem }}>
+                    <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
+                    <path d="M5 3v4" /><path d="M19 17v4" /><path d="M3 5h4" /><path d="M17 19h4" />
+                  </svg>
+                  <span>{isNaming ? t('conversationTree.namingInProgress') : t('conversationTree.smartNaming')}</span>
+                </button>
+                <span title={publishHint ?? undefined} style={{ display: 'block' }}>
+                  <button
+                    type="button"
+                    disabled={!publishEnabled}
+                    onClick={() => {
+                      if (!publishEnabled) return;
+                      setActionsOpen(false);
+                      const rect = moreButtonRef.current?.getBoundingClientRect();
+                      onPublishOverlay?.(item.sessionId, rect?.right ?? 0, (rect?.bottom ?? 0) + 4);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left ui-fs-12 disabled:opacity-50"
+                    style={{ color: colors.textPrimary, background: 'transparent', border: 'none' }}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: colors.textSystem }}>
+                      <path d="M12 2 2 7l10 5 10-5-10-5z" />
+                      <path d="M2 17l10 5 10-5" />
+                      <path d="M2 12l10 5 10-5" />
+                      <path d="M18 8v8" />
+                      <path d="M14.5 12.5 18 16l3.5-3.5" />
+                    </svg>
+                    <span>{t('conversationTree.publishOverlay')}</span>
+                  </button>
+                </span>
+              </div>
+            ) : null}
             <div className="flex-1 min-w-0">
               <div className="flex items-start gap-2">
                 <div className="flex-1 min-w-0">
@@ -269,6 +406,22 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
                         sub
                       </span>
                     )}
+                    {/* Overlay 对话标记（specs/045 FR-001）：与原生侧栏的 isolated-tag 同一语义，
+                        单视图 / 浮窗的对话列表也要能区分「改动只留在对话里」与直接改磁盘。 */}
+                    {item.storage === 'isolated' ? (
+                      <span
+                        data-overlay-badge
+                        className="shrink-0 mt-px inline-flex items-center"
+                        title={t('conversationTree.overlayBadge')}
+                        style={{ color: colors.timelineStatusSuccess }}
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M12 2 2 7l10 5 10-5-10-5z" />
+                          <path d="M2 17l10 5 10-5" />
+                          <path d="M2 12l10 5 10-5" />
+                        </svg>
+                      </span>
+                    ) : null}
                     <div className="flex-1 min-w-0">
                       {/* 命名中状态 */}
                       {isNaming ? (
@@ -317,7 +470,17 @@ const ConversationTreeItemBody = function ConversationTreeItemBody({
                     </div>
                   </div>
                 </div>
-                <div className={`flex flex-col items-end shrink-0 gap-0.5 ui-fs-11 ${isRoot ? 'group-hover:invisible' : ''}`} style={{ color: colors.textSystem }}>
+                <div
+                  data-conversation-meta
+                  className={`flex flex-col items-end shrink-0 gap-0.5 ui-fs-11 ${isRoot ? 'group-hover:invisible' : ''}`}
+                  style={{
+                    color: colors.textSystem,
+                    // 菜单打开期间鼠标可以离开行：按钮组由 actionsOpen 保持显示，
+                    // 时间 / 消息数也必须在同一状态里隐藏，不能等 group-hover 复位后
+                    // 再叠在菜单或按钮组下面。
+                    visibility: isRoot && actionsOpen ? 'hidden' : undefined,
+                  }}
+                >
                   <span>{formatRelativeTime(item.updatedAt ?? item.createdAt)}</span>
                   <span>{t('conversationTree.messageCount', { count: item.messageCount })}</span>
                 </div>

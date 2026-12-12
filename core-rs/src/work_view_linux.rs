@@ -26,12 +26,102 @@ use super::Capabilities;
 use crate::mount_proxy;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+/// 发布 bundle 的临时文件序号：同名会话的连续发布不互相覆盖。
+static PUBLISH_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 已登记的工作视图：`sessionId` → 视图。
 fn views() -> &'static Mutex<HashMap<String, WorkView>> {
     static VIEWS: OnceLock<Mutex<HashMap<String, WorkView>>> = OnceLock::new();
     VIEWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// 该视图是否正在发布（specs/065 FR-006）。
+pub fn is_publishing(owner: &str) -> bool {
+    views()
+        .lock()
+        .ok()
+        .and_then(|views| {
+            views
+                .get(owner)
+                .map(|view| view.publishing.load(Ordering::SeqCst))
+        })
+        .unwrap_or(false)
+}
+
+/// 该视图当前在途的文件 IO 数（Transfer 等）。
+pub fn active_ops(owner: &str) -> usize {
+    views()
+        .lock()
+        .ok()
+        .and_then(|views| {
+            views
+                .get(owner)
+                .map(|view| view.active_ops.load(Ordering::SeqCst))
+        })
+        .unwrap_or(0)
+}
+
+/// 视图文件 IO 的在途守卫；Drop 时减计数。
+pub struct ViewOpGuard {
+    active: Arc<AtomicUsize>,
+}
+
+impl Drop for ViewOpGuard {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// 登记一次视图文件 IO。发布期间新请求直接失败（不排队到发布结束）。
+pub fn begin_view_op(owner: &str) -> Result<ViewOpGuard, String> {
+    let views = views()
+        .lock()
+        .map_err(|error| format!("视图登记表损坏：{error}"))?;
+    let view = views
+        .get(owner)
+        .ok_or_else(|| format!("会话 {owner} 没有已挂载的 Overlay 视图"))?;
+    if view.publishing.load(Ordering::SeqCst) {
+        return Err(format!("会话 {owner} 的视图正在发布，暂不接受文件 IO"));
+    }
+    view.active_ops.fetch_add(1, Ordering::SeqCst);
+    Ok(ViewOpGuard {
+        active: Arc::clone(&view.active_ops),
+    })
+}
+
+/// 发布守卫：Drop 时清掉 publishing 标记。
+pub struct PublishGuard {
+    publishing: Arc<AtomicBool>,
+}
+
+impl Drop for PublishGuard {
+    fn drop(&mut self) {
+        self.publishing.store(false, Ordering::SeqCst);
+    }
+}
+
+/// 进入发布临界区：要求当前没有发布、没有在途视图 IO，并置 publishing。
+pub fn begin_publish(owner: &str) -> Result<PublishGuard, String> {
+    let views = views()
+        .lock()
+        .map_err(|error| format!("视图登记表损坏：{error}"))?;
+    let view = views
+        .get(owner)
+        .ok_or_else(|| format!("会话 {owner} 没有已挂载的 Overlay 视图"))?;
+    if view.publishing.load(Ordering::SeqCst) {
+        return Err(format!("会话 {owner} 的视图正在发布"));
+    }
+    if view.active_ops.load(Ordering::SeqCst) > 0 {
+        return Err(format!("会话 {owner} 的视图还有在途文件 IO"));
+    }
+    view.publishing.store(true, Ordering::SeqCst);
+    Ok(PublishGuard {
+        publishing: Arc::clone(&view.publishing),
+    })
 }
 
 /// 能力探测（specs/051 FR-001）。
@@ -59,6 +149,11 @@ pub struct WorkView {
     /// 惰性：登记发生在会话创建时，而「用户真的让工具读文件」可能永远不发生。用户从不
     /// 使用 Overlay 对话时不产生任何代理进程（FR-007「代理按需拉起」）。
     proxy: Option<Arc<mount_proxy::SessionProxy>>,
+    /// 发布互斥（specs/065 FR-006）：发布期间挡住新的工具 / 文件 IO，并让关闭 / 删除
+    /// 视图延后到发布结束。
+    publishing: Arc<AtomicBool>,
+    /// 在途的视图文件 IO（Transfer 等）：发布前置检查要求为 0。
+    active_ops: Arc<AtomicUsize>,
 }
 
 impl WorkView {
@@ -86,6 +181,8 @@ impl WorkView {
             mount: root.join("mount"),
             root,
             proxy: None,
+            publishing: Arc::new(AtomicBool::new(false)),
+            active_ops: Arc::new(AtomicUsize::new(0)),
         };
         views.insert(session_id.to_string(), view.snapshot());
         Ok(view)
@@ -111,6 +208,8 @@ impl WorkView {
             root: self.root.clone(),
             mount: self.mount.clone(),
             proxy: self.proxy.as_ref().map(Arc::clone),
+            publishing: Arc::clone(&self.publishing),
+            active_ops: Arc::clone(&self.active_ops),
         }
     }
 
@@ -324,6 +423,17 @@ fn sanitize_view_relative(dir: &str) -> Result<PathBuf, String> {
 /// `owner` 是视图所有者（specs/058 FR-003）：使用者（本地子代理）关闭时**不**走这里，
 /// 否则会把所有者还在用的常驻代理一起丢掉（`main.rs` 的 `release_owned_work_view`）。
 pub fn release(_workspace: &str, owner: &str) {
+    // 发布期间不拆视图：发布结束后再走同一套释放。
+    if is_publishing(owner) {
+        let owner = owner.to_string();
+        std::thread::spawn(move || {
+            while is_publishing(&owner) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            release("", &owner);
+        });
+        return;
+    }
     let removed = views()
         .lock()
         .map(|mut views| views.remove(owner))
@@ -341,6 +451,20 @@ pub fn release(_workspace: &str, owner: &str) {
 /// `owner` 是视图所有者（specs/058 FR-003）：只有所有者被删除时上层目录才整体回收；
 /// 删除子代理会话时上层里可能有它写过的内容，必须留在原处。
 pub fn remove(workspace: &str, owner: &str) -> Result<(), String> {
+    // 发布期间不拆视图：发布结束后再回收（回收失败只记日志，与既有语义一致）。
+    if is_publishing(owner) {
+        let workspace = workspace.to_string();
+        let owner = owner.to_string();
+        std::thread::spawn(move || {
+            while is_publishing(&owner) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if let Err(reason) = remove(&workspace, &owner) {
+                eprintln!("[core] 会话 {owner} 的工作视图延后回收失败：{reason}");
+            }
+        });
+        return Ok(());
+    }
     let removed = views()
         .lock()
         .map_err(|error| format!("视图登记表损坏：{error}"))?
@@ -391,6 +515,45 @@ pub fn file_diff(owner: &str, path: &str) -> Result<super::FileDiffOutcome, Stri
         scratch: scratch.as_path(),
     };
     view.file_diff(&rel)
+}
+
+/// 发布状态（specs/065 FR-002）：base / 视图当前分支同名才 ready。
+///
+/// 只读：视图侧 git 走代理 + 临时索引，真实仓库侧只读 refs / HEAD，不写工作树与 index。
+pub fn publish_state(owner: &str) -> Result<crate::work_view_publish::PublishState, String> {
+    let handle = WorkViewHandle::of(owner)
+        .ok_or_else(|| format!("会话 {owner} 没有已挂载的 Overlay 视图"))?;
+    let scratch = handle.scratch_dir()?;
+    let view = super::GitView {
+        workspace: handle.workspace(),
+        proxy: handle.proxy(),
+        scratch: scratch.as_path(),
+    };
+    let disk = crate::work_view_publish::DiskGit::new(handle.workspace());
+    Ok(crate::work_view_publish::state(&view, &disk, owner))
+}
+
+/// 发布：bundle 在视图里生成，解包 + 原子创建 ref 在真实仓库执行。
+///
+/// 调用方必须已持有 `begin_publish` 的守卫；本函数不写视图的工作树 / index / ref。
+pub fn publish(
+    owner: &str,
+    branch: &str,
+) -> Result<crate::work_view_publish::PublishOutcome, String> {
+    let handle = WorkViewHandle::of(owner)
+        .ok_or_else(|| format!("会话 {owner} 没有已挂载的 Overlay 视图"))?;
+    let scratch = handle.scratch_dir()?;
+    let view = super::GitView {
+        workspace: handle.workspace(),
+        proxy: handle.proxy(),
+        scratch: scratch.as_path(),
+    };
+    let disk = crate::work_view_publish::DiskGit::new(handle.workspace());
+    let seq = PUBLISH_SEQ.fetch_add(1, Ordering::Relaxed);
+    let bundle = scratch.join(format!("publish-{}-{seq}.bundle", std::process::id()));
+    Ok(crate::work_view_publish::publish(
+        &view, &disk, owner, branch, &bundle,
+    ))
 }
 
 /// 视图目录名：工作区 + 会话 id 的稳定短哈希，跨 Core 重启一致。

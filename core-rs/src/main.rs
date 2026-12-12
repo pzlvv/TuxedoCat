@@ -63,6 +63,7 @@ mod tools;
 mod util;
 mod web_search;
 mod work_view;
+mod work_view_publish;
 
 #[cfg(test)]
 mod file_watch_tests;
@@ -326,6 +327,9 @@ fn is_slow_ui_request(request: &Value) -> bool {
             | Some("workViewFileDiffRequested")
             // 传输的分块读写要经代理往返，量级同一次文件操作（specs/056 FR-002）
             | Some("workViewFileIoRequested")
+            // 发布状态要拉起视图 / 跑 git；发布要生成 bundle 并写真实仓库（specs/065）
+            | Some("workViewPublishStateRequested")
+            | Some("workViewPublishRequested")
     )
 }
 
@@ -378,6 +382,34 @@ fn overlay_owner(core: &Core, session_id: &str) -> Result<String, String> {
         return Err(format!("会话 {session_id} 不是 Overlay 归属，没有叠加视图"));
     }
     core.work_view_owner(session_id)
+}
+
+/// 发布互斥（specs/065 FR-006）：owner 及其本地子代理、后台 Bash、在途视图 IO、正在
+/// 发布任一成立即 busy。返回可读原因，调用方转成 blocked 状态 / 发布失败。
+fn publish_busy(core: &Core, owner: &str) -> Option<String> {
+    if crate::work_view::is_publishing(owner) {
+        return Some("视图正在发布".to_string());
+    }
+    if crate::work_view::active_ops(owner) > 0 {
+        return Some("视图还有在途文件 IO".to_string());
+    }
+    if !core.is_session_idle(owner) {
+        return Some("会话或本地子代理仍在运行".to_string());
+    }
+    if view_group_has_background_bash(owner) {
+        return Some("后台 Bash 仍在运行".to_string());
+    }
+    None
+}
+
+/// owner 及其本地子代理是否还有后台 Bash 任务（`is_session_idle` 只看运行轮次，不含后台任务）。
+fn view_group_has_background_bash(session_id: &str) -> bool {
+    if crate::bash_task::running_count_for_session(session_id) > 0 {
+        return true;
+    }
+    crate::subagent::list_for_creator(session_id)
+        .iter()
+        .any(|child| view_group_has_background_bash(child))
 }
 
 /// 关闭 / 删除分支要用的视图所有者：非 `isolated` 归属回 `None`（普通对话，没有视图可动）。
@@ -698,6 +730,11 @@ fn dispatch_ui_request(core: &Core, request: &Value) -> Result<Value, String> {
             if let Err(reason) = ensure_view_ready(core, &owner) {
                 return Ok(json!({ "ok": false, "error": reason }));
             }
+            // 在途视图 IO 计入发布互斥（specs/065 FR-006）；发布期间新 IO 直接失败。
+            let _op = match crate::work_view::begin_view_op(&owner) {
+                Ok(guard) => guard,
+                Err(reason) => return Ok(json!({ "ok": false, "error": reason })),
+            };
             match op {
                 "stat" => match crate::work_view::view_stat(&owner, relative) {
                     Ok(facts) => Ok(json!({
@@ -762,6 +799,84 @@ fn dispatch_ui_request(core: &Core, request: &Value) -> Result<Value, String> {
                     }
                 }
                 other => Err(format!("workViewFileIoRequested 未知 op：{other}")),
+            }
+        }
+        // 发布状态（specs/065 FR-002）：只要求 base / 视图当前分支同名；tip 差异由 base
+        // 对话自己合并。状态读取可能按需建立视图，因此是慢请求。
+        "workViewPublishStateRequested" => {
+            let session_id = request
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "workViewPublishStateRequested without sessionId".to_string())?;
+            let owner = overlay_owner(core, session_id)?;
+            if let Some(reason) = publish_busy(core, &owner) {
+                let state = crate::work_view::PublishState::blocked("busy", reason);
+                return serde_json::to_value(state)
+                    .map_err(|error| format!("序列化发布状态失败：{error}"));
+            }
+            if let Err(reason) = ensure_view_ready(core, &owner) {
+                let state = crate::work_view::PublishState::blocked("view-unavailable", reason);
+                return serde_json::to_value(state)
+                    .map_err(|error| format!("序列化发布状态失败：{error}"));
+            }
+            if let Some(reason) = publish_busy(core, &owner) {
+                let state = crate::work_view::PublishState::blocked("busy", reason);
+                return serde_json::to_value(state)
+                    .map_err(|error| format!("序列化发布状态失败：{error}"));
+            }
+            match crate::work_view::publish_state(&owner) {
+                Ok(state) => serde_json::to_value(state)
+                    .map_err(|error| format!("序列化发布状态失败：{error}")),
+                Err(reason) => {
+                    let state = crate::work_view::PublishState::blocked("error", reason);
+                    serde_json::to_value(state)
+                        .map_err(|error| format!("序列化发布状态失败：{error}"))
+                }
+            }
+        }
+        // 发布（specs/065 FR-003 / FR-004）：bundle 在视图里生成，真实仓库只解包对象 +
+        // 原子 create 一个新 ref；不写工作树 / index / 当前分支。
+        "workViewPublishRequested" => {
+            let session_id = request
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "workViewPublishRequested without sessionId".to_string())?;
+            let branch = request
+                .get("branch")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "workViewPublishRequested without branch".to_string())?;
+            let owner = overlay_owner(core, session_id)?;
+            if let Some(reason) = publish_busy(core, &owner) {
+                let outcome = crate::work_view::PublishOutcome::failure("busy", reason);
+                return serde_json::to_value(outcome)
+                    .map_err(|error| format!("序列化发布结果失败：{error}"));
+            }
+            if let Err(reason) = ensure_view_ready(core, &owner) {
+                let outcome = crate::work_view::PublishOutcome::failure("view-unavailable", reason);
+                return serde_json::to_value(outcome)
+                    .map_err(|error| format!("序列化发布结果失败：{error}"));
+            }
+            if let Some(reason) = publish_busy(core, &owner) {
+                let outcome = crate::work_view::PublishOutcome::failure("busy", reason);
+                return serde_json::to_value(outcome)
+                    .map_err(|error| format!("序列化发布结果失败：{error}"));
+            }
+            let _guard = match crate::work_view::begin_publish(&owner) {
+                Ok(guard) => guard,
+                Err(reason) => {
+                    let outcome = crate::work_view::PublishOutcome::failure("busy", reason);
+                    return serde_json::to_value(outcome)
+                        .map_err(|error| format!("序列化发布结果失败：{error}"));
+                }
+            };
+            match crate::work_view::publish(&owner, branch) {
+                Ok(outcome) => serde_json::to_value(outcome)
+                    .map_err(|error| format!("序列化发布结果失败：{error}")),
+                Err(reason) => {
+                    let outcome = crate::work_view::PublishOutcome::failure("error", reason);
+                    serde_json::to_value(outcome)
+                        .map_err(|error| format!("序列化发布结果失败：{error}"))
+                }
             }
         }
         "smartNamingRequested" => {

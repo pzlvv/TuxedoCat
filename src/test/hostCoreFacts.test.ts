@@ -41,6 +41,24 @@ async function run(): Promise<void> {
     workViewChangesRequested: async () => ({ ok: false as const, kind: 'error' as const, error: '测试桩' }),
     workViewFileDiffRequested: async () => ({ ok: false as const, error: '测试桩' }),
     workViewFileIoRequested: async () => ({ ok: false as const, error: '测试桩' }),
+    workViewPublishStateRequested: async () => ({
+      kind: 'blocked' as const,
+      reason: 'error' as const,
+      message: '测试桩',
+      baseBranch: null,
+      baseCommit: null,
+      viewBranch: null,
+      viewCommit: null,
+      suggestedBranch: null,
+      uncommittedChanges: false,
+    }),
+    workViewPublishRequested: async () => ({
+      ok: false as const,
+      reason: 'error' as const,
+      message: '测试桩',
+      branch: null,
+      commit: null,
+    }),
     conversationListRequested: async (req) => {
       sent.push(req);
       return [{ sessionId: 'c1', title: 't' } as never];

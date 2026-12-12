@@ -4,6 +4,7 @@ import type { SessionCreator } from '../../shared/sessionCreator';
 import type { ModelRef } from '../../shared/llm/modelRef';
 import type { HostToWebviewWire } from '../../host/webviewMessages';
 import type { Message, QueuedMessagePayload, UserChoiceRequest, AgentMode, ThinkingMode, SettingsDefaults, Theme, LlmConfigPanelPayload, SessionRuntimeState, ApplyDefaultsPrompt, TodoEntry } from '../types';
+import type { WorkViewPublishResult, WorkViewPublishState } from '../../shared/workViewPublish';
 import type { SessionStatesStore } from '../sessionState';
 import { profileLog } from '../debug';
 import { handleStreamShowThinkingAnimation, handleStreamAiEnd, handleStreamQueryBegin, handleStreamQueryEnd, handleStreamStreamMessage, handleStreamStreamEnd, handleStreamCompressProgress } from './handlers/streamHandlers';
@@ -65,6 +66,12 @@ export interface UseMessageHandlerProps {
    * `false` 时新建对话空状态不渲染该入口。
    */
   setWorkViewCapable: (capable: boolean) => void;
+  /** 当前会话的文件存储归属（conversationLoaded.metadata.storage）：发布入口判据。 */
+  setConversationStorage: (v: 'workspace' | 'isolated') => void;
+  /** Overlay 发布状态（specs/065 FR-002）：webview 只渲染 Core / 宿主的事实。 */
+  setWorkViewPublishState: (v: WorkViewPublishState) => void;
+  /** Overlay 发布结果（specs/065 FR-003 / FR-004）。 */
+  setWorkViewPublishResult: (v: WorkViewPublishResult) => void;
   /**
    * 当前会话的文件存储归属（同步真相，specs/051 FR-003）。
    *
@@ -458,6 +465,17 @@ export function useMessageHandler(props: UseMessageHandlerProps): void {
           // 「勾了却静默无效」的形态。`deployable` 只参与渲染判据，入口不显示任何提示
           // （FR-003：需要部署时由宿主在发第一条消息时弹确认）。
           ctx.props.setWorkViewCapable(msg.isolatedWorkView || msg.deployable);
+          break;
+        case 'setWorkViewPublishState':
+          // 发布状态是 Core 的事实（specs/065 FR-002）：只按当前会话收下，不推断。
+          if (msg.sessionId === ctx.props.currentSessionIdRef.current) {
+            ctx.props.setWorkViewPublishState(msg.state);
+          }
+          break;
+        case 'setWorkViewPublishResult':
+          if (msg.sessionId === ctx.props.currentSessionIdRef.current) {
+            ctx.props.setWorkViewPublishResult(msg.result);
+          }
           break;
         case 'userMessageAccepted':
           // 提交被受理（specs/059 FR-004）：到这里才消费载体——清输入框 / 清挂起项、

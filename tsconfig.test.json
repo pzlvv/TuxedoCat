@@ -17,9 +17,11 @@
   ],
   "include": [
     "src/test/**/*.ts",
+    "electron/ElectronConversationManager.ts",
     "electron/fileOpen.ts",
     "electron/fileTypes.ts",
     "electron/sidebarFiles.ts",
+    "electron/sidebarPublish.ts",
     "electron/chatPlaceholderHtml.ts",
     "electron/workspaceBatchClose.ts",
     "electron/terminalShells.ts",

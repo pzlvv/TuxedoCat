@@ -633,6 +633,13 @@ impl Core {
                 return WorkViewState::ViewUnavailable(reason);
             }
         };
+        // 发布期间视图的 HEAD / refs 保持只读：新的工具调用 / 视图取数直接报 busy，
+        // 不排队到发布结束（specs/065 FR-006）。
+        if crate::work_view::is_publishing(&owner) {
+            return WorkViewState::ViewUnavailable(format!(
+                "会话 {owner} 的视图正在发布，暂不接受新的视图操作"
+            ));
+        }
         if let Some(handle) = crate::work_view::WorkViewHandle::of(&owner) {
             return WorkViewState::View(handle);
         }

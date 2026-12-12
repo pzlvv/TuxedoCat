@@ -19,6 +19,29 @@ import type { WebviewMessage } from '../src/host/webviewMessages.js';
 import type { UIHost } from '../src/host/UIHost.js';
 import { ConversationManager } from '../src/host/ConversationManager.js';
 
+type WebviewConversations = Extract<WebviewMessage, { type: 'conversationsData' }>['conversations'];
+
+/**
+ * 纯磁盘元数据 → webview 对话列表载荷。
+ *
+ * `storage` 必须随列表下发（specs/045 FR-001）：单视图 / 浮窗的对话列表用它显示
+ * Overlay 标记，发布项也用它判断「当前对话是不是 Overlay」。遗漏后列表看起来一切正常，
+ * 只是图标和发布入口静默消失，因此单独抽成可测函数。
+ */
+export function webviewConversations(
+  list: readonly ConversationMetadata[],
+): WebviewConversations {
+  return list.map((c) => ({
+    sessionId: c.sessionId,
+    title: c.title,
+    createdAt: c.createdAt,
+    updatedAt: c.updatedAt,
+    messageCount: c.messageCount,
+    parentSessionId: c.parentSessionId,
+    storage: c.storage,
+  }));
+}
+
 export class ElectronConversationManager extends ConversationManager {
   /** 推侧栏的出口（宿主能力：main 进程的 sidebarView.webContents.send） */
   private get outlet(): (channel: string, payload: unknown) => void {
@@ -65,14 +88,7 @@ export class ElectronConversationManager extends ConversationManager {
       // （specs/025 FR-001）
       this.host.sendToWebview({
         type: 'conversationsData',
-        conversations: list.map((c) => ({
-          sessionId: c.sessionId,
-          title: c.title,
-          createdAt: c.createdAt,
-          updatedAt: c.updatedAt,
-          messageCount: c.messageCount,
-          parentSessionId: c.parentSessionId,
-        })),
+        conversations: webviewConversations(list),
       });
     }
     // ③ 灯管线：归属索引 / 标签页聚合 / 离场补武装都在宿主回调里（任何目录都到达）

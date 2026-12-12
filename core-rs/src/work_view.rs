@@ -26,10 +26,14 @@
 
 #[allow(unused_imports)]
 pub use imp::{
-    bind_view_onto_workspace, capabilities, changes, enter, file_diff, list_view_dir, release,
-    remove, view_list, view_mkdir_all, view_read_chunk, view_rename, view_stat, view_unlink,
-    view_write_chunk, WorkView, WorkViewHandle,
+    active_ops, begin_publish, begin_view_op, bind_view_onto_workspace, capabilities, changes,
+    enter, file_diff, is_publishing, list_view_dir, publish, publish_state, release, remove,
+    view_list, view_mkdir_all, view_read_chunk, view_rename, view_stat, view_unlink,
+    view_write_chunk, PublishGuard, ViewOpGuard, WorkView, WorkViewHandle,
 };
+
+#[allow(unused_imports)]
+pub use crate::work_view_publish::{PublishOutcome, PublishState};
 
 /// 视图里一个路径的事实（`UiRequest.workViewFileIoRequested` 的 `stat` 应答）。
 ///
@@ -56,7 +60,7 @@ mod git_view;
 // 因此在任一给定平台上都有未使用导入属预期，整组放行（比按平台 / 测试分门别类放行更稳）。
 #[allow(unused_imports)]
 pub use git_view::{
-    ChangeEntry, ChangeScope, ChangeStatus, ChangesOutcome, FileDiffOutcome, GitView,
+    ChangeEntry, ChangeScope, ChangeStatus, ChangesOutcome, FileDiffOutcome, GitView, PublishFacts,
 };
 
 /// 取数请求里的相对路径校验（`dir` / `path`）：`'/'` 分隔，不允许绝对路径、`..` 分量

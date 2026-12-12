@@ -30,6 +30,8 @@ import type {
   WorkViewFileIoPayload,
   WorkViewFileIoResult,
   WorkViewFilesResult,
+  WorkViewPublishResult,
+  WorkViewPublishState,
 } from '../shared/AssistantEventBus.js';
 import type { ConversationSpaceInfo } from '../shared/webviewTypes.js';
 import type { McpServerInfo } from '../shared/webviewTypes.js';
@@ -210,6 +212,28 @@ export async function requestWorkViewFileIo(
   payload: WorkViewFileIoPayload,
 ): Promise<WorkViewFileIoResult> {
   return requireEventBus().requestCore({ type: 'workViewFileIoRequested', sessionId, payload });
+}
+
+/**
+ * Overlay 对话的发布状态（`UiRequest.workViewPublishStateRequested`，specs/065 FR-002）。
+ *
+ * 只要求 base 当前分支与视图当前分支同名；tip / 祖先 / 分叉由 base 对话自己合并。
+ */
+export async function requestWorkViewPublishState(
+  sessionId: string,
+): Promise<WorkViewPublishState> {
+  return requireEventBus().requestCore({ type: 'workViewPublishStateRequested', sessionId });
+}
+
+/**
+ * 把 Overlay 视图已提交的 HEAD 发布成真实仓库里的一个全新分支
+ * （`UiRequest.workViewPublishRequested`，specs/065 FR-003 / FR-004）。
+ */
+export async function requestWorkViewPublish(
+  sessionId: string,
+  branch: string,
+): Promise<WorkViewPublishResult> {
+  return requireEventBus().requestCore({ type: 'workViewPublishRequested', sessionId, branch });
 }
 
 /**

@@ -1115,3 +1115,172 @@ fn work_view_changes_require_a_mounted_view() {
     assert!(crate::work_view::changes("sess-never", "all").is_err());
     let _ = sandbox;
 }
+
+/// 在代理命名空间里跑一条 git（CWD = 真实工作区，看到的是叠加视图）。
+fn run_git_in_view(
+    proxy: &Arc<crate::mount_proxy::SessionProxy>,
+    workspace: &std::path::Path,
+    args: &[&str],
+) -> (i32, String, String) {
+    let mut argv = vec!["git".to_string()];
+    argv.extend(args.iter().map(|arg| arg.to_string()));
+    let mut env = crate::shell_env::child_env().expect("child env");
+    env.push("GIT_DISCOVERY_ACROSS_FILESYSTEM=1".to_string());
+    env.push("GIT_CONFIG_NOSYSTEM=1".to_string());
+    env.push("GIT_AUTHOR_NAME=t".to_string());
+    env.push("GIT_AUTHOR_EMAIL=t@example.com".to_string());
+    env.push("GIT_COMMITTER_NAME=t".to_string());
+    env.push("GIT_COMMITTER_EMAIL=t@example.com".to_string());
+    let id = proxy
+        .start_spawn(crate::mount_proxy::SpawnSpec {
+            argv,
+            cwd: workspace.to_path_buf(),
+            env,
+            stdin: None,
+        })
+        .expect("spawn git in view");
+    let outcome = proxy
+        .wait_spawn(
+            id,
+            std::time::Duration::from_secs(20),
+            None,
+            |_stdout, _stderr| {},
+        )
+        .expect("wait git in view");
+    (
+        outcome.code,
+        String::from_utf8_lossy(&outcome.stdout).to_string(),
+        String::from_utf8_lossy(&outcome.stderr).to_string(),
+    )
+}
+
+fn disk_git(workspace: &std::path::Path, args: &[&str]) -> (i32, String, String) {
+    let output = std::process::Command::new("git")
+        .args(args)
+        .current_dir(workspace)
+        .output()
+        .expect("run disk git");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).to_string(),
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+/// specs/065 的真 overlay 端到端：视图里提交的 HEAD 经 publish 变成真实仓库的新分支，
+/// 视图与真实仓库的工作树 / HEAD 都不动。
+#[test]
+fn work_view_publish_syncs_committed_branch_to_disk() {
+    in_namespace("work-view-publish", |sandbox| {
+        init_git(sandbox);
+        let workspace = sandbox.workspace.clone();
+        let workspace_text = workspace.to_string_lossy().to_string();
+        let session = "sess-publish";
+        let mut view =
+            crate::work_view::WorkView::register(&workspace_text, session).expect("登记视图");
+        view.ensure_mounted().expect("挂载视图");
+        let handle = crate::work_view::WorkViewHandle::of(session).expect("取视图句柄");
+        let proxy = Arc::clone(handle.proxy());
+
+        // 视图里写一个文件并提交：提交只落 upper，磁盘 HEAD 不动。
+        proxy
+            .write_file(&workspace.join("published.txt"), b"published\n")
+            .expect("写视图文件");
+        let (code, _, stderr) = run_git_in_view(&proxy, &workspace, &["add", "published.txt"]);
+        assert_eq!(code, 0, "git add 失败：{stderr}");
+        let (code, _, stderr) = run_git_in_view(&proxy, &workspace, &["commit", "-qm", "view"]);
+        assert_eq!(code, 0, "git commit 失败：{stderr}");
+        let view_head = run_git_in_view(&proxy, &workspace, &["rev-parse", "HEAD"])
+            .1
+            .trim()
+            .to_string();
+        let base_head = disk_git(&workspace, &["rev-parse", "HEAD"])
+            .1
+            .trim()
+            .to_string();
+        assert_ne!(view_head, base_head, "视图提交不得改动磁盘 HEAD");
+
+        let state = crate::work_view::publish_state(session).expect("发布状态");
+        assert_eq!(state.kind, "ready", "{state:?}");
+        assert_eq!(state.view_commit.as_deref(), Some(view_head.as_str()));
+        assert_eq!(state.base_commit.as_deref(), Some(base_head.as_str()));
+        assert_eq!(state.base_branch, state.view_branch);
+
+        let outcome = crate::work_view::publish(session, "overlay/e2e").expect("发布");
+        assert!(outcome.ok, "{outcome:?}");
+        assert_eq!(
+            disk_git(&workspace, &["rev-parse", "refs/heads/overlay/e2e"])
+                .1
+                .trim(),
+            view_head,
+            "目标分支必须指向视图 HEAD"
+        );
+        assert_eq!(
+            disk_git(&workspace, &["rev-parse", "HEAD"]).1.trim(),
+            base_head,
+            "发布不得移动真实仓库当前分支"
+        );
+        assert_eq!(
+            disk_git(&workspace, &["status", "--porcelain"]).1.trim(),
+            "",
+            "发布不得改动真实仓库工作树 / index"
+        );
+        assert_eq!(
+            run_git_in_view(&proxy, &workspace, &["rev-parse", "HEAD"])
+                .1
+                .trim(),
+            view_head,
+            "发布不得移动视图 HEAD"
+        );
+    });
+}
+
+/// 发布互斥：在途 IO 挡住发布；发布挡住新的 IO；release 延后到发布结束（specs/065 FR-006）。
+#[test]
+fn work_view_publish_guards_and_deferred_release() {
+    let root = std::env::temp_dir().join(format!("tc-publish-guard-{}", std::process::id()));
+    let workspace = root.to_string_lossy().to_string();
+    let owner = "sess-publish-guard";
+    let _view = crate::work_view::WorkView::register(&workspace, owner).expect("登记视图");
+    assert!(!crate::work_view::is_publishing(owner));
+
+    let op = crate::work_view::begin_view_op(owner).expect("登记在途 IO");
+    assert!(
+        crate::work_view::begin_publish(owner).is_err(),
+        "在途 IO 时不得进入发布"
+    );
+    drop(op);
+
+    let publish_guard = crate::work_view::begin_publish(owner).expect("进入发布");
+    assert!(crate::work_view::is_publishing(owner));
+    assert!(
+        crate::work_view::begin_view_op(owner).is_err(),
+        "发布中不得开始新的文件 IO"
+    );
+
+    // 发布期间 release：登记项必须还在，等守卫 Drop 后才真正释放。
+    crate::work_view::release("", owner);
+    assert!(
+        crate::work_view::is_publishing(owner),
+        "release 必须等发布结束"
+    );
+    drop(publish_guard);
+    for _ in 0..100 {
+        if !crate::work_view::is_publishing(owner) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!crate::work_view::is_publishing(owner));
+
+    // 延后 release 清掉登记项后，同一 owner 才能重新登记。
+    let mut re = crate::work_view::WorkView::register(&workspace, owner);
+    for _ in 0..100 {
+        if re.is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        re = crate::work_view::WorkView::register(&workspace, owner);
+    }
+    assert!(re.is_ok(), "延后 release 应移除登记项");
+}

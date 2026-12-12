@@ -15,6 +15,10 @@
  */
 
 import type { MessageData, MessageOrigin, TodoEntry } from '../shared/types.js';
+import type {
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from '../shared/workViewPublish.js';
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 import type { ThinkingEffort } from '../shared/settingsSnapshot.js';
@@ -271,6 +275,11 @@ export type HostToWebviewMessage = {
     updatedAt: number;
     messageCount: number;
     parentSessionId?: string;
+    /**
+     * 文件存储归属（specs/045 FR-001）：对话列表据此显示 Overlay 标记，也是发布项
+     * 是否可用的本地判据。缺失即存量 `workspace` 口径。
+     */
+    storage?: 'workspace' | 'isolated';
   }>;
 } | {
   /**
@@ -352,6 +361,8 @@ export type HostToWebviewMessage = {
       model?: string;
       provider?: string;
       role?: string;
+      /** 文件存储归属（specs/045 FR-001 / specs/065 FR-005）：发布入口判据 */
+      storage?: 'workspace' | 'isolated';
       /** 会话创建者（specs/025 FR-002）：镜像 shared `sessionCreator.ts` 判别联合 */
       creator?: { kind: 'user' } | { kind: 'agent'; workspaceId: string | null; sessionId: string };
       /**
@@ -492,6 +503,21 @@ export type HostToWebviewMessage = {
   /** 部署代理是否可能解决当下的不可用（Core 推导，宿主透传） */
   deployable: boolean;
   reason: string;
+} | {
+  /**
+   * Overlay 发布状态（specs/065 FR-002）。
+   *
+   * 与 `setStorageCapabilities` 同一口径：状态是 Core 的事实，宿主只透传；`sessionId`
+   * 由 `postToWebview` 补。
+   */
+  type: 'setWorkViewPublishState';
+  sessionId: string;
+  state: WorkViewPublishState;
+} | {
+  /** Overlay 发布结果（specs/065 FR-003 / FR-004）：成功带新分支与 tip，失败带 reason。 */
+  type: 'setWorkViewPublishResult';
+  sessionId: string;
+  result: WorkViewPublishResult;
 } | {
   /**
    * 挂载代理部署的进行状态（specs/051 FR-003 / FR-004 / FR-008）。
@@ -908,6 +934,25 @@ export type WebviewToHostMessage = (
    * 再以 `setStorageCapabilities` 推回。
    */
   type: 'requestStorageCapabilities';
+} | {
+  /**
+   * 索取 Overlay 对话的发布状态（specs/065 FR-002）。
+   *
+   * `sessionId` 必须是会话 id（可给本地子代理，Core 解析到视图所有者）；宿主经
+   * `UiRequest.workViewPublishStateRequested` 转发，回包再以 `setWorkViewPublishState` 推回。
+   */
+  type: 'requestWorkViewPublishState';
+  sessionId: string;
+} | {
+  /**
+   * 发布 Overlay 视图已提交的 HEAD（specs/065 FR-003 / FR-004）。
+   *
+   * 宿主经 `UiRequest.workViewPublishRequested` 转发，回包以 `setWorkViewPublishResult`
+   * 推回。目标分支必须不存在；发布不创建 commit、不写工作树 / index / 当前分支。
+   */
+  type: 'publishWorkViewBranch';
+  sessionId: string;
+  branch: string;
 } | {
   type: 'startNewConversation';
   sessionId: string;
