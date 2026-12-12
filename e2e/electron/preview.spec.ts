@@ -113,6 +113,14 @@ test('US-38 md 文件链接打开 Markdown 预览窗口（默认渲染视图）'
   await expect(modes.nth(2)).toHaveAttribute('aria-pressed', 'true');
   await expect(modes.nth(0)).toHaveAttribute('aria-pressed', 'false');
   await expect(modes.nth(1)).toHaveAttribute('aria-pressed', 'false');
+
+  // 渲染正文宽度跟随窗口（electron/monaco/markdown.css 的 .markdown-body 不设字宽
+  // 上限）：article 撑满窗口内容宽度，而不是居中留白。
+  const widths = await previewPage.evaluate(() => ({
+    article: document.querySelector('article.markdown-body')!.getBoundingClientRect().width,
+    viewport: window.innerWidth,
+  }));
+  expect(Math.abs(widths.article - widths.viewport)).toBeLessThanOrEqual(1);
 });
 
 test('US-38 md 链接带行号定位默认全文档', async () => {
