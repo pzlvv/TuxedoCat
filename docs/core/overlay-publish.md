@@ -1,0 +1,136 @@
+---
+owner: pzlvv
+last_reviewed: 2026-12-02
+---
+
+# 规格：Overlay 分支发布（publish）
+
+本文描述 Overlay 对话的 **publish**：把叠加视图里已经提交的分支 HEAD 同步成真实仓库里的一个
+**全新本地分支**。publish 不是 git commit——它不创建提交、不写工作树 / index、不切换当前分支、
+不重置视图。发布后视图仍停在原分支，真实工作区也仍停在原分支。
+
+publish 只检查一条一致性事实：真实仓库当前分支（base）与视图当前分支同名。两边 tip 的差异——
+base 前进、落后、分叉——不由 publish 判断，也不自动 rebase / merge；由 base 分支上的对话 / 用户
+自己合并并解冲突。
+
+## 1. 定义与不变量
+
+| 事实 | 发布前 | 发布后 |
+| --- | --- | --- |
+| 视图 HEAD | 视图当前分支的提交 | 不变 |
+| 视图 refs / index / 工作树 | 不变 | 不变 |
+| 真实仓库当前分支 / index / 工作树 | 不变 | 不变 |
+| 真实仓库 refs | 目标分支不存在 | 只多一个 `refs/heads/<name>` |
+| 真实仓库对象 | 不含视图新增提交 | 含视图提交（bundle 解包） |
+
+publish 与 git commit 是两个动作：需要发布的内容先在视图里 `git commit`；publish 没有提交信息
+输入，也不跑 hooks / 签名。目标分支不会被 checkout，也不会推送远端。
+
+## 2. 一致性判据
+
+publish 只比较**符号引用名**：
+
+- base 当前 HEAD 必须在分支上（detached 返回 `detached-head`）；
+- 视图当前 HEAD 必须在分支上（detached 同样 `detached-head`）；
+- 两边分支名必须相同（不同返回 `branch-mismatch`，原因点名两边分支）；
+- 视图 HEAD 必须有提交（没有返回 `no-commits`）。
+
+不比较 tip、祖先、基线、分叉或 ahead / behind。base 分支可以尚无提交（初始分支）：只要视图 HEAD
+有提交且分支同名，publish 允许创建分支，目标分支指向视图 HEAD。
+
+视图或磁盘工作树里未提交的改动不参与判据、不进入分支、也不阻塞发布；弹框提示「只同步已提交
+HEAD，未提交改动（含 ignored）留在原地」。发布不写视图的 HEAD / refs / index / 工作树，也不新增
+视图元数据；视图的持久化沿用既有 [Overlay 视图生命周期](conversation-work-view.md#6-生命周期)。
+
+## 3. 目标分支
+
+目标分支名由用户在弹框中指定并确认。Core 校验：
+
+- 符合 git ref 命名规则（`git check-ref-format --branch`）；
+- 在真实仓库中不存在；
+- 不与已有 `refs/heads/` 形成前缀冲突。
+
+存在 / 冲突 / 非法返回 `branch-exists` / `ref-conflict` / `invalid-branch-name`，不创建、不移动
+任何 ref。创建是原子的：`git update-ref --stdin` 的 `create` 要求目标 ref 不存在，并发创建同名
+分支时至多一个成功，另一个得到 `branch-exists`。没有快进、force、覆盖、重命名或删除已有分支的
+路径。
+
+界面预填的建议名由 Core 按真实仓库 ref 计算（`overlay/<会话短名>`，冲突时追加序号），必须是当前
+不存在且无前缀冲突的名字。上一次发布的分支名不作为预填值——它已经存在，publish 不记录「上次
+发布的分支」。
+
+## 4. 执行
+
+1. 视图里 `git bundle create <git-scratch>/publish-<id>.bundle <view-ref> --not <base-tip>`；
+   base tip 不在视图对象库里时生成完整 bundle（真实仓库已有公共历史，解包会去重）。
+2. 真实仓库里 `git bundle unbundle <bundle>`：只写对象，不创建 / 移动任何 ref。
+3. `git update-ref --stdin` 的 `create refs/heads/<name> <view-head>` 原子创建目标分支。
+4. 校验目标 ref 指向视图 HEAD，清理 bundle。
+
+对象传输与 ref 创建分离：传输失败发生在 ref 创建之前，目标 ref 不存在（对象可能残留，无害）；
+原子创建失败时目标 ref 不存在或保持原值。bundle 写在视图外的 `git-scratch`，不进 upper。
+
+## 5. 入口与两种宿主
+
+publish 入口是共享 webview 会话头部的按钮，只在 `isolated` 的顶层对话显示；`workspace` 对话与
+本地子代理对话不显示。左键不触发发布；右键按钮弹出 webview 内自绘菜单：
+
+- 菜单打开时经 `UiRequest.workViewPublishStateRequested` 取最新状态；请求未回时显示检查中；
+- ready 显示「发布到分支…」，点击打开分支名弹框；
+- blocked 显示原因，发布项禁用，不打开弹框；
+- 菜单在外部点击 / Esc / 窗口尺寸变化 / 失焦时关闭。
+
+弹框展示 base / 视图两支的 branch + commit、未提交改动的警告，以及「tip 差异由 base 对话合并 /
+解冲突」的说明。确认后经 `UiRequest.workViewPublishRequested` 发布；成功显示新分支名与复制入口，
+失败在弹框内显示原因并保持打开，方便改名重试。
+
+Electron 多视图与 VS Code 单视图呈现同一套按钮 / 菜单 / 弹框：webview 消息
+`requestWorkViewPublishState` / `publishWorkViewBranch` 经共享 `WebviewMessageHandler` 翻译成
+Core 的 `UiRequest`，结果分别以 `setWorkViewPublishState` / `setWorkViewPublishResult` 推回
+来源会话。宿主不计算 git 事实，也不缓存状态。远端 Core 的发布在 Core 所在机器执行，宿主只渲染
+结果。
+
+## 6. 支持边界
+
+| 情形 | 预期 |
+| --- | --- |
+| 非 git 工作区 | blocked `not-a-git-workspace`；无发布出口 |
+| `.git` 是文件（worktree / submodule）/ bare | blocked `unsupported-git-layout` |
+| 使用 Git LFS | blocked `lfs`；bundle 不带 LFS 对象 |
+| shallow 仓库 | blocked `shallow-repository` |
+| 工作区包含子模块 | blocked `submodule` |
+| base / 视图 HEAD detached | blocked `detached-head` |
+| base 与视图当前分支不同名 | blocked `branch-mismatch` |
+| 视图 HEAD 没有提交 | blocked `no-commits` |
+| 视图 / 代理不可用 | blocked `view-unavailable` |
+| owner、子代理、后台 Bash、在途 Transfer 忙 | blocked `busy`；空闲后重试 |
+| 视图有未提交改动 | 允许；只同步 HEAD；改动留在视图 |
+| base 与视图 tip 不同 | 允许；冲突由 base 对话处理 |
+
+发布期间视图级互斥生效：新的工具执行、视图文件 IO / Transfer 在 `publishing` 时直接失败；
+视图关闭 / 删除延后到发布结束，不出现半读视图或半建分支。
+
+## 7. 失败路径
+
+| 情形 | 预期 |
+| --- | --- |
+| 目标分支已存在 | `branch-exists`；不创建 / 不移动 / 不覆盖 ref |
+| 分支名非法 | `invalid-branch-name`；不创建 ref |
+| 与已有 ref 前缀冲突 | `ref-conflict`；不创建 ref |
+| 并发创建同名分支 | 原子 `create` 只有一个成功；另一个 `branch-exists` |
+| 对象传输失败 | 无目标 ref；视图与磁盘不变 |
+| 对象写入失败 | 无目标 ref；对象可能部分残留 |
+| ref 原子创建失败 | 无目标 ref；对象残留无害 |
+| 发布期间 webview 关闭 | Core 继续完成或失败；分支状态留日志 |
+| Core 在发布中途崩溃 | 目标 ref 要么不存在，要么指向视图 HEAD |
+| Core 重启 | 分支留在磁盘；视图 HEAD / upper 保留；可再次发布 |
+
+## 8. 与 Overlay 视图的关系
+
+publish 不改变 Overlay 视图的形态、归属或生命周期；视图仍在原分支，下一次 publish 从同一视图
+继续。删除 / 重置视图不删除已发布的分支；分支直接在真实仓库里用 git 查看、merge 或丢弃。
+
+与 [第 8 节「与分支历史的区别」](conversation-work-view.md#8-与分支历史的区别) 的口径一致：
+publish 只做「已提交分支 → 新磁盘分支」的同步，不做 git commit 历史、回滚、分支更新或跨对话合并。
+base 与视图 tip 的差异、以及发布分支合回 base 时的冲突，由 base 分支上的对话 / 用户自己用 git
+处理。

@@ -371,3 +371,29 @@ last_reviewed: 2026-12-04
    归属仍在创建时一次写定，没有迁移入口。
 6. 子代理会话的宿主投影沿用既有判据：Overlay 标识、文件浏览器取数分流、工具卡片链接、
    变更视图与打开时的部署闸门都因它是 `isolated` 而自动覆盖，不新增「这是子代理」分支。
+
+### US-81 Overlay 分支发布
+
+作为用户，我希望在 base 与 Overlay 视图处于同一分支时，把视图里已经提交的分支发布成真实仓库
+里的一个新分支，这样我可以在不动当前工作树和当前分支的情况下，用 git 审查、合并或丢弃它，
+并且继续在原 Overlay 视图里迭代；分支差异和冲突由 base 对话处理。
+
+验收标准：
+
+1. 发布入口是共享 webview 会话头部的按钮，只在 `isolated` 顶层对话显示；`workspace` 对话与
+   本地子代理对话不显示。右键按钮弹出 webview 内菜单；Electron 多视图与 VS Code 单视图呈现
+   同一套菜单与弹框，不走宿主原生菜单。
+2. 一致性判据只有 base 与视图当前分支同名；任一侧 detached 返回 `detached-head`，不同名返回
+   `branch-mismatch`，视图 HEAD 无提交返回 `no-commits`。tip 前进、落后、分叉都不阻塞，也不自动
+   rebase / merge；发布不修改 base 分支。
+3. 目标分支由用户指定，必须不存在；非法 / 已存在 / 与已有 ref 前缀冲突分别返回
+   `invalid-branch-name` / `branch-exists` / `ref-conflict`。创建是原子的 `ref 必须不存在` 操作；
+   并发同名时至多一个成功；没有快进 / force / 覆盖路径。
+4. 发布成功后目标分支 tip 等于视图 HEAD，历史等于视图已提交历史；没有创建 commit，没有写视图或
+   真实仓库的工作树 / index / 当前分支；视图仍停在原分支。视图 / 磁盘里未提交的改动不进入分支，
+   仍留在原地。
+5. 同名再次发布返回 `branch-exists`；下一次发布需要新的分支名。发布不记录「上次发布的分支」，
+   分支直接在真实仓库里用 git 查看。
+6. 非 git、`.git` 文件（worktree / submodule）、bare、shallow、LFS、子模块、owner 组忙、视图
+   不可用时返回对应 blocked reason，不创建分支；对象传输 / ref 创建失败时目标 ref 不存在，
+   错误在弹框内可见。远端 Core 的分支建在 Core 所在机器。

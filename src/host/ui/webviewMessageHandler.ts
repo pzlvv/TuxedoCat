@@ -32,7 +32,12 @@ import type {
   WebviewMessage,
   WebviewToHostMessage,
 } from '../webviewMessages.js';
-import type { SessionRuntimeState, UiEvent } from '../../shared/AssistantEventBus.js';
+import type {
+  SessionRuntimeState,
+  UiEvent,
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from '../../shared/AssistantEventBus.js';
 import { requireEventBus } from '../../shared/AssistantEventBus.js';
 import type { UserChoiceManager } from './userChoice.js';
 import type { LLMConfigPanelTrigger, QueuedMessageState } from './ports.js';
@@ -52,6 +57,8 @@ import {
   requestSkills,
   requestSmartNaming,
   requestStorageCapabilities,
+  requestWorkViewPublish,
+  requestWorkViewPublishState,
 } from '../coreFacts.js';
 import { applyLlmConfigSave } from '../llmConfigSave.js';
 import { sameMcpEnabledList } from '../../shared/utils/mcpList.js';
@@ -374,6 +381,9 @@ export class WebviewMessageHandler {
       entry('requestSessionTodos', (msg, ctx) => this.handleRequestSessionTodos(msg, ctx)),
       entry('requestMcpServers', (msg) => this.handleRequestMcpServers(msg)),
       entry('requestStorageCapabilities', (_msg, ctx) => this.handleRequestStorageCapabilities(ctx.sender)),
+      // Overlay 发布（specs/065）：状态与发布都按会话路由到 Core，宿主不计算 git 事实。
+      entry('requestWorkViewPublishState', (msg) => this.handleRequestWorkViewPublishState(msg.sessionId)),
+      entry('publishWorkViewBranch', (msg) => this.handlePublishWorkViewBranch(msg.sessionId, msg.branch)),
       entry('getConversations', () => this.handleGetConversations()),
       // 会话运行时状态全量快照：状态流只在「变化」时推，视图创建 / 激活不会补发，
       // 新视图会错过广播；webview 启动 / 切到单视图时主动拉一次（按来源回包）。
@@ -550,6 +560,50 @@ export class WebviewMessageHandler {
     } else {
       this.host.sendToWebview(message);
     }
+  }
+
+  /**
+   * Overlay 发布状态（specs/065 FR-002）：每次右键都向 Core 取最新事实，宿主不缓存。
+   * 失败也回一条 blocked 状态，界面按 reason 显示可读原因。
+   */
+  private async handleRequestWorkViewPublishState(sessionId: string): Promise<void> {
+    let state: WorkViewPublishState;
+    try {
+      state = await requestWorkViewPublishState(sessionId);
+    } catch (error) {
+      state = {
+        kind: 'blocked',
+        reason: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        baseBranch: null,
+        baseCommit: null,
+        viewBranch: null,
+        viewCommit: null,
+        suggestedBranch: null,
+        uncommittedChanges: false,
+      };
+    }
+    this.postToWebview(sessionId, { type: 'setWorkViewPublishState', state });
+  }
+
+  /**
+   * 发布（specs/065 FR-003 / FR-004）：目标分支名由用户给出，Core 原子创建新 ref；
+   * 宿主只转发并回传结果，不在本地判 git 成功 / 失败。
+   */
+  private async handlePublishWorkViewBranch(sessionId: string, branch: string): Promise<void> {
+    let result: WorkViewPublishResult;
+    try {
+      result = await requestWorkViewPublish(sessionId, branch);
+    } catch (error) {
+      result = {
+        ok: false,
+        reason: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        branch: null,
+        commit: null,
+      };
+    }
+    this.postToWebview(sessionId, { type: 'setWorkViewPublishResult', result });
   }
 
   private async handleRequestMcpServers(message: Extract<WebviewToHostMessage, { type: 'requestMcpServers' }>): Promise<void> {

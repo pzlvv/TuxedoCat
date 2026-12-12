@@ -113,6 +113,22 @@ pub enum ChangesOutcome {
     NotAGitWorkspace,
 }
 
+/// 发布状态需要的视图侧事实（specs/065 FR-002）。
+///
+/// `branch` / `branch_ref` 为 `None` = detached HEAD；`head` 为 `None` = 还没有提交。
+/// `uncommitted` 只用于弹框提示，不参与发布判据。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishFacts {
+    /// 当前分支短名（`main` / `feature/x`）
+    pub branch: Option<String>,
+    /// 当前分支完整 ref（`refs/heads/main`）
+    pub branch_ref: Option<String>,
+    /// 视图 HEAD 提交；`None` = 全新仓还没有提交
+    pub head: Option<String>,
+    /// 视图工作树里是否有未提交改动（含未跟踪、不含 ignored）
+    pub uncommitted: bool,
+}
+
 /// 文件两侧原文的取数结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileDiffOutcome {
@@ -172,6 +188,120 @@ impl<'a> GitView<'a> {
         // `git show HEAD:./<rel>` 不读索引，因此这里不必 `read-tree`：两侧原文与索引无关。
         let before = run.head_version(rel)?;
         Ok(FileDiffOutcome::Git { before, after })
+    }
+
+    /// 发布状态需要的视图侧事实（specs/065 FR-002）。
+    ///
+    /// 与变更清单共用临时索引：`git status` 只写视图外的副本，不把 stat 信息写进
+    /// `upper/.git/index`。
+    pub fn publish_facts(&self) -> Result<PublishFacts, String> {
+        let mut run = self.prepare_runner()?;
+        if !run.is_inside_git_work_tree()? {
+            // 磁盘侧 repo_shape 已确认是 git；视图侧看不到仓库是接线 / 挂载异常，
+            // 按视图不可用处理（fail-closed），不伪装成 detached HEAD。
+            return Err("视图不在 git 仓库内".to_string());
+        }
+        let branch_ref = run.current_branch_ref()?;
+        let branch = branch_ref
+            .as_deref()
+            .map(|full| full.strip_prefix("refs/heads/").unwrap_or(full).to_string());
+        let head = run.head_commit()?;
+        let uncommitted = run.has_uncommitted_changes()?;
+        Ok(PublishFacts {
+            branch,
+            branch_ref,
+            head,
+            uncommitted,
+        })
+    }
+
+    /// 在视图里生成发布用的 bundle（specs/065 FR-004）。
+    ///
+    /// `view_commit` 是状态检查时捕获的视图 HEAD。git bundle 的 tip 必须是 ref，因此以
+    /// 当前分支 ref 生成，生成前后都校验它仍指向 `view_commit`；发布准备期间视图 HEAD
+    /// 变化时直接失败，不把用户没确认的提交带进 bundle。
+    ///
+    /// `base` 是真实仓库当前分支的 tip：只有视图提交不在 base 的历史里时才排除 base，
+    /// 避免「视图落后 / 同 tip」被 `--not` 排除成空 bundle；base 不在视图对象库里时生成
+    /// 完整 bundle（真实仓库已有公共历史，解包会去重）。
+    pub fn bundle_create(
+        &self,
+        file: &Path,
+        view_commit: &str,
+        base: Option<&str>,
+    ) -> Result<(), String> {
+        let mut run = self.prepare_runner()?;
+        if !run.is_inside_git_work_tree()? {
+            return Err("视图不在 git 仓库内".to_string());
+        }
+        let branch_ref = run
+            .current_branch_ref()?
+            .ok_or_else(|| "视图 HEAD 不在分支上，无法生成发布 bundle".to_string())?;
+        let commit_spec = format!("{view_commit}^{{commit}}");
+        let (code, _, stderr) = run.git(&["cat-file", "-e", &commit_spec])?;
+        if code != 0 {
+            return Err(format!(
+                "视图 HEAD 提交 {view_commit} 不存在：{}",
+                stderr.trim()
+            ));
+        }
+        let (code, stdout, stderr) = run.git(&["rev-parse", &branch_ref])?;
+        if code != 0 {
+            return Err(format!("读取视图分支 tip 失败：{}", stderr.trim()));
+        }
+        if stdout.trim() != view_commit {
+            return Err(format!(
+                "视图 HEAD 在发布准备期间变化（确认时 {view_commit}，当前 {}），请重新发布",
+                stdout.trim()
+            ));
+        }
+        let file = file
+            .to_str()
+            .ok_or_else(|| "发布 bundle 路径不是 UTF-8".to_string())?;
+        let base = match base {
+            Some(base) => {
+                let spec = format!("{base}^{{commit}}");
+                let (exists, _, _) = run.git(&["cat-file", "-e", &spec])?;
+                if exists != 0 {
+                    None
+                } else {
+                    // code 0 = 视图提交在 base 历史里（视图落后 / 同 tip），不能用 --not
+                    let (ancestor, _, _) =
+                        run.git(&["merge-base", "--is-ancestor", view_commit, base])?;
+                    if ancestor == 0 {
+                        None
+                    } else {
+                        Some(base)
+                    }
+                }
+            }
+            None => None,
+        };
+        let mut args = vec!["bundle", "create", file, branch_ref.as_str()];
+        if let Some(base) = base {
+            args.push("--not");
+            args.push(base);
+        }
+        let (code, _, stderr) = run.git(&args)?;
+        if code != 0 {
+            return Err(format!("git bundle create 失败：{}", stderr.trim()));
+        }
+        // bundle 已生成；再确认 tip 是用户确认的那颗提交（防止 ref 在两次命令间移动）。
+        let (code, stdout, stderr) = run.git(&["bundle", "list-heads", file])?;
+        if code != 0 {
+            return Err(format!("git bundle list-heads 失败：{}", stderr.trim()));
+        }
+        let tip = stdout
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().next())
+            .unwrap_or("");
+        if tip != view_commit {
+            return Err(format!(
+                "bundle tip 与确认的视图 HEAD 不一致（期望 {view_commit}，实际 {tip}）"
+            ));
+        }
+        Ok(())
     }
 
     /// 建临时索引：所有 git 命令都只写视图外的这份副本，视图与磁盘的索引都不被改动。
@@ -298,6 +428,55 @@ impl<'a> Runner<'a> {
             return Err(format!("git read-tree HEAD 失败：{}", stderr.trim()));
         }
         Ok(())
+    }
+
+    /// 当前分支完整 ref；detached HEAD 回 `None`。
+    fn current_branch_ref(&mut self) -> Result<Option<String>, String> {
+        let (code, stdout, stderr) = self.git(&["symbolic-ref", "-q", "HEAD"])?;
+        if code == 0 {
+            let reference = stdout.trim();
+            if reference.is_empty() {
+                return Err("git symbolic-ref 返回空 ref".to_string());
+            }
+            return Ok(Some(reference.to_string()));
+        }
+        if code == 1 && stderr.trim().is_empty() {
+            return Ok(None);
+        }
+        Err(format!("git symbolic-ref 失败：{}", stderr.trim()))
+    }
+
+    /// 视图 HEAD 提交；全新仓还没有提交时回 `None`。
+    fn head_commit(&mut self) -> Result<Option<String>, String> {
+        let (code, stdout, stderr) = self.git(&["rev-parse", "--verify", "-q", "HEAD"])?;
+        if code == 0 {
+            let head = stdout.trim();
+            if head.is_empty() {
+                return Err("git rev-parse HEAD 返回空提交".to_string());
+            }
+            return Ok(Some(head.to_string()));
+        }
+        if stderr.trim().is_empty() {
+            return Ok(None);
+        }
+        Err(format!("git rev-parse HEAD 失败：{}", stderr.trim()))
+    }
+
+    /// 视图工作树是否有未提交改动（含未跟踪、不含 ignored）。
+    ///
+    /// 用临时索引 `read-tree HEAD` 后跑 `status`：视图的真实索引不被写，stat 信息也不会
+    /// copy-up 到 upper。没有 HEAD 时按「全部未提交」处理（发布本身会被 `no-commits` 拦住）。
+    fn has_uncommitted_changes(&mut self) -> Result<bool, String> {
+        if !self.has_head()? {
+            return Ok(true);
+        }
+        self.sync_index_to_head()?;
+        let (code, stdout, stderr) =
+            self.git(&["status", "--porcelain", "--untracked-files=normal"])?;
+        if code != 0 {
+            return Err(format!("git status 失败：{}", stderr.trim()));
+        }
+        Ok(!stdout.trim().is_empty())
     }
 
     fn is_inside_git_work_tree(&mut self) -> Result<bool, String> {
