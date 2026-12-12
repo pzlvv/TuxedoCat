@@ -98,7 +98,7 @@ test('US-21 重命名会话（行内编辑，Enter 提交）', async () => {
   expect(renamed.title).toBe('调研笔记 V2');
 });
 
-test('US-21 发起重命名请求（智能命名由宿主执行）', async () => {
+test('US-21 从 ⋯ 菜单发起智能命名请求（智能命名由宿主执行）', async () => {
   const { page, host } = handle;
   await seedConversations();
   await page.locator('button[title="对话历史"]').click();
@@ -108,7 +108,9 @@ test('US-21 发起重命名请求（智能命名由宿主执行）', async () =>
   await page.waitForTimeout(400);
   const alphaRow2 = dropdown.locator('.group', { hasText: '调研笔记' }).first();
   await alphaRow2.hover();
-  const smartButton = alphaRow2.locator('button[title="智能命名"]');
+  // 智能命名已收编进 ⋯ 菜单（与发布项同一入口），不再挂在行内按钮组。
+  await alphaRow2.locator('button[title="更多"]').click();
+  const smartButton = page.getByRole('button', { name: '智能命名' });
   await expect(smartButton).toBeVisible({ timeout: 5_000 });
   await smartButton.click();
   const requested = await host.waitForSent('requestSmartNaming');
