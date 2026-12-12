@@ -74,6 +74,7 @@ US↔e2e 映射、specs/ 结构与闸门、缺陷规格、主题规格 frontmatt
 | `docs/core/tool-read-guard.md` | Read 与 Edit / Write 的时效契约：内容指纹、失效判定、拒绝文案与记录生命周期 |
 | `docs/core/tool-result-limits.md` | 工具结果上限：统一 4K + 落盘信封、Read 的 10K 窗口与 footer 续读、事实归属与测试落点 |
 | `docs/core/conversation-work-view.md` | 对话隔离工作视图：能力判据、overlay 结构、命名空间、工具语义与生命周期 |
+| `docs/core/overlay-publish.md` | Overlay 分支发布：branch match 判据、目标分支原子创建、入口与失败路径 |
 | `docs/core/mount-proxy.md` | Overlay 挂载代理：分发与安装判据、特权阶段时序、代执行协议、进程链、失败路径与威胁模型 |
 | `docs/core/standalone-core-boundaries.md` | Core 的边界与验收：宿主侧事实读取、落点与测试 |
 | `docs/core/core-daemon.md` | Core 进程的 daemon：进程形态、通道模型、生命周期、控制通道协议 |

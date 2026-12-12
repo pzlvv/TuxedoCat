@@ -58,6 +58,8 @@ core 事实的唯一来源是帧通道：宿主不直接读取 core 的磁盘数
 | Overlay 对话的变更清单 | `UiRequest.workViewChangesRequested`（`sessionId` + `scope`；`not-a-git-workspace` 与 `error` 分开；条目带 `status`（`A` / `M` / `R`）与 `oldPath`，宿主据此渲染状态字母，不从行数反推） |
 | Overlay 对话的文件两侧原文 | `UiRequest.workViewFileDiffRequested`（`sessionId` + `path`；`before` 为 `null` = 新增） |
 | Overlay 对话的视图文件 IO | `UiRequest.workViewFileIoRequested`（`sessionId` + `payload`：`op` + 工作区相对 `path`；跨工作区传输的视图端经它读写字节，宿主读不到挂载点） |
+| Overlay 对话的发布状态 | `UiRequest.workViewPublishStateRequested`（`sessionId`；只比较 base 与视图当前分支同名，tip / 祖先 / 分叉由 base 对话处理） |
+| Overlay 对话的发布 | `UiRequest.workViewPublishRequested`（`sessionId` + `branch`；目标必须新建，原子 create；失败回 reason + message，不创建 / 移动 ref） |
 | 远程工作区文件监听注册 | `UiRequest.watchWorkspaceFileRequested`（`watchId` + `workspacePath` + `path`；失败回 `{ ok: false, error }`） |
 | 远程工作区文件监听注销 | `UiRequest.unwatchWorkspaceFileRequested`（`watchId` + `workspacePath`；未知 id 幂等） |
 | 远程工作区文件变化 | `CoreEvent.workspaceFileChanged`（只带 `watchId` / `path` / `kind` / `mtimeMs` / `size` / `error`，不带文件内容；宿主经 SFTP 读内容） |

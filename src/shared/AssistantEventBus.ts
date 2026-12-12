@@ -23,6 +23,10 @@ import type { ModelRef } from './llm/modelRef.js';
 import type { PermissionResult, ToolProgressData } from './tools/Tool.js';
 import type { UserChoiceOptions, UserChoiceResult } from './UserChoiceQueue.js';
 import type { ConversationMetadata } from './history/Conversation.js';
+import type {
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from './workViewPublish.js';
 import type { SessionCreator } from './sessionCreator.js';
 import type { ConversationSpaceInfo } from './webviewTypes.js';
 import type { McpServerDefinition, SettingsSnapshot, ThinkingEffort } from './settingsSnapshot.js';
@@ -515,6 +519,16 @@ export type WorkViewFileIoPayload =
   | { op: 'read'; path: string; offset: number; length: number }
   | { op: 'write'; path: string; offset: number; bytes: number[] };
 
+/**
+ * 发布形状（specs/065）定义在 `shared/workViewPublish.ts`：webview 的 wire 类型也引用它，
+ * 从 `AssistantEventBus.ts` 引会把 Node 侧会话类型链带进 `tsconfig.webview.json`。
+ */
+export type {
+  WorkViewPublishReason,
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from './workViewPublish.js';
+
 export type CoreRequestResultMap = {
   toolPermissionRequested: PermissionResult;
   userChoice: UserChoiceResult;
@@ -919,6 +933,20 @@ export type UiRequest =
    * 对真实磁盘的读写：那会把「看起来是这个对话的文件、实际是磁盘」的形态交给调用方。
    */
   | { type: 'workViewFileIoRequested'; sessionId: string; payload: WorkViewFileIoPayload }
+  /**
+   * Overlay 对话的发布状态（specs/065 FR-002）。
+   *
+   * 只要求 base 当前分支与视图当前分支同名；tip / 祖先 / 分叉不阻塞。状态读取可能
+   * 按需建立视图，因此是慢请求。
+   */
+  | { type: 'workViewPublishStateRequested'; sessionId: string }
+  /**
+   * 把 Overlay 视图已提交的 HEAD 发布成真实仓库里的一个全新分支（specs/065 FR-003 / FR-004）。
+   *
+   * `branch` 由用户指定，必须不存在且无 ref 前缀冲突；Core 原子创建，不创建 commit、
+   * 不写工作树 / index / 当前分支。`sessionId` 可以是本地子代理，Core 解析到视图所有者。
+   */
+  | { type: 'workViewPublishRequested'; sessionId: string; branch: string }
   /** 智能命名：读会话消息 + 调 LLM + 解析标题（`history/smartNaming` 的等价物） */
   | { type: 'smartNamingRequested'; sessionId: string }
   /**
@@ -1071,6 +1099,8 @@ export type UiRequestResultMap = {
   workViewChangesRequested: WorkViewChangesResult;
   workViewFileDiffRequested: WorkViewFileDiffResult;
   workViewFileIoRequested: WorkViewFileIoResult;
+  workViewPublishStateRequested: WorkViewPublishState;
+  workViewPublishRequested: WorkViewPublishResult;
   smartNamingRequested: { title: string };
   balanceRequested: {
     totalBalance: number;

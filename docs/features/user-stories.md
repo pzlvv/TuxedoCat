@@ -19,7 +19,7 @@ last_reviewed: 2026-11-29
 
 | 分册 | Epic | 收录 |
 | --- | --- | --- |
-| [对话与输入](user-stories/dialog-core.md) | EP-1 对话核心、EP-2 输入区与会话配置、EP-13 会话交互增强 | US-1～11、US-46～49、US-51～52、US-73、US-75、US-79 |
+| [对话与输入](user-stories/dialog-core.md) | EP-1 对话核心、EP-2 输入区与会话配置、EP-13 会话交互增强 | US-1～11、US-46～49、US-51～52、US-73、US-75、US-79、US-81 |
 | [消息呈现与确认](user-stories/messages.md) | EP-3 消息呈现、EP-4 权限与用户确认、EP-11 通知与国际化 | US-12～18、US-40～41 |
 | [会话管理与 LLM 配置](user-stories/sessions-and-llm.md) | EP-5 会话管理、EP-6 LLM 配置 | US-19～26 |
 | [工具与技能](user-stories/tools.md) | EP-7 工具与技能、US-50 联网搜索（客户端工具） | US-27～29、US-45、US-50、US-67、US-74、US-76～78 |
@@ -73,6 +73,7 @@ last_reviewed: 2026-11-29
 | `e2e/terminal/terminalUi.spec.ts` | US-54（首标签自动建立的页面侧）、US-55（标签新建 / 切换 / 关闭、断开态覆盖层与重连、主题跟随、复制粘贴） | terminal 页面 |
 | `e2e/webview/userChoicePaging.spec.ts` | US-58（分页进度 / 单选翻页 / 多选与其他并存 / Enter 语义 / answers 载荷） | webview UI |
 | `e2e/webview/spinModeInput.spec.ts` | US-39（spin 输入禁用的渲染层：禁用 + placeholder + 停止按钮转黄 + 单向不退出） | webview UI |
+| `e2e/webview/overlayPublish.spec.ts` | US-81（右键菜单 / ready / blocked / branch-exists / 入口显隐 / 多视图） | webview UI |
 | `e2e/electron/tabContextMenu.spec.ts` | US-48（菜单条目与顺序 / 置灰终态 / 关闭动作 / 复制工作区路径 / 他区忙碌汇总确认） | Electron 整应用 |
 | `e2e/electron/titlebarMenuHover.spec.ts` | US-48（原生菜单关闭后触发按钮不残留 hover 高亮：`popup` 的 `callback` 补发 `mouseLeave`） | Electron 整应用 |
 | `e2e/electron/remoteTaskSurvival.spec.ts` | US-64（三选对话框 / 后台运行存活的远端 Core / 立即关闭终止 / 退出确认链取消中止）、US-65（认领原 Core / 孤儿期间内容可见 / 任务继续完成 / 离场完成后重开绿灯） | Electron 整应用（真实 SSH 远端，`electron-ssh` 车道） |
@@ -111,7 +112,11 @@ overlayfs + `userxattr`）与真实 LLM 轮次，CI 容器不提供，e2e 豁免
 与 `work_view_tests`（父子共用上层、写入互见）锁定；US-63 验收 10 与 US-38 验收 10 的 Overlay 取数——整链路要真实的 overlay 挂载
 （用户命名空间 + overlayfs + `userxattr`），CI 容器不提供，e2e 豁免；由 core-rs
 `work_view_tests` 的命名空间内用例（视图内改动进清单、`scope` 分流、取数不写视图、非 git
-工作区回事实）与 `src/test/fileOpen.test.ts` 的三种结果分支锁定；US-64 / US-65 的退出逐区三选混合决策（多远程工作区各选各的）、孤儿期间挂起
+工作区回事实）与 `src/test/fileOpen.test.ts` 的三种结果分支锁定；US-81 的发布 UI 由
+`e2e/webview/overlayPublish.spec.ts` 覆盖，真实 overlay + git 的整链路需要 mount proxy 与可写
+仓库，CI e2e 车道不提供，e2e 豁免；由 core-rs `work_view_publish_tests`（branch match /
+目标必须新建 / 原子 create / 视图与磁盘不变）与 `work_view_tests`（真实 overlay 上提交后发布）
+锁定；US-64 / US-65 的退出逐区三选混合决策（多远程工作区各选各的）、孤儿期间挂起
 请求的重弹与 1 小时超时不再重弹、daemon 空闲判定的宽限口径——`remoteTaskSurvival.spec.ts`
 覆盖对话框与主链路，其余场景依赖真实远端的多实例与长等待，由 `core-rs` 的 `daemon_tests`
 （孤儿化 / 认领 / 空闲判定 / 并发认领）与 `src/test/remoteCoreDaemon.test.ts` 锁定；

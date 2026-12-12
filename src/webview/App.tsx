@@ -11,6 +11,7 @@ import { createSessionState, SessionStatesStore } from './sessionState';
 
 import UserChoiceOverlay from './UserChoiceOverlay';
 import LLMConfigPanel from './LLMConfigPanel';
+import { OverlayPublish } from './OverlayPublish';
 import { RewindConfirmDialog } from './components/RewindConfirmDialog';
 import { MountProxyDialog, type MountProxyDeployState } from './components/MountProxyDialog';
 import { rewindPreview as computeRewindPreview } from './rewindTimeline';
@@ -24,6 +25,10 @@ import { countTodoProgress, type TodoProgress } from '../host/todoProgress';
 import { collectRunningSubAgents, type RunningSubAgentBrief } from '../shared/sessionRuntime';
 import { shouldAutoExpandSubSessions } from '../host/ui/conversationTreeDefaults';
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes';
+import type {
+  WorkViewPublishResult,
+  WorkViewPublishState,
+} from '../shared/workViewPublish';
 import type { ModelRef } from '../shared/llm/modelRef';
 import type { SessionCreator } from '../shared/sessionCreator';
 import { remapThinkingEffortForModel } from '../shared/llm/thinkingEffort';
@@ -130,6 +135,14 @@ const App = () => {
   // 当前会话的子代理角色（conversationLoaded.metadata.role，specs/020 FR-005）：
   // 非 Master 子代理会话锁定选项菜单的联网搜索 / MCP 两项
   const [subAgentRole, setSubAgentRole] = useState<string | null>(null);
+  /**
+   * 当前会话的文件存储归属（`conversationLoaded.metadata.storage`，specs/065 FR-005）：
+   * 只有 isolated 顶层对话显示 publish 入口；缺失按存量口径 workspace。
+   */
+  const [conversationStorage, setConversationStorage] = useState<'workspace' | 'isolated'>('workspace');
+  /** 发布状态 / 结果都由 Core 经宿主推来；webview 不计算 git 事实、不缓存。 */
+  const [publishState, setPublishState] = useState<WorkViewPublishState | null>(null);
+  const [publishResult, setPublishResult] = useState<WorkViewPublishResult | null>(null);
   const [hasActiveQuery, setHasActiveQuery] = useState(false);
   const [contextLength, setContextLength] = useState<number>(0);
   const [maxContextTokens, setMaxContextTokens] = useState<number | null>(null);
@@ -658,6 +671,9 @@ const App = () => {
     setConversationTitle, setMaxContextTokens, setSkills, setWorkspaces, setMcpServers, setConversationDropdownOpen,
     setWorkViewCapable: (capable: boolean) => setWorkViewCapable(capable),
     setMountProxyDeployState: (state: MountProxyDeployState | null) => setMountProxyDeployState(state),
+    setConversationStorage,
+    setWorkViewPublishState: (state: WorkViewPublishState) => setPublishState(state),
+    setWorkViewPublishResult: (result: WorkViewPublishResult) => setPublishResult(result),
     workViewStorageRef,
     setCurrentSessionId, setParentSessionId, setCreator, setAgentMode, setThinkingMode,
     setModelRef, setWebSearch, setContextLength, setQueuedMessage,
@@ -960,6 +976,9 @@ const App = () => {
     // 新对话从「未勾选」开始：勾选框只属于刚建的那一个空状态
     setWorkViewSelected(false);
     workViewStorageRef.current = 'workspace';
+    setConversationStorage('workspace');
+    setPublishState(null);
+    setPublishResult(null);
     // 聚焦输入框，并把光标放回草稿里的原位置
     setTimeout(() => {
       mainInputRef.current?.focus();
@@ -1426,6 +1445,18 @@ const App = () => {
             <h1 className="ui-fs-13 font-semibold truncate" style={{ color: colors.textPrimary }}>{conversationTitle}</h1>
           </div>
           <div className="flex items-center gap-2">
+            {conversationStorage === 'isolated' && currentSessionId && !parentSessionId ? (
+              <OverlayPublish
+                sessionId={currentSessionId}
+                colors={colors}
+                state={publishState}
+                result={publishResult}
+                onReset={() => {
+                  setPublishState(null);
+                  setPublishResult(null);
+                }}
+              />
+            ) : null}
             {rendersConversationListInWebview(hostInfo) && (
             <Dropdown
               open={conversationDropdownOpen}
