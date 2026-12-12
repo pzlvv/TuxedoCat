@@ -184,11 +184,15 @@ impl DiskGit {
     }
 
     fn run(&self, args: &[&str]) -> Result<(i32, String, String), String> {
-        let output = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(&self.workspace)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(Stdio::null());
+        // Core 侧每个 spawn 都要隐藏 Windows 控制台窗口（standaloneCoreEngine 静态守卫）。
+        crate::util::hide_console(&mut command);
+        let output = command
             .output()
             .map_err(|error| format!("启动 git 失败（{error}）"))?;
         Ok((
@@ -199,13 +203,16 @@ impl DiskGit {
     }
 
     fn run_stdin(&self, args: &[&str], input: &str) -> Result<(i32, String, String), String> {
-        let mut child = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(&self.workspace)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        crate::util::hide_console(&mut command);
+        let mut child = command
             .spawn()
             .map_err(|error| format!("启动 git 失败（{error}）"))?;
         if let Some(mut stdin) = child.stdin.take() {
