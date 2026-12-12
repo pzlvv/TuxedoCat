@@ -49,6 +49,35 @@ pub fn set_base_url_for_test(base_url: Option<&str>) {
         .unwrap_or_else(|err| err.into_inner()) = base_url.map(|value| value.to_string());
 }
 
+/// 串行化所有读写 `BASE_URL_OVERRIDE` 的用例。
+///
+/// 这是进程级全局状态，测试默认并行：一个用例把地址指到本地假服务器时，
+/// `balance_url_is_the_official_endpoint` 不能同时在另一个线程断言官方地址。
+#[cfg(test)]
+static BASE_URL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// 持有测试锁并设置一次 override；离开作用域时恢复官方地址。
+#[cfg(test)]
+pub struct BaseUrlTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+impl Drop for BaseUrlTestGuard {
+    fn drop(&mut self) {
+        set_base_url_for_test(None);
+    }
+}
+
+#[cfg(test)]
+pub fn test_base_url_guard(base_url: Option<&str>) -> BaseUrlTestGuard {
+    let lock = BASE_URL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    set_base_url_for_test(base_url);
+    BaseUrlTestGuard { _lock: lock }
+}
+
 /// 取 baseURL 的 hostname（小写，不含端口）；解析失败或为空返回空串。
 ///
 /// DeepSeek Key 的查找按**域名**判定：provider key 现在含端口
