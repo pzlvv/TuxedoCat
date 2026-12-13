@@ -390,7 +390,7 @@ export const enDict: Record<string, string> = {
   'tool.queryMemory.found': 'Found {count} result{s}',
   'tool.queryMemory.results': '{count} result{s}',
 
-  /* ── MessagesView.tsx ────────────────────────────────────── */
+  /* ── MessagesView.tsx / messages/* ───────────────────────── */
   'messagesView.compactSummary': 'Conversation compact summary',
   'messagesView.openConversation': 'Open conversation: {id}',
   'messagesView.clickToJumpToMessage': 'Click to jump to this message',

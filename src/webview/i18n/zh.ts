@@ -387,7 +387,7 @@ export const zhDict: Record<string, string> = {
   'tool.queryMemory.found': 'Found {count} result',
   'tool.queryMemory.results': '{count} result',
 
-  /* ── MessagesView.tsx ────────────────────────────────────── */
+  /* ── MessagesView.tsx / messages/* ───────────────────────── */
   'messagesView.compactSummary': '对话压缩摘要',
   'messagesView.openConversation': 'Open conversation: {id}',
   'messagesView.clickToJumpToMessage': '点击跳转到该消息的位置',

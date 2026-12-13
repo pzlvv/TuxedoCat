@@ -64,7 +64,7 @@ Key 取配置快照里 baseURL host 为 `api.deepseek.com` 的
 | 工具注入 | 组装工具清单时按生效联网搜索值过滤（false 剔除两工具，MCP 工具不受影响） | `core-rs/src/engine.rs`（`run_query_loop`） |
 | 执行 | 校验 → Key 解析 → 请求 → 拼装；参数错误与未配置不发请求 | `core-rs/src/web_search.rs` |
 | Key 解析 | baseURL host = `api.deepseek.com`（或 provider key 恰为该域名），与 active provider 无关；按**域名**判定，端口不参与（服务商身份含端口，见 [docs/architecture/core-ui-separation.md 第 4.3 节](../architecture/core-ui-separation.md#43-快照字段)） | `core-rs/src/balance.rs::deepseek_provider_api_key` |
-| 卡片 | 工具名 → 组件映射 `WebFetch` 复用 WebSearch 卡；标题用真实工具名 | `src/webview/MessagesView.tsx`、`src/webview/tools/WebSearch.tsx` |
+| 卡片 | 工具名 → 组件映射 `WebFetch` 复用 WebSearch 卡；标题用真实工具名 | `src/webview/messages/itemParts.ts`（映射表）、`src/webview/messages/MessageItems.tsx`（工具卡片渲染）、`src/webview/tools/WebSearch.tsx` |
 | 设置 | 复选框不再按默认模型协议置灰 | `src/webview/LLMConfigPanel.tsx` |
 
 ## 4. 边界与错误路径
@@ -96,4 +96,4 @@ Key 取配置快照里 baseURL host 为 `api.deepseek.com` 的
 | FR-002 | `core-rs/src/web_search.rs::run_web_fetch` | `core-rs/src/web_search_tests.rs` | 自动 |
 | FR-003 | `core-rs/src/web_search.rs`（key 解析复用 `balance.rs`） | `core-rs/src/web_search_tests.rs`（未配置 / 402 / 429 / 超时；本地一_shot 假服务器） | 自动 |
 | FR-004 | `core-rs/src/engine.rs`（工具清单过滤）、`src/webview/LLMConfigPanel.tsx` | `core-rs/src/engine_tests.rs::web_tools_follow_the_web_search_flag`、`e2e/webview/settings.spec.ts` | 自动 |
-| FR-005 | `src/webview/MessagesView.tsx`、`src/webview/tools/WebSearch.tsx` | `e2e/webview/settings.spec.ts`（随 US-50 回归） | 自动 |
+| FR-005 | `src/webview/messages/MessageItems.tsx`、`src/webview/tools/WebSearch.tsx` | `e2e/webview/settings.spec.ts`（随 US-50 回归） | 自动 |
