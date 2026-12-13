@@ -21,6 +21,7 @@ mod core_root;
 mod diffview;
 mod host;
 mod i18n;
+mod logger;
 mod markdown;
 mod protocol;
 mod settings;
@@ -41,7 +42,7 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use app::App;
-use host::Logger;
+use logger::Logger;
 use protocol::{CoreToUiFrame, UiToCoreFrame};
 
 const TUI_VERSION: &str = env!("CARGO_PKG_VERSION");

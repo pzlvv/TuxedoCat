@@ -15,7 +15,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -23,6 +22,7 @@ use serde_json::{json, Value};
 use crate::choices::{ChoiceDelivery, ChoiceManager, ChoiceOptions, DiffSnapshot};
 use crate::conversations::{parse_conversation_list, ConversationCache};
 use crate::i18n;
+use crate::logger::Logger;
 use crate::protocol::{CoreToUiFrame, UiToCoreFrame};
 use crate::settings::{resolve_model_ref, snapshot_to_payload, McpServerDefinition, SettingsStore};
 use crate::store::{
@@ -30,43 +30,6 @@ use crate::store::{
     OverlayKind, Role, RuntimeState, ToolStatus, TuiMessage,
 };
 use crate::ui_state::SessionUiState;
-
-// ==================== 日志 ====================
-
-/// 日志出口：文件 + `--verbose` 时的 stderr；**绝不写 stdout**（stdout 是渲染面，
-/// docs/hosts/tui.md 第 11.1 节风险 3）。
-pub struct Logger {
-    file: Mutex<Option<std::fs::File>>,
-    verbose: bool,
-}
-
-impl Logger {
-    pub fn new(path: Option<PathBuf>, verbose: bool) -> Logger {
-        let file = path.and_then(|path| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-                .ok()
-        });
-        Logger {
-            file: Mutex::new(file),
-            verbose,
-        }
-    }
-
-    pub fn log(&self, line: &str) {
-        if self.verbose {
-            eprintln!("{line}");
-        }
-        use std::io::Write;
-        if let Ok(mut slot) = self.file.lock() {
-            if let Some(file) = slot.as_mut() {
-                let _ = writeln!(file, "{line}");
-            }
-        }
-    }
-}
 
 // ==================== 待应答请求 ====================
 
