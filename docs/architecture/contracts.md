@@ -186,7 +186,7 @@ core 与它只有一条连接：`CoreEvent.spinDesignDataChanged` → `WebViewUI
 
 | 位置 | 内容 |
 | --- | --- |
-| `src/host/ui/spinDesignHtml.ts` | 设计器 HTML 生成器 |
+| `src/host/ui/spinDesignHtml.ts` | 设计器 HTML 生成器（装配同目录的 `spinDesignCss.ts` / `spinDesignScript.ts` / `spinDesignI18n.ts`） |
 | `src/host/spinDesignExport.ts` | `exportSpinDesignJson(host, data, title)`：序列化 + 默认文件名 / 文件过滤器 |
 
 `WebviewMessageHandler` 不直接持有 `SpinDesign`：它走 `WebViewUiPort.openSpinDesign()`

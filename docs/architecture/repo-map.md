@@ -40,7 +40,7 @@ last_reviewed: 2026-10-18
 | `src/host/ui/userChoice.ts` | 用户选择队列与预览 |
 | `src/host/ui/webviewMessageHandler.ts` | webview 协议消息分发，并翻译为 `UiEvent` |
 | `src/host/ui/types.ts` | 共享子模块的接口定义（`ShowContentInVirtualDocumentEvent` / `ShowDiffInVirtualDocumentEvent` 等） |
-| `src/host/ui/spinDesignHtml.ts` | Spin 设计器 HTML 生成（设计数据与技能名进内联脚本前走 `src/shared/utils/inlineScript.ts` 的 `toInlineScriptJson`） |
+| `src/host/ui/spinDesignHtml.ts` | Spin 设计器 HTML 的装配与语言判定（`uiLanguage` 优先，auto 时看宿主与系统语言），body 标记在此；三块内容分居同目录：`spinDesignCss.ts`（样式表 + 深浅色主题色板）、`spinDesignScript.ts`（页面脚本）、`spinDesignI18n.ts`（zh/en 字典与查表）。设计数据与技能名进内联脚本前走 `src/shared/utils/inlineScript.ts` 的 `toInlineScriptJson` |
 | `src/host/SessionUiState.ts` | 会话级 UI 运行时状态（活动阶段 / 工具计数 / 查询计数） |
 | `src/host/queryActivity.ts`、`conversationPayload.ts`、`mermaidHtml.ts`、`imageFiles.ts`、`spinDesignExport.ts`、`types.ts`、`workspacePaths.ts` | 共享辅助：活动查询判定、`conversationLoaded` 组装、Mermaid HTML（图源进内联脚本前走 `src/shared/utils/inlineScript.ts` 的 `toInlineScriptJson`）、图片判定、Spin 导出、`HostInfo`、工作目录路径归一与去重 |
 | `src/VSCodeUIHost.ts` + `src/VSCodeUIHost/` | `UIHost` 的 VS Code 实现（含 `documentManager.ts` / `diffUris.ts`） |
