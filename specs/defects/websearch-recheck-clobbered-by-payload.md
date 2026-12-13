@@ -56,7 +56,7 @@ status: 已修
 - **RT-1**：配置事件置 ON 后，发送携带 `webSearch: false` 负载的消息——下一轮
   请求**必须仍注入** WebSearch / WebFetch（负载不得覆盖已确立的会话状态）；
   另用一个全新会话发 `webSearch: false` 首条消息——工具**不得注入**（种子
-  语义保持）（落点：`core-rs/src/engine_tests.rs`
+  语义保持）（落点：`core-rs/src/engine_turn_tests.rs`
   `message_payload_does_not_override_established_web_search`）。
 
 ## 验证记录

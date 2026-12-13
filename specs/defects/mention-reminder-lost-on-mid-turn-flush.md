@@ -63,16 +63,16 @@ status: 已修
 
 - **RT-1**：查询中途追加 `@` 消息 → 下一次请求含 `<Reminder>` 且点名 `target="HOST:/b"`，
   落盘为用户消息紧跟 `silent` / `origin=agent` 的 reminder（落点：
-  `core-rs/src/engine_tests.rs` 的 `mention_message_flushed_mid_turn_keeps_its_reminder`）。
+  `core-rs/src/engine_runtime_mention_tests.rs` 的 `mention_message_flushed_mid_turn_keeps_its_reminder`）。
 - **RT-2**：查询中途追加 `/skill` 命令 → 注入照常发生（Skill tool_use 入参为命令声明的
   技能与参数）；锁定统一后「注入不因中途出队而丢」的同一口径（落点：
-  `core-rs/src/engine_tests.rs` 的 `skill_command_flushed_mid_turn_keeps_its_injection`）。
+  `core-rs/src/engine_runtime_mention_tests.rs` 的 `skill_command_flushed_mid_turn_keeps_its_injection`）。
 - **RT-3**：撤回队列里的 `@` 消息 → 消息与它的 reminder 一并清除（落点：
-  `core-rs/src/engine_tests.rs` 的 `discarded_mention_message_also_drops_its_reminder`）。
+  `core-rs/src/engine_session_tests.rs` 的 `discarded_mention_message_also_drops_its_reminder`）。
 - **RT-4**：内置命令与 reminder 同时在队时，轮次边界执行命令不得吞掉 reminder（落点：
-  `core-rs/src/engine_tests.rs` 的 `builtin_command_does_not_swallow_a_pending_reminder`）。
+  `core-rs/src/engine_command_tests.rs` 的 `builtin_command_does_not_swallow_a_pending_reminder`）。
 - **RT-5**：`@` 处置的宿主能力位门控：`crossWorkspaceAgent` 为假时不算 reminder（落点：
-  `core-rs/src/engine_tests.rs` 的 `classify_injection_adds_reminder_only_when_capable`）。
+  `core-rs/src/engine_runtime_mention_tests.rs` 的 `classify_injection_adds_reminder_only_when_capable`）。
 
 ## 验证记录
 

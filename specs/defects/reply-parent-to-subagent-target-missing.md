@@ -52,17 +52,17 @@ status: 已修
 
 - **RT-1**：`register_remote` 造态（只有远程登记、无本地会话）后，
   `Core::deliver_agent_reply` 指向该子代理返回错误含「另一个工作区」与目标身份、不含「不存在」
-  （落点：`core-rs/src/engine_tests.rs` `reply_to_cross_workspace_subagent_reports_remote_workspace`）。
+  （落点：`core-rs/src/engine_cross_workspace_tests.rs` `reply_to_cross_workspace_subagent_reports_remote_workspace`）。
   > 已由 specs/063 取代：现断言发出 `crossWorkspaceAgentAppendMessageRequested`
   > （用例 `reply_to_registered_remote_sub_agent_emits_append_message_event`）。
 - **RT-2**：经 `Reply` 工具（`tools::execute` + 引擎 `subagent_hooks`）走同一条路径，
   工具结果点明目标工作区、含「当前会话 <调用者 id>」、不含 `subAgentId=`、不含「不存在」
-  （落点：`core-rs/src/engine_tests.rs` `reply_tool_error_for_cross_workspace_target_names_the_remote_workspace`）。
+  （落点：`core-rs/src/engine_cross_workspace_tests.rs` `reply_tool_error_for_cross_workspace_target_names_the_remote_workspace`）。
   > 已由 specs/063 取代：现断言工具成功返回 message 原文并发出追加消息事件
   > （用例 `reply_tool_success_for_cross_workspace_target_emits_append_event`）。
 - **RT-3**：本地子代理作目标时 `Reply` 仍投递成功（工具成功文本为 message 原文、
   目标会话 `agent_messages` 收到一条 `origin = agent` 的消息）——先绿，锁住「不要修坏本地路径」
-  （落点：`core-rs/src/engine_tests.rs` `reply_to_local_sub_agent_still_delivers`）。
+  （落点：`core-rs/src/engine_cross_workspace_tests.rs` `reply_to_local_sub_agent_still_delivers`）。
 - **RT-4**：提示词两处（核心原则 / `Agent` 工具说明）都点明跨工作区子代理收不到追加消息、
   要求须在派发时写全，且保留「本工作区子代理可投递」的事实
   （落点：`core-rs/src/prompt_tests.rs` `reply_promise_matches_delivery_capability`）。

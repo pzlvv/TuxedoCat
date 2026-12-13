@@ -95,5 +95,5 @@ Key 取配置快照里 baseURL host 为 `api.deepseek.com` 的
 | FR-001 | `core-rs/src/web_search.rs::run_web_search` | `core-rs/src/web_search_tests.rs` | 自动 |
 | FR-002 | `core-rs/src/web_search.rs::run_web_fetch` | `core-rs/src/web_search_tests.rs` | 自动 |
 | FR-003 | `core-rs/src/web_search.rs`（key 解析复用 `balance.rs`） | `core-rs/src/web_search_tests.rs`（未配置 / 402 / 429 / 超时；本地一_shot 假服务器） | 自动 |
-| FR-004 | `core-rs/src/engine.rs`（工具清单过滤）、`src/webview/LLMConfigPanel.tsx` | `core-rs/src/engine_tests.rs::web_tools_follow_the_web_search_flag`、`e2e/webview/settings.spec.ts` | 自动 |
+| FR-004 | `core-rs/src/engine.rs`（工具清单过滤）、`src/webview/LLMConfigPanel.tsx` | `core-rs/src/engine_turn_tests.rs::web_tools_follow_the_web_search_flag`、`e2e/webview/settings.spec.ts` | 自动 |
 | FR-005 | `src/webview/messages/MessageItems.tsx`、`src/webview/tools/WebSearch.tsx` | `e2e/webview/settings.spec.ts`（随 US-50 回归） | 自动 |

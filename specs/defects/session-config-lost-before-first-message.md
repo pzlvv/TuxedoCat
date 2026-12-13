@@ -51,7 +51,7 @@ status: 已修
 
 - **RT-1**：新建会话（无 meta.json）后切 `webSearch: false`，meta.json 兜底建档且
   `context.webSearch === false`；随后 `ensure_loaded`（模拟重启后重开）恢复出
-  `state.web_search === Some(false)`（落点：`core-rs/src/engine_tests.rs`
+  `state.web_search === Some(false)`（落点：`core-rs/src/engine_request_tests.rs`
   `session_config_persists_before_first_message_and_restores`）。
 - **RT-2**：同场景切 `agentMode` / `thinkingMode`，两字段各自落盘并可恢复；
   且兜底建档的会话不出现在 `load_conversation_list` 里（messageCount 0 被过滤）

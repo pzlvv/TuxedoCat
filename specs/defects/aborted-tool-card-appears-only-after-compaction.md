@@ -64,7 +64,7 @@ core 只为这些 `tool_use` 补了 `toolResult`，从未发过 `toolPermissionR
 - **RT-1**：Rust——流式期间中止后，`toolPermissionRequested` 恰好一条、`toolUseId` /
   `toolName` / 展开后的 `displayArgs.command` 对得上、`permResult.behavior == allow`，
   且该请求帧**先于** `toolResult` 帧；原有落盘 / once 通知 / 不执行断言全部保持
-  （落点：`core-rs/src/engine_tests.rs` 的
+  （落点：`core-rs/src/engine_tool_result_tests.rs` 的
   `abort_with_pending_tool_uses_backfills_tool_results_and_reports_interruption`）。
 
 ## 验证记录

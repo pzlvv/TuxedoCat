@@ -13,7 +13,7 @@
  */
 
 /** 工具输出首行的路径前缀（core `run_write` / `run_edit` 的输出契约，
- * `core-rs/src/tools_tests.rs` 锁定；改前缀须与 Rust 侧测试同步） */
+ * `core-rs/src/tools_write_edit_tests.rs` 锁定；改前缀须与 Rust 侧测试同步） */
 const CREATED_FILE_PREFIX = 'Created file: ';
 const UPDATED_FILE_PREFIX = 'Updated file: ';
 const EDITED_FILE_PREFIX = 'Edited file: ';

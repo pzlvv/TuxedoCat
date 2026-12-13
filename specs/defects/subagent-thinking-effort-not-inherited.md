@@ -61,14 +61,14 @@ status: 已修
 - **RT-1**：创建者会话 `thinking_effort=low` / `web_search=false`（settings 默认 `high`），
   `create_sub_agent` 一个 Master 子代理后，子会话 `meta.json` 的
   `context.thinkingMode === "low"`、`context.webSearch === false`、
-  `context.agentMode` 与内存一致（落点：`core-rs/src/engine_tests.rs`
+  `context.agentMode` 与内存一致（落点：`core-rs/src/engine_subagent_tests.rs`
   `sub_agent_inherits_and_persists_thinking_effort`）。
 - **RT-2**：同用例内子代理的 LLM 请求体带 `reasoning_effort: "low"`（继承值而非全局默认）
   （落点：同上）。
 - **RT-3**：丢弃引擎（模拟 Core 重启）后 `ensure_loaded(sub_id)`，子会话
   `thinking_effort === Some("low")`、`web_search === Some(false)`（落点：同上）。
 - **RT-4**：非 Master 角色的固定值同样落盘（`context.webSearch === false`），与内存
-  一致（落点：`core-rs/src/engine_tests.rs`
+  一致（落点：`core-rs/src/engine_command_tests.rs`
   `explorer_fixes_session_config_while_master_inherits` 的落盘断言）。
 - **RT-5**：整应用链路（真实 Core + 假 LLM）：父会话把思考强度切到「低」→ 同轮 `Agent`
   派 Master 子代理 → 子会话 `meta.json` 的 `context.thinkingMode === "low"`；打开子会话
@@ -80,7 +80,7 @@ status: 已修
 
 | 检查 | 命令 | 结果 | 备注 |
 | --- | --- | --- | --- |
-| RT-1 / RT-2 / RT-3（修复前） | `cd core-rs && cargo test --bin standalone-core sub_agent_inherits_and_persists_thinking_effort` | 红 | 失败于 `engine_tests.rs` 的「继承来的 thinking effort 应当落盘到子会话 meta.json」——`metadata["context"]["thinkingMode"]` 为 `Null`，期望 `"low"`；`reasoning_effort=low` 的请求侧断言已通过（内存继承成立，缺的是落盘） |
+| RT-1 / RT-2 / RT-3（修复前） | `cd core-rs && cargo test --bin standalone-core sub_agent_inherits_and_persists_thinking_effort` | 红 | 失败于 `engine_subagent_tests.rs` 的「继承来的 thinking effort 应当落盘到子会话 meta.json」——`metadata["context"]["thinkingMode"]` 为 `Null`，期望 `"low"`；`reasoning_effort=low` 的请求侧断言已通过（内存继承成立，缺的是落盘） |
 | RT-4（修复前） | `cd core-rs && cargo test --bin standalone-core explorer_fixes_session_config_while_master_inherits` | 红 | 失败于「Explorer 固定的联网搜索开关应当落盘」——`metadata["context"]["webSearch"]` 为 `Null`，期望 `false` |
 | RT-1 / RT-2 / RT-3（修复后） | `cd core-rs && cargo test --bin standalone-core sub_agent_inherits_and_persists_thinking_effort` | 绿 | 落盘走一次 `history::update_context` 批量写继承键（同一把锁内一次原子落盘），不经 `persist_context` 逐个调——写入点仍是 `history::update_context`，与「唯一写入点不变」不冲突 |
 | RT-5（修复前） | `npx playwright test -c e2e/playwright.config.ts --project=electron-app -g subagentInheritance`（先 `git stash` 掉 `engine.rs` 的修复并重建 Core） | 红 | 失败于 `e2e/electron/subagentInheritance.spec.ts` 的 `expect(meta.context.thinkingMode).toBe('low')`——`Received: undefined`（未修复的 Core 只落 `agentMode`） |

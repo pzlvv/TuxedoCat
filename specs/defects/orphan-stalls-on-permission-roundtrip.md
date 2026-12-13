@@ -73,7 +73,7 @@ daemon 重放缓存的请求帧、宿主自动应答后，会话才继续往下�
   FakeLlm 首轮回 tool_use（Bash `echo`，auto 模式本地策略 allow），应答器对
   `toolPermissionRequested` 不应答（其余照答），断言 `toolResult` success、第二轮到达、
   `queryEnd`、且 `toolPermissionRequested` 仍被发出（落点：
-  `core-rs/src/engine_tests.rs` `allowed_tool_executes_without_permission_response`）
+  `core-rs/src/engine_turn_tests.rs` `allowed_tool_executes_without_permission_response`）
 - **RT-2**：CoreRequest waiting 登记表在真实 Core 二进制上对照——`userChoice` 在途窗口内
   waiting=true 快照 ≥ 1，且 userChoice 到达前全程无 waiting=true（waiting 的唯一来源是
   userChoice；发后不等后 `tool-card-roundtrip-marks-waiting` 的「卡片上架不标 waiting」

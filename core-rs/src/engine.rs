@@ -7677,7 +7677,55 @@ fn update_title_if_needed(core: &Arc<Core>, session_id: &str, project: &str) {
 #[path = "engine_tests.rs"]
 mod tests;
 
-/// 压缩的引擎级端到端用例单独成文件（`engine_tests.rs` 已经很长）
+#[cfg(test)]
+#[path = "engine_message_tests.rs"]
+mod message_tests;
+
+#[cfg(test)]
+#[path = "engine_session_tests.rs"]
+mod session_tests;
+
+#[cfg(test)]
+#[path = "engine_turn_tests.rs"]
+mod turn_tests;
+
+#[cfg(test)]
+#[path = "engine_stream_tests.rs"]
+mod stream_tests;
+
+#[cfg(test)]
+#[path = "engine_tool_result_tests.rs"]
+mod tool_result_tests;
+
+#[cfg(test)]
+#[path = "engine_context_reminder_tests.rs"]
+mod context_reminder_tests;
+
+#[cfg(test)]
+#[path = "engine_request_tests.rs"]
+mod request_tests;
+
+#[cfg(test)]
+#[path = "engine_subagent_tests.rs"]
+mod subagent_tests;
+
+#[cfg(test)]
+#[path = "engine_command_tests.rs"]
+mod command_tests;
+
+#[cfg(test)]
+#[path = "engine_runtime_mention_tests.rs"]
+mod runtime_mention_tests;
+
+#[cfg(test)]
+#[path = "engine_cross_workspace_tests.rs"]
+mod cross_workspace_tests;
+
+#[cfg(test)]
+#[path = "engine_cancel_choice_tests.rs"]
+mod cancel_choice_tests;
+
+/// 压缩的引擎级端到端用例单独成文件（与 `engine_tests.rs` 那套按主题拆开的用例分开）
 #[cfg(test)]
 #[path = "compact_engine_tests.rs"]
 mod compact_engine_tests;

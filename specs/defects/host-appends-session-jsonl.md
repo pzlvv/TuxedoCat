@@ -74,10 +74,10 @@ conversationWriteQueue），跨进程没有任何互斥。这违反了
 - **RT-1**：`auto` 模式下 Edit 工具跑完一轮后，会话 JSONL 回放出的 `tool_use` block
   带 `_meta.beforeContent` / `_meta.afterContent` / `_meta.startLine`（由 Core 写入，
   假宿主不写任何文件）；同一记录可被 `rollback::rollback_edit` 用来还原文件。
-  （落点：`core-rs/src/engine_tests.rs` 的 `edit_diff_meta_is_persisted_by_core`）
+  （落点：`core-rs/src/engine_tool_result_tests.rs` 的 `edit_diff_meta_is_persisted_by_core`）
 - **RT-2**：Write 新建文件（`beforeContent` 为 `null`）时 `_meta.beforeContent` 落成
   JSON `null` 而不是空串/缺键——回滚依赖「null = 文件原本不存在」。
-  （落点：`core-rs/src/engine_tests.rs` 的 `write_new_file_diff_meta_records_null_before`）
+  （落点：`core-rs/src/engine_tool_result_tests.rs` 的 `write_new_file_diff_meta_records_null_before`）
 - **RT-3**：宿主侧不存在会话写入入口——扫描 `src/shared/history/*.ts`、
   `src/shared/mcp/Config.ts`、`src/host/ui/toolHandler.ts` 与 PyCharm 的 `HostUi.kt`，
   不允许出现 `appendFile` / `writeFile` / `Files.write` / `updateToolUseMeta`。

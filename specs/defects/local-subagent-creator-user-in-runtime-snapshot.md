@@ -67,7 +67,7 @@ sub_1793868611521_1f113b642(idle=false,creator={"kind":"user"},subAgentRunning=f
 
 `src/test/trayAttention.test.ts` 的子代理用例全部手工构造 `creator: { kind: 'agent', … }`，
 验证的是判定逻辑而非 Core 的真实产出；Core 侧
-`core-rs/src/engine_tests.rs` 的 `sub_agent_start_emits_running_runtime_snapshot` 只断言
+`core-rs/src/engine_session_tests.rs` 的 `sub_agent_start_emits_running_runtime_snapshot` 只断言
 `queryRunning` / `subAgentRunning` / `idle`，未断言 `creator`。
 
 ## 期望
@@ -103,11 +103,11 @@ sub_1793868611521_1f113b642(idle=false,creator={"kind":"user"},subAgentRunning=f
 - **RT-1**：本地子代理首次出现在 `sessionRuntimeChanged` 时，其 `creator` 为
   `{"kind":"agent","workspaceId":null,"sessionId":<父会话 id>}`，且与同会话 `meta.json` 的
   `creator` 一致、`parentSessionId` 不变。
-  （落点：`core-rs/src/engine_tests.rs::local_sub_agent_runtime_creator_is_agent_form`）
+  （落点：`core-rs/src/engine_session_tests.rs::local_sub_agent_runtime_creator_is_agent_form`）
 - **RT-2**：「子代理 → 创建者」的回投分支按 `workspaceId` 区分本地与跨工作区：本地子代理
   （`workspaceId` 为 `null`）的父会话取不到时报「目标不存在」，不发
   `crossWorkspaceAgentReplyRequested`；跨工作区对话（`workspaceId` 有值）的回投行为不变。
-  （落点：`core-rs/src/engine_tests.rs::local_sub_agent_reply_to_closed_parent_does_not_spin_cross_workspace_loop`）
+  （落点：`core-rs/src/engine_cross_workspace_tests.rs::local_sub_agent_reply_to_closed_parent_does_not_spin_cross_workspace_loop`）
 
 ## 验证记录
 

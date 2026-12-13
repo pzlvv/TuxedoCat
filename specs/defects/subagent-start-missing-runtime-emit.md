@@ -40,7 +40,7 @@ status: 已修
 - 复现路径：准备一个 `ready` 的 `spin.json`，执行 `/spin`；在某个节点的子代理运行期间观察对话树，
   该子会话行没有流水灯；点击该子会话打开它，流水灯出现。普通长任务子代理在该窗口内若没有
   其它 `emit_runtime()`（例如父轮次已结束、其它会话空闲）同样复现。
-- 现有用例覆盖不到：`core-rs/src/engine_tests.rs` 的
+- 现有用例覆盖不到：`core-rs/src/engine_session_tests.rs` 的
   `emit_runtime_reports_root_facts_and_busy_subagents` 是手动改 `running` 后再调
   `emit_runtime()`，没有断言「子代理起跑本身会推快照」。
 
@@ -71,7 +71,7 @@ status: 已修
 
 - **RT-1**：子代理首次出现在 `sessionRuntimeChanged` 中时就是 `queryRunning: true`
   （创建即 running，不允许 idle 中间态），父会话 `subAgentRunning: true` 且 `idle: false`。
-  （落点：`core-rs/src/engine_tests.rs::sub_agent_start_emits_running_runtime_snapshot`）
+  （落点：`core-rs/src/engine_session_tests.rs::sub_agent_start_emits_running_runtime_snapshot`）
 
 ## 验证记录
 

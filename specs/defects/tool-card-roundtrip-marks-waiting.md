@@ -61,14 +61,14 @@ status: 已修
 
 - **RT-1**：结构非法的 AskUserQuestion（`choices` 项带多余字段）→ `toolResult` 为
   `InputValidationError:` 开头、不发 `toolCall`、`toolPermissionRequested` 一次、
-  `userChoice` 零次、`waiting` 快照零条（落点：`core-rs/src/engine_tests.rs`
+  `userChoice` 零次、`waiting` 快照零条（落点：`core-rs/src/engine_command_tests.rs`
   `invalid_ask_user_question_schema_never_marks_the_session_waiting`）。
 - **RT-2**：语义非法的 AskUserQuestion（`question` 纯空白）→
   `InputValidationError: Question cannot be empty`、`userChoice` 零次、`waiting` 快照零条
-  （落点：`core-rs/src/engine_tests.rs`
+  （落点：`core-rs/src/engine_command_tests.rs`
   `blank_ask_user_question_never_marks_the_session_waiting`）。
 - **RT-3**：未知工具（模型幻觉出的名字）→ `Error: Tool "Nope" not found`、`userChoice`
-  零次、`waiting` 快照零条（落点：`core-rs/src/engine_tests.rs`
+  零次、`waiting` 快照零条（落点：`core-rs/src/engine_command_tests.rs`
   `unknown_tool_never_marks_the_session_waiting`）。
 
 ## 验证记录

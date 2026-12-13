@@ -12,7 +12,7 @@ status: 已修
 ## 现状
 
 - 注入过滤本身生效：`run_query_loop` 组装工具清单时按生效联网搜索值剔除两工具
-  （`core-rs/src/engine.rs` `run_query_loop`），有测试锁定（`engine_tests.rs`
+  （`core-rs/src/engine.rs` `run_query_loop`），有测试锁定（`engine_turn_tests.rs`
   `web_tools_follow_the_web_search_flag`）。
 - `tool_usage_section` 的 `## Tool Usage` 清单按过滤后列表生成，但 `## Tool Details`
   追加的是静态常量 `TOOL_DETAILS_BEFORE_TRANSFER` 与 `TOOL_DETAILS_AFTER_TRANSFER`（`core-rs/src/prompt.rs`），其中 `### WebSearch` /
@@ -51,7 +51,7 @@ status: 已修
 - **RT-1**：同一会话内切换勾选，断言下一轮请求的工具清单与 system prompt 同步变换——
   默认开时两工具在清单、`## WebSearch Tool` / `## WebFetch Tool` 在提示词；经
   `setWebSearch` 同路径的配置事件关闭后，下一轮两者都消失，`## Skill Tool` 等其余
-  工具说明不受影响（落点：`core-rs/src/engine_tests.rs`
+  工具说明不受影响（落点：`core-rs/src/engine_turn_tests.rs`
   `web_search_toggle_syncs_tool_list_and_prompt_details`）。
 - **RT-2**：`tool_usage_section` 单元锁——全量清单输出含两段；剔除两工具后输出不含
   两段，其余工具说明与 Tool Usage bullet 原样（落点：`core-rs/src/prompt_tests.rs`

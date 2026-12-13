@@ -78,15 +78,15 @@ pub fn session_storage(&self, session_id: &str) -> WorkViewStorage {
 ## 回归测试
 
 - **RT-1**：首条消息之前接受归属补发（含取消勾选）。落点
-  `core-rs/src/engine_tests.rs` 的 `storage_change_applies_before_the_first_message`。
+  `core-rs/src/engine_cross_workspace_tests.rs` 的 `storage_change_applies_before_the_first_message`。
 - **RT-2**：`meta.json` 已存在但还没有消息（真实新建态）时勾选必须生效。落点
-  `core-rs/src/engine_tests.rs` 的
+  `core-rs/src/engine_cross_workspace_tests.rs` 的
   `storage_change_applies_to_a_fresh_conversation_that_already_has_meta`。
-- **RT-2b**：已有消息（`messageCount > 0`）时忽略变更。落点 `core-rs/src/engine_tests.rs`
+- **RT-2b**：已有消息（`messageCount > 0`）时忽略变更。落点 `core-rs/src/engine_cross_workspace_tests.rs`
   的 `storage_change_is_ignored_once_messages_exist`。
-- **RT-3**：重启后能从 `meta.json` 恢复归属。落点 `core-rs/src/engine_tests.rs` 的
+- **RT-3**：重启后能从 `meta.json` 恢复归属。落点 `core-rs/src/engine_cross_workspace_tests.rs` 的
   `session_storage_restores_from_meta_after_restart`。
-- **RT-4**：存量 / 未知会话回 `workspace`。落点 `core-rs/src/engine_tests.rs` 的
+- **RT-4**：存量 / 未知会话回 `workspace`。落点 `core-rs/src/engine_cross_workspace_tests.rs` 的
   `session_storage_defaults_to_workspace_without_meta_field`。
 - **RT-5**：建档写入 `storage`。落点 `core-rs/src/history_tests.rs` 的
   `touch_metadata_persists_isolated_storage`。
