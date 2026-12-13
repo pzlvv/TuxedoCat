@@ -187,7 +187,7 @@ thinking 动画风格也走这条：它决定 thinking 指示第一次绘制用�
 | 跨层服务地址常量 | `src/shared/endpoints.ts` |
 | 会话配置状态（`undefined` 起） | `src/webview/App.tsx`、`src/webview/sessionState.ts` |
 | 等待态渲染 | `src/webview/InputArea.tsx` |
-| 面板载荷入参（全必选） | `src/webview/LLMConfigPanel.tsx`、`src/host/WebViewUI.ts` |
+| 面板载荷入参（全必选） | `src/webview/hooks/useLLMConfigPanel.ts` 的 `LLMConfigPanelProps`（渲染侧 `src/webview/LLMConfigPanel.tsx`）、`src/host/WebViewUI.ts` |
 | 同步注入（主题 / 语言 / 字号 / 能力） | `src/extension.ts`、`electron/preload.ts`、`src/webview/webviewEnv.ts`、`src/webview/i18n/index.ts`、`src/webview/fontSize.ts` |
 | 宿主侧配置派生纯函数 | `src/host/settingsRead.ts` |
 | 界面语言默认值（宿主） | `src/host/SettingsStore.ts` |
