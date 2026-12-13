@@ -6,7 +6,7 @@
  * （specs/041 被否决方案 1）。
  *
  * 刻意不 import electron：模式解析、localStorage 迁移与切换转移都是纯函数，渲染层
- * （`electron/sidebar/main.ts`）只做「读状态 → 调本模块 → 写回」，单测直接驱动。
+ * （`electron/sidebar/filesPanel.ts`）只做「读状态 → 调本模块 → 写回」，单测直接驱动。
  */
 
 import type { ChangeScope } from './sidebarDocView.js';
