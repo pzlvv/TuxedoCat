@@ -140,7 +140,7 @@ Bash: command uses `nohup`.
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools.rs`（`run_bash` 闸门 + `BASH_DETACH_GATE_MESSAGE`） | `core-rs/src/tools_bash_lifecycle_tests.rs`（`bash_gate_*`） | 自动 |
+| FR-001 | `core-rs/src/tools/bash.rs`（`run_bash` 闸门 + `BASH_DETACH_GATE_MESSAGE`） | `core-rs/src/tools_bash_lifecycle_tests.rs`（`bash_gate_*`） | 自动 |
 | FR-002 | `core-rs/src/tools.rs` | `core-rs/src/tools_bash_lifecycle_tests.rs`（`bash_detach_true_*`） | 自动 |
 | FR-003 | `core-rs/src/permission.rs`（`is_detach_escape` / `ask_message` / `ask_choices`） | `core-rs/src/permission_tests.rs`（`detach_escape_*` 等） | 自动 |
-| FR-004 | `core-rs/src/tools.rs`（`find_detach_construct` + `BASH_DETACH_FIELD`） | `core-rs/src/tools_bash_lifecycle_tests.rs`（`find_detach_construct_*`）与 `fixtures/toolSchema.json` 对照表 | 自动 |
+| FR-004 | `core-rs/src/tools/bash.rs`（`find_detach_construct` + `BASH_DETACH_FIELD`） | `core-rs/src/tools_bash_lifecycle_tests.rs`（`find_detach_construct_*`）与 `fixtures/toolSchema.json` 对照表 | 自动 |

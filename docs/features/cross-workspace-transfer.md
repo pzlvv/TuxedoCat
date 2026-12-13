@@ -57,7 +57,7 @@ SSH 接入（SFTP 同源的凭证与链路）见
   绝对路径）+ `sourceTarget` / `destTarget`（工作区代理身份，**有且只有一个为空**——
   不传、`null`、空串（含纯空白）都是「该端为空」的写法，空的那一端即发起会话所属
   工作区）。
-- 该规则只写在一处：`core-rs/src/tools.rs` 的 `normalize_transfer_targets`，由
+- 该规则只写在一处：`core-rs/src/tools/transfer.rs` 的 `normalize_transfer_targets`，由
   `validate_input`（跳过执行）、`run_transfer`（执行前复查）与权限层（deny 不弹确认框）
   共用同一份文案；target 的非字符串形态由 `core-rs/src/tool_input.rs` 的 `StrOrNull`
   按形状错误拒绝。
@@ -272,12 +272,12 @@ Moves files or directories between open workspaces, only after a cross-workspace
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools.rs` 的 `definitions` / `normalize_transfer_targets` / `validate_input` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields`（`StrOrNull`） | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_input_validation_matrix`、`transfer_empty_target_forms_map_to_the_default_end`）；对照表 `core-rs/fixtures/toolSchema.json` | 自动 |
+| FR-001 | `core-rs/src/tools/transfer.rs` 的 `definitions` / `normalize_transfer_targets` / `validate_input` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields`（`StrOrNull`） | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_input_validation_matrix`、`transfer_empty_target_forms_map_to_the_default_end`）；对照表 `core-rs/fixtures/toolSchema.json` | 自动 |
 | FR-002 | `src/host/crossWorkspaceRouting.ts` 的 `resolveTransferEnds`；`src/host/WebViewUI.ts` 的 `requestCrossWorkspaceTransfer`；`core-rs/src/engine.rs` 的 `transfer_hook` | `src/test/crossWorkspaceTransfer.test.ts`、`src/test/standaloneTransfer.test.ts` | 自动 |
 | FR-003 | `src/host/workspaceTransfer.ts`（递归 / 覆盖合并 / 暂存改名 / 符号链接 / 中继）；`src/host/standalone/sshClient.ts` 的 `transferEndpoint` | `src/test/workspaceTransfer.test.ts`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
 | FR-004 | `core-rs/src/permission.rs` 的 `base_check` `Transfer` 分支 | `core-rs/src/tools_agent_transfer_tests.rs`（角色绑定不变式） | 自动 |
 | FR-005 | `src/shared/AssistantEventBus.ts`、三宿主发送点、`core-rs/src/config.rs` | `src/test/bootstrapWiring.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs` | 自动 |
 | FR-006 | `core-rs/src/prompt.rs` 的 `transfer_usage_lines` / `TRANSFER_BRIEF_DETAILS` / `transfer_reminder`；`core-rs/src/engine.rs` 的 `transfer_counterpart` | `core-rs/src/prompt_tests.rs`、`core-rs/src/tools_agent_transfer_tests.rs` | 自动 |
 | FR-007 | `src/host/ui/webviewMessageHandler.ts` 的 abort 中转取消；`core-rs/src/engine.rs` 的 `cancellable_request` | `src/test/workspaceTransfer.test.ts`、`core-rs/src/engine_tests.rs` | 自动 |
-| FR-008 | `src/webview/transferCard.ts` 的 `buildTransferCardModel`；`src/webview/tools/Transfer.tsx`；`core-rs/src/tools.rs` 的 `format_transfer_paths` | `src/test/transferCard.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
-| FR-009 | `core-rs/src/tools.rs` 的 `run_transfer` / `transfer_view_relative`；`core-rs/src/main.rs` 的 `workViewFileIoRequested`；`core-rs/src/work_view_linux.rs` 的 `view_*`；`src/host/crossWorkspaceRouting.ts` 的 `planTransferChannels`；`src/host/workspaceTransfer.ts` 的 `viewEndpoint` | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_view_*`）、`src/test/crossWorkspaceTransfer.test.ts`（通道选择）、`src/test/workspaceTransfer.test.ts`（`viewEndpoint*`）、`e2e/electron/overlayMountProxyRemote.spec.ts` | 自动 |
+| FR-008 | `src/webview/transferCard.ts` 的 `buildTransferCardModel`；`src/webview/tools/Transfer.tsx`；`core-rs/src/tools/transfer.rs` 的 `format_transfer_paths` | `src/test/transferCard.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
+| FR-009 | `core-rs/src/tools/transfer.rs` 的 `run_transfer` / `transfer_view_relative`；`core-rs/src/main.rs` 的 `workViewFileIoRequested`；`core-rs/src/work_view_linux.rs` 的 `view_*`；`src/host/crossWorkspaceRouting.ts` 的 `planTransferChannels`；`src/host/workspaceTransfer.ts` 的 `viewEndpoint` | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_view_*`）、`src/test/crossWorkspaceTransfer.test.ts`（通道选择）、`src/test/workspaceTransfer.test.ts`（`viewEndpoint*`）、`e2e/electron/overlayMountProxyRemote.spec.ts` | 自动 |

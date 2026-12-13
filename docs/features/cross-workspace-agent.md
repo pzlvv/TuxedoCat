@@ -250,7 +250,7 @@ TUI 不提供本能力。
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
 | FR-001 | `src/host/workspaceIdentity.ts` 的 `resolveMachineName` / `workspaceAgentId`；`electron/main.ts` 打开集合派生 | `src/test/workspaceIdentity.test.ts` | 自动 |
-| FR-002 | `core-rs/src/tools.rs` 的 `run_agent`；`core-rs/src/engine.rs` 的 `spawn_remote_agent`；`src/host/crossWorkspaceRouting.ts` | `core-rs/src/tools_agent_transfer_tests.rs`、`src/test/crossWorkspaceRouting.test.ts` | 自动 |
+| FR-002 | `core-rs/src/tools/transfer.rs` 的 `run_agent`；`core-rs/src/engine.rs` 的 `spawn_remote_agent`；`src/host/crossWorkspaceRouting.ts` | `core-rs/src/tools_agent_transfer_tests.rs`、`src/test/crossWorkspaceRouting.test.ts` | 自动 |
 | FR-003 | `core-rs/src/engine.rs` 的 `start_remote_sub_agent` / `deliver_agent_reply`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata` | `core-rs/src/engine_cancel_choice_tests.rs` | 自动 |
 | FR-005 | `src/webview/App.tsx` 的「返回发起方」（按 `creator` 跳转）；`src/webview/tools/Agent.tsx` | `e2e/electron/crossWorkspaceAgent.spec.ts` | 自动 |
 | FR-006 | `core-rs/src/engine.rs` 的 `abort_session_scope` / `Core::notify_creator_of_cancel`；`src/host/WebViewUI.ts` 的中止转发 | `core-rs/src/engine_cancel_choice_tests.rs` 的 `aborted_cross_workspace_sub_agent_reports_cancel_to_the_origin_workspace` / `cancel_notice_from_another_workspace_does_not_restart_an_aborted_creator`、`src/test/abortButtonState.test.ts` | 自动 |
