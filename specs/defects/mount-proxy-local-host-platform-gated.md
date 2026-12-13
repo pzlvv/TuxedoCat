@@ -35,7 +35,7 @@ createMountProxyShell(): MountProxyShell | null {
 root 侧。
 
 排查起点：用户报告部署提示「当前宿主不支持部署挂载代理」。该文案出自
-`handleMountProxyDeployRequest` 的 `if (!shell)` 分支。
+`MountProxyDeploy.confirmDeploy`（`src/host/ui/mountProxyDeploy.ts`）的 `if (!shell)` 分支。
 
 ## 期望
 

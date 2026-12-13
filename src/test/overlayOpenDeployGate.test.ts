@@ -341,11 +341,13 @@ runTests('overlayOpenDeployGate', async () => {
     });
 
     // 直接验闸门判据：能力查询抛错时必须向上失败（不吞掉后继续打开）
+    // 判据归 `MountProxyDeploy`（webviewMessageHandler 只转发消息）
     let failed = false;
     try {
-      await (handler as unknown as {
-        shouldBlockOpenConversation(id: string): Promise<boolean>;
-      }).shouldBlockOpenConversation('s9');
+      const deploy = (handler as unknown as {
+        mountProxyDeploy: { shouldBlockOpenConversation(id: string): Promise<boolean> };
+      }).mountProxyDeploy;
+      await deploy.shouldBlockOpenConversation('s9');
     } catch (error) {
       failed = String(error).includes('core unreachable');
     }

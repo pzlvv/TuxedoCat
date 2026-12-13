@@ -2135,7 +2135,7 @@ fn base64_encode_matches_rfc4648() {
 ///
 /// 这是 `specs/051` FR-010 的工具侧判据。端到端测不到这一层——远端车道里宿主会在
 /// 消息到达 Core 之前按 `capabilities.isolatedWorkView` 把它拦进部署确认框
-/// （`src/host/ui/webviewMessageHandler.ts` 的 `shouldBlockForMountProxy`），
+/// （`src/host/ui/mountProxyDeploy.ts` 的 `shouldBlock`），
 /// 因此「Core 收到工具调用、但视图建不起来」只在单测这层能稳定构造。
 ///
 /// 判据两条缺一不可：只查磁盘会漏掉「报了错但已经写了」，只查错误文案会漏掉

@@ -289,13 +289,16 @@ runTests('userMessageSubmitAck', async () => {
 
     // 部署成功后宿主按原载荷继续：能力已转为就绪，直接重放同一条
     fakeCore!.capabilities = READY;
-    const gate = (handler as unknown as {
-      mountProxyGate: { succeed(): void; takeBlocked(): unknown } | null;
-      continueBlockedAction(action: unknown): Promise<void>;
-    });
+    // 闸门与「续跑被拦动作」都归 `MountProxyDeploy`（webviewMessageHandler 只转发消息）
+    const deploy = (handler as unknown as {
+      mountProxyDeploy: {
+        gate: { succeed(): void; takeBlocked(): unknown };
+        continueBlockedAction(action: unknown): Promise<void>;
+      };
+    }).mountProxyDeploy;
     // 走真实路径：手动触发「成功 → 继续」这一段，等价于 applyDeployOutcome 的成功分支
-    gate.mountProxyGate!.succeed();
-    await gate.continueBlockedAction(gate.mountProxyGate!.takeBlocked());
+    deploy.gate.succeed();
+    await deploy.continueBlockedAction(deploy.gate.takeBlocked());
 
     const submitted = fakeCore!.submitted.filter((e) => e.type === 'userMessageSubmitted');
     check('AC-12 部署成功后 Core 收到一条', submitted.length === 1);
@@ -323,11 +326,11 @@ runTests('userMessageSubmitAck', async () => {
     await handler.handleWebviewMessage(SUBMIT('s8'), { sender: null });
     // 部署「成功」但重查能力仍不可用：走真实收尾（finishDeployAndContinue），不是手搓 fail
     fakeCore!.capabilities = NOT_DEPLOYABLE;
-    const gate = (handler as unknown as {
-      mountProxyGate: unknown;
-      finishDeployAndContinue(gate: unknown): Promise<void>;
-    });
-    await gate.finishDeployAndContinue(gate.mountProxyGate);
+    // 收尾与闸门都归 `MountProxyDeploy`（webviewMessageHandler 只转发消息）
+    const deploy = (handler as unknown as {
+      mountProxyDeploy: { gate: unknown; finishDeployAndContinue(gate: unknown): Promise<void> };
+    }).mountProxyDeploy;
+    await deploy.finishDeployAndContinue(deploy.gate);
 
     check('AC-13 失败态留在界面上', broadcasts.some(
       (m) => m.type === 'mountProxyDeployState' && m.phase === 'failed',
@@ -353,11 +356,11 @@ runTests('userMessageSubmitAck', async () => {
 
     await handler.handleWebviewMessage(SUBMIT('s13', '重查会失败'), { sender: null });
     fakeCore!.capabilitiesError = 'No Connection can serve request(storageCapabilitiesRequested).';
-    const gate = (handler as unknown as {
-      mountProxyGate: unknown;
-      finishDeployAndContinue(gate: unknown): Promise<void>;
-    });
-    await gate.finishDeployAndContinue(gate.mountProxyGate);
+    // 收尾与闸门都归 `MountProxyDeploy`（webviewMessageHandler 只转发消息）
+    const deploy = (handler as unknown as {
+      mountProxyDeploy: { gate: unknown; finishDeployAndContinue(gate: unknown): Promise<void> };
+    }).mountProxyDeploy;
+    await deploy.finishDeployAndContinue(deploy.gate);
 
     check('RT-4 重查抛错也必须有裁决（拒绝回执）', rejected(broadcasts, 'sub_1') !== undefined);
     check('RT-4 失败态同样留在界面上', broadcasts.some(

@@ -30,7 +30,7 @@ Electron 多工作区宿主：首次启动时，非活动标签页的聊天视�
 4. 视图被切到前台后不再重问（能力查询只跑一次，`useEffect(..., [])`），所以「点开该
    标签页」本身不修复它；只有重建视图（关闭对话 / 新建对话）才重新问一次，此时活动连接
    已经是该工作区的 Core，答案才正确。
-5. 同一条错路由还影响部署闸门：`WebviewMessageHandler.shouldBlockForMountProxy` 等四处
+5. 同一条错路由还影响部署闸门：`MountProxyDeploy.shouldBlock` 等四处
    调用 `requestStorageCapabilities()` 时同样不携带会话 / 工作区，读到的是活动标签页
    Core 的能力，而不是该会话所属 Core 的能力。
 

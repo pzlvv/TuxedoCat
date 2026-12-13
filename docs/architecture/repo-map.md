@@ -39,6 +39,8 @@ last_reviewed: 2026-10-18
 | `src/host/ui/toolHandler.ts` | 工具卡片生命周期 |
 | `src/host/ui/userChoice.ts` | 用户选择队列与预览 |
 | `src/host/ui/webviewMessageHandler.ts` | webview 协议消息分发，并翻译为 `UiEvent` |
+| `src/host/ui/providerModelProbe.ts` | `WebviewMessageHandler` 的协作类：模型菜单数据源（只读 `settings.json`）与设置页「自动获取模型」两阶段（列表 / 上下文窗口 / 限值事实 → 确认后协议探测），探测的并发、超时与限流退避常量在此 |
+| `src/host/ui/mountProxyDeploy.ts` | `WebviewMessageHandler` 的协作类：Overlay 部署闸门（specs/051 / 052 / 059）——拦截判据、确认框、三条部署通道、装完重查能力、按原载荷续跑被拦动作 |
 | `src/host/ui/types.ts` | 共享子模块的接口定义（`ShowContentInVirtualDocumentEvent` / `ShowDiffInVirtualDocumentEvent` 等） |
 | `src/host/ui/spinDesignHtml.ts` | Spin 设计器 HTML 的装配与语言判定（`uiLanguage` 优先，auto 时看宿主与系统语言），body 标记在此；三块内容分居同目录：`spinDesignCss.ts`（样式表 + 深浅色主题色板）、`spinDesignScript.ts`（页面脚本）、`spinDesignI18n.ts`（zh/en 字典与查表）。设计数据与技能名进内联脚本前走 `src/shared/utils/inlineScript.ts` 的 `toInlineScriptJson` |
 | `src/host/SessionUiState.ts` | 会话级 UI 运行时状态（活动阶段 / 工具计数 / 查询计数） |

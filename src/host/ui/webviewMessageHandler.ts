@@ -4,22 +4,10 @@
  */
 import type { UIHost } from '../UIHost.js';
 import { cancelTransfersForSession } from '../workspaceTransfer.js';
-import { fetch as undiciFetch } from 'undici';
 import { logger } from '../../shared/Logger.js';
-import { getProbeDispatcher } from '../../shared/llm/httpDispatcher.js';
-import { joinV1Path } from '../../shared/llm/urlJoin.js';
-import {
-  apiTypeRegistry,
-  type ApiTypeDefinition,
-  type ApiTypeProbeRequest,
-  type ProbeVerdict,
-} from '../../shared/llm/apiTypes/index.js';
 import { buildEditDiffHunks } from '../../shared/utils/editDiff.js';
 import { buildReplayMessageData } from '../../shared/utils/replayMessages.js';
 import { buildUserContent, extractUserContent } from '../../shared/utils/contentBlocks.js';
-import type { ApiType, ModelLimitFacts, ModelTokenLimits } from '../../shared/utils/modelConfig.js';
-import { readModelContextFromEntry, resolveModelLimitFacts } from '../../shared/utils/modelConfig.js';
-import { providerKeyFromBaseURL } from '../../shared/utils/providerKey.js';
 import { getSessionWorkspace, setSessionWorkspace } from '../../shared/history/Config.js';
 import { getSettingsStore } from '../SettingsStore.js';
 import { modelRefOf, sameModelRef, type ModelRef } from '../../shared/llm/modelRef.js';
@@ -72,26 +60,11 @@ import {
   readLlmConfigPanelPayload,
   resolveModelRef,
 } from '../settingsRead.js';
-// 挂载代理部署（specs/051 FR-003 / FR-004）：编排与闸门都在 host 侧，webview 只渲染状态
-import { MountProxyGate, type BlockedAction } from '../mountProxyGate.js';
-import { auditLine, beginDeploy, deployWithCredential, type MountProxyTarget } from '../mountProxyInstall.js';
-import { CORE_MOUNT_PROXY_DIR, CORE_MOUNT_PROXY_NAME } from '../../config/project.js';
+// 挂载代理部署（specs/051 FR-003 / FR-004）：闸门编排整块在 mountProxyDeploy.ts
+import { MountProxyDeploy } from './mountProxyDeploy.js';
+// 服务商模型目录与协议探测（设置页「自动获取模型」两阶段）整块在 providerModelProbe.ts
+import { ProviderModelProbe } from './providerModelProbe.js';
 
-/**
- * 自动获取模型时，协议探测的并发上限（按「模型」计，每个模型内部再并发 3 个协议）。
- * 实测 37 模型：并发 6 → 5.4s，并发 10 → 3.3s；再往上收益递减且更容易触发网关限流。
- */
-const API_TYPE_PROBE_CONCURRENCY = 10;
-/** 单次协议探测请求的超时时间（含重试的总时长上限） */
-const API_TYPE_PROBE_TIMEOUT_MS = 10_000;
-/** 协议探测的最大重试次数（限流 / 瞬时故障时） */
-const API_TYPE_PROBE_MAX_RETRIES = 2;
-/** 协议探测重试的退避基数（第 n 次重试等待 n × 该值） */
-const API_TYPE_PROBE_RETRY_BASE_DELAY_MS = 500;
-/** 协议探测重试的最大等待时间（同时约束 Retry-After） */
-const API_TYPE_PROBE_MAX_RETRY_DELAY_MS = 5_000;
-/** 需要重试的探测状态码：限流 + 瞬时故障 */
-const API_TYPE_PROBE_RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
 /** 一次提交请求（specs/059 FR-001 的两段式的第一段） */
 type SubmitMessage = Extract<WebviewToHostMessage, { type: 'submitMessage' }>;
@@ -118,25 +91,6 @@ function toSendMessagePayload(submit: SubmitMessage): SendMessagePayload {
     storage: submit.storage,
   };
 }
-
-/** 被拦下的待续动作归属的会话（能力重查按它路由到正确的 Core） */
-function blockedSessionId(action: BlockedAction | null): string | undefined {
-  if (!action) return undefined;
-  return action.kind === 'message' ? action.payload.sessionId : action.sessionId;
-}
-
-/**
- * 一次用户消息提交的裁决（specs/059 FR-002）：三态互斥，分派点必须穷尽。
- *
- * - `send`：能力当下可用，或该会话不是 `isolated` 归属——受理。
- * - `needsDeploy`：`isolated` 归属且当下建不了视图、但装代理可能解决——弹确认框。
- * - `reject`：能力不可用且**不可部署**，说明入口本就不该渲染，属接线错误——
- *   带 Core 的 `reason` 拒绝，不静默放行（铁律 1「不过度 fallback」）。
- */
-type MountProxyVerdict =
-  | { kind: 'send' }
-  | { kind: 'needsDeploy' }
-  | { kind: 'reject'; reason: string };
 
 /**
  * 分发表登记器：按消息 type 收窄载荷类型。
@@ -167,25 +121,6 @@ function defaultTitle(): string {
 }
 
 
-/** 按并发上限执行异步任务，结果顺序与输入一致 */
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  worker: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  if (items.length === 0) return results;
-  let nextIndex = 0;
-  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
-    while (true) {
-      const index = nextIndex++;
-      if (index >= items.length) return;
-      results[index] = await worker(items[index]);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
 /**
  * 一次 webview 消息的发送上下文。
  *
@@ -250,20 +185,11 @@ export class WebviewMessageHandler {
   /** 消息类型 -> 处理器分发表（构造函数中构建一次） */
   private messageHandlers: Map<string, (msg: WebviewToHostMessage, ctx: WebviewRequestContext) => Promise<void> | void>;
 
-  /**
-   * Overlay 部署闸门（specs/051 FR-003 / FR-004）。
-   *
-   * 懒建：只在第一次真的需要部署时构造（闸门要绑当前安装落点与目标主机）。
-   * `null` 表示从未触发过部署。
-   */
-  private mountProxyGate: MountProxyGate | null = null;
+  /** 服务商模型目录与协议探测：三个入口对应 requestModels / fetchProviderModels / detectProviderModelApiTypes */
+  private modelProbe: ProviderModelProbe;
 
-  /**
-   * 本次部署的目标（拦截消息时解析，见 `blockMessageForMountProxyAsync`）。
-   *
-   * 缓存而不是每次重解析：确认框显示的主机名与实际安装的机器必须是同一台。
-   */
-  private mountProxyTarget: MountProxyTarget | null = null;
+  /** Overlay 部署闸门（specs/051）：拦截 / 部署 / 续跑整块在它里面 */
+  private mountProxyDeploy: MountProxyDeploy;
 
 
   constructor(deps: {
@@ -275,6 +201,14 @@ export class WebviewMessageHandler {
     onUserChoiceResponded?: (sessionId: string) => void;
   }) {
     this.host = deps.host;
+    this.modelProbe = new ProviderModelProbe({ host: deps.host });
+    this.mountProxyDeploy = new MountProxyDeploy({
+      host: deps.host,
+      log: (...args) => this.log(...args),
+      rejectSubmit: (submitId, reason) => this.replySubmitRejected(submitId, reason),
+      resumeSendMessage: (payload) => this.handleUserMessage({ type: 'sendMessage', ...payload }),
+      resumeLoadConversation: (sessionId) => this.handleLoadConversation({ type: 'loadConversation', sessionId }),
+    });
     this.postToWebview = deps.postToWebview;
     this.postConversationLoaded = deps.postConversationLoaded;
     this.setTitle = deps.setTitle;
@@ -369,9 +303,9 @@ export class WebviewMessageHandler {
       }),
 
       // ===== 无副作用查询（直接调 core 查询函数并回推）=====
-      entry('requestModels', () => this.handleRequestModels()),
-      entry('fetchProviderModels', (msg) => this.handleFetchProviderModels(msg)),
-      entry('detectProviderModelApiTypes', (msg) => this.handleDetectProviderModelApiTypes(msg)),
+      entry('requestModels', () => this.modelProbe.requestModels()),
+      entry('fetchProviderModels', (msg) => this.modelProbe.fetchProviderModels(msg)),
+      entry('detectProviderModelApiTypes', (msg) => this.modelProbe.detectProviderModelApiTypes(msg)),
       entry('requestLLMConfig', (msg) => this.handleRequestLLMConfig(msg)),
       entry('requestSettingsDefaults', () => this.handleRequestSettingsDefaults()),
       entry('requestSkills', (_msg, ctx) => this.handleRequestSkills(ctx)),
@@ -422,10 +356,10 @@ export class WebviewMessageHandler {
       // 提交的裁决在 `handleSubmitMessage`：三态裁决是两段式的第一段，不是部署状态机的一步。
       entry('submitMessage', (msg) => this.handleSubmitMessage(msg)),
       entry('conversationSwitchLockChanged', (msg, ctx) => this.handleConversationSwitchLock(msg, ctx)),
-      entry('requestMountProxyDeploy', () => this.handleMountProxyDeployRequest()),
-      entry('submitMountProxyCredential', (msg) => this.handleMountProxyCredential(msg)),
-      entry('showMountProxyManualCommand', () => this.handleMountProxyManualCommand()),
-      entry('cancelMountProxyDeploy', () => this.handleMountProxyCancel()),
+      entry('requestMountProxyDeploy', () => this.mountProxyDeploy.confirmDeploy()),
+      entry('submitMountProxyCredential', (msg) => this.mountProxyDeploy.submitCredential(msg)),
+      entry('showMountProxyManualCommand', () => this.mountProxyDeploy.showManualCommand()),
+      entry('cancelMountProxyDeploy', () => this.mountProxyDeploy.cancel()),
 
       // ===== 会话生命周期（UiEvent 翻译）=====
       entry('loadConversation', (msg) => this.handleLoadConversation(msg)),
@@ -651,305 +585,6 @@ export class WebviewMessageHandler {
     }
   }
 
-  // ===== Overlay 部署闸门（specs/051 FR-003 / FR-004 / FR-008）=====
-
-  /**
-   * 判据（specs/051 FR-003 / specs/059 FR-002），两个入口共用同一份实现。
-   *
-   * 两道条件缺一不可：
-   * 1. 该会话的归属是 `isolated`——**关键的收窄**：消息不携带归属时若只看能力，
-   *    就会把每个普通会话的首条消息也拦下，那就成了「不勾 Overlay 也要装代理」；
-   * 2. `isolatedWorkView === false && deployable === true`——能力当下不可用，但装代理
-   *    可能解决它。
-   *
-   * 「不可部署」不再抛错：specs/059 之后这条判据有两个消费点（提交裁决要回执、已受理
-   * 消息的静默复核要丢弃并记日志），抛错会让后者把一次丢弃变成一条未处理异常。
-   * 调用方按 `kind` 各自决定表现形式。
-   */
-  private async mountProxyVerdict(
-    sessionId: string,
-    storage: 'workspace' | 'isolated',
-  ): Promise<MountProxyVerdict> {
-    // 归属取自**消息本身**，不读跨消息状态：`setConversationStorage` 与消息上行
-    // 是两条独立上行，先后取决于渲染时序，用顺序推归属会让闸门时灵时不灵。
-    //
-    // 能力按**会话**问：这是「该会话所属 Core 能不能建 Overlay 视图」的判断。落到活动
-    // 连接会把别的标签页的能力当成本会话的（本地 Core 恒不可用 → 远端会话被误拦 /
-    // 误判接线错误），见 `specs/defects/prewarm-view-capability-query-hits-wrong-core.md`。
-    const capabilities = await requestStorageCapabilities({ sessionId });
-    if (storage !== 'isolated') return { kind: 'send' };
-    if (capabilities.isolatedWorkView) return { kind: 'send' };
-    if (!capabilities.deployable) {
-      // 两个入口（发消息 / 打开对话）共用这条判据，措辞保持中性不点名入口
-      return {
-        kind: 'reject',
-        reason:
-          `会话 ${sessionId} 是 isolated 归属，但 Core 报「不可用且不可部署」（${capabilities.reason}）：`
-          + '这是接线错误——入口不应渲染（specs/051 FR-002）',
-      };
-    }
-    return { kind: 'needsDeploy' };
-  }
-
-  /**
-   * 本次提交是否该被部署闸门拦下（布尔视图，供「打开对话」入口使用）。
-   *
-   * 打开对话没有提交回执可发，`reject` 在这里仍然是抛错——那是接线错误，宿主侧必须
-   * 冒泡成一条明确日志（铁律 1）。
-   */
-  private async shouldBlockForMountProxy(
-    sessionId: string,
-    storage: 'workspace' | 'isolated',
-  ): Promise<boolean> {
-    const verdict = await this.mountProxyVerdict(sessionId, storage);
-    if (verdict.kind === 'reject') throw new Error(verdict.reason);
-    return verdict.kind === 'needsDeploy';
-  }
-
-  /**
-   * 拦下一次提交并进入部署确认（FR-003 / FR-009），载荷快照原样留给 `continueBlockedAction`。
-   *
-   * 目标必须在**拦截时**就确定：确认框要显示目标主机名（四要素之一），而那时用户还
-   * 没点「部署」。解析结果缓存在 `mountProxyTarget` 上，后续确认 / 提交凭据复用同一
-   * 个目标——中途重新解析会让「确认框显示 A 机、实际装到 B 机」。
-   */
-  private async blockMessageForMountProxyAsync(submit: SubmitMessage): Promise<void> {
-    const sessionId = submit.sessionId;
-    const target = await this.host.resolveMountProxyTarget(sessionId);
-    if (!target) {
-      // Core 说可部署、宿主却给不出目标：接线不一致，直接报错不静默降级（铁律 1）
-      throw new Error(
-        `会话 ${sessionId} 需要部署挂载代理，但宿主解析不出部署目标` +
-          '（远端连接不可用，或会话工作区既非本地 Linux 也非 SSH）',
-      );
-    }
-    this.mountProxyTarget = target;
-    const gate = this.ensureMountProxyGate(target.host);
-    // 载荷快照原样入闸（specs/059 FR-005）：部署成功后按它继续，不重新采集
-    gate.block({ kind: 'message', submitId: submit.submitId, payload: toSendMessagePayload(submit) });
-    this.log(`[WebviewMessageHandler] 消息被部署闸门拦下（session=${sessionId}, host=${target.host ?? 'localhost'}）`);
-  }
-
-  /**
-   * 取或建闸门。
-   *
-   * 确认框的目标主机名由调用方给（远端场景点名真实主机，FR-009「确认对话框必须点名
-   * 主机名」）；本机为 `null`，界面按「不显示该行」处理。
-   */
-  private ensureMountProxyGate(targetHost: string | null): MountProxyGate {
-    if (this.mountProxyGate) return this.mountProxyGate;
-    const gate = new MountProxyGate({
-      installPath: CORE_MOUNT_PROXY_DIR + '/' + CORE_MOUNT_PROXY_NAME,
-      targetHost,
-      emit: (state) => this.host.broadcastToWebviews({ type: 'mountProxyDeployState', ...state }),
-    });
-    this.mountProxyGate = gate;
-    return gate;
-  }
-
-  /** 用户确认部署（FR-003 → FR-004 第 1 条：先试免密 `sudo -n`） */
-  private async handleMountProxyDeployRequest(): Promise<void> {
-    const gate = this.mountProxyGate;
-    if (!gate) return;
-    gate.confirmDeploy();
-    const target = this.mountProxyTarget;
-    if (!target) {
-      // 拦截时已解析并缓存；走到这里说明状态被清过（取消后又点了部署）——报错不猜
-      gate.fail('部署目标已失效，请重新发送消息');
-      return;
-    }
-    try {
-      const outcome = await beginDeploy({ target });
-      await this.applyDeployOutcome(gate, target, outcome);
-    } catch (error) {
-      gate.fail(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  /** 用户提交一次凭据（FR-004 第 3 条：本方法任何日志都不引用 `msg.secret`） */
-  private async handleMountProxyCredential(
-    message: Extract<WebviewToHostMessage, { type: 'submitMountProxyCredential' }>,
-  ): Promise<void> {
-    // 本方法**不记录**消息内容（FR-004 第 3 条）。任何断言失败也不得把 secret 拼进错误。
-    const gate = this.mountProxyGate;
-    if (!gate) return;
-    const target = this.mountProxyTarget;
-    if (!target) {
-      gate.fail('部署目标已失效，请重新发送消息');
-      return;
-    }
-    gate.beginCredentialAttempt();
-    try {
-      const outcome = await deployWithCredential({ target }, message.method, message.secret);
-      await this.applyDeployOutcome(gate, target, outcome);
-    } catch (error) {
-      // 异常文本可能含命令回显 → 经过一层剔除再进状态（防御性，与 install 层同口径）
-      const detail = error instanceof Error ? error.message : String(error);
-      gate.fail(detail.includes(message.secret) ? '认证失败' : detail);
-    }
-  }
-
-  /** 把安装编排的结果翻成闸门状态（FR-004 / FR-008） */
-  private async applyDeployOutcome(
-    gate: MountProxyGate,
-    target: MountProxyTarget,
-    outcome: Awaited<ReturnType<typeof beginDeploy>>,
-  ): Promise<void> {
-    if (outcome.kind === 'installed') {
-      // FR-012 审计行：主机名 / 落点 / sha256 / 安装者 uid。写进宿主日志，
-      // 不含密码、不含代理内容的其它元数据。uid 取**目标机上**代理回显的真实安装者
-      // （不是宿主进程 uid：远端部署时两者是不同账号，Windows 宿主更取不到）
-      // ——`specs/defects/mount-proxy-audit-uid-from-host-process`。
-      this.log(auditLine({
-        targetHost: target.host,
-        installPath: `${CORE_MOUNT_PROXY_DIR}/${CORE_MOUNT_PROXY_NAME}`,
-        digest: outcome.digest,
-        uid: outcome.installerUid,
-      }));
-      // FR-008：装完**不自己判 ready**，交给 Core 重查能力。按被拦消息的会话问：
-      // 部署目标是该会话所属的 Core，重查的必须是同一台机器的能力。
-      await this.finishDeployAndContinue(gate);
-      return;
-    }
-    if (outcome.kind === 'needsCredential') {
-      gate.requireCredential(outcome.manualCommand);
-      return;
-    }
-    gate.fail(outcome.failure);
-  }
-
-  /**
-   * 部署就位后的统一收尾（FR-008）：重查能力 → 成功则按原载荷继续，失败则回落闸门。
-   *
-   * 两条部署通道（免密 / 凭据、手动命令轮询）共用这一处，判据只有一份。重查本身也会失败
-   * （Connection 已关、Core 应答出错）：那时**同时**要收两件事——闸门进失败态给用户看，
-   * 以及给被拦的提交回一条拒绝回执，否则 webview 的未决提交永远挂起、输入区一直只读
-   * （`specs/defects/submit-verdict-lost-on-gate-error.md`）。回执与闸门失败用同一份原因。
-   */
-  private async finishDeployAndContinue(gate: MountProxyGate): Promise<void> {
-    let capabilities: Awaited<ReturnType<typeof requestStorageCapabilities>>;
-    try {
-      capabilities = await requestStorageCapabilities({
-        sessionId: blockedSessionId(gate.peekBlocked()),
-      });
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      this.log(`[WebviewMessageHandler] 部署后重查能力失败：${reason}`);
-      gate.fail(reason);
-      this.rejectBlockedSubmit(gate, reason);
-      return;
-    }
-    if (!capabilities.isolatedWorkView) {
-      const reason = capabilities.reason.length > 0 ? capabilities.reason : '安装完成，但能力仍不可用';
-      gate.fail(reason);
-      this.rejectBlockedSubmit(gate, reason);
-      return;
-    }
-    gate.succeed();
-    await this.continueBlockedAction(gate.takeBlocked());
-  }
-
-  /**
-   * 给闸门里被拦的**消息类**提交回一条拒绝回执。
-   *
-   * 只处理 `kind === 'message'`：打开对话的入口没有提交回执可发（`specs/059` 的边界节），
-   * 闸门的失败态已经足够让它停在原位置。回执按 `submitId` 作废那一次提交，载体从未被
-   * 消费，因此 webview 侧什么都不用回填。
-   */
-  private rejectBlockedSubmit(gate: MountProxyGate, reason: string): void {
-    const blocked = gate.peekBlocked();
-    if (blocked && blocked.kind === 'message') {
-      this.replySubmitRejected(blocked.submitId, reason);
-    }
-  }
-
-  /**
-   * 部署成功后继续被拦下的动作（FR-008「用户不需要重发」）。
-   *
-   * 两个入口（发消息 / 打开对话）共用这一处：成功后要做什么由 `kind` 决定，两条部署通道
-   * （免密与凭据、手动命令轮询）都走到这里。分开实现会让两条通道的行为各自漂移。
-   *
-   * 发消息入口按**原载荷**继续（specs/059 FR-005）：载荷是用户按下发送时的快照，
-   * 在这期间改过的输入框不会串进来。此时这次提交已经裁定为「可发送」，走的是
-   * 已受理消息的上行（`sendMessage`）而不是再提交一次。
-   */
-  private async continueBlockedAction(action: BlockedAction | null): Promise<void> {
-    if (!action) return;
-    if (action.kind === 'message') {
-      await this.handleUserMessage({ type: 'sendMessage', ...action.payload });
-      return;
-    }
-    // 打开对话：继续走原加载流程。此时闸门会重查能力，必然已就绪（FR-002）
-    await this.handleLoadConversation({ type: 'loadConversation', sessionId: action.sessionId });
-  }
-
-  /**
-   * 用户选择「显示命令自己执行」（FR-004 第 2 条的零密码通道）。
-   *
-   * 只把命令推给界面、然后轮询落点是否就位：密码全程不经过宿主进程（AC-12），也天然
-   * 兼容 `doas` / `pkexec` / 各种 sudo 时间戳策略。
-   */
-  private async handleMountProxyManualCommand(): Promise<void> {
-    const gate = this.mountProxyGate;
-    if (!gate) return;
-    const target = this.mountProxyTarget;
-    if (!target) {
-      gate.fail('部署目标已失效，请重新发送消息');
-      return;
-    }
-    gate.showManualCommand(target.manualCommand());
-    // 轮询就位：用户在终端跑完后，宿主自己发现并接着重发被拦消息（FR-008）
-    const poll = async (): Promise<void> => {
-      if (this.mountProxyGate !== gate) return; // 期间被取消 / 换了一轮部署
-      if (await target.isInstalled()) {
-        // 与 applyDeployOutcome 同一收尾：重查能力 → 成功则继续、失败则闸门 + 拒绝回执
-        await this.finishDeployAndContinue(gate);
-        return;
-      }
-      // 每 2 秒看一眼；用户在别的终端里跑命令，宿主没有完成事件可订阅
-      setTimeout(() => void poll(), 2_000);
-    };
-    void poll();
-  }
-
-  /**
-   * 打开已有对话是否要先过部署闸门（specs/052 FR-001）。
-   *
-   * 与 `shouldBlockForMountProxy` 同一组判据（`isolated` + 不可用 + 可部署），只是归属来源
-   * 不同：`sendMessage` 自带 `storage`，打开对话读宿主的 Core 投影。判据表达式仍只有
-   * `shouldBlockForMountProxy` 一处——这里只补「非 Overlay 不查能力」这一层收窄。
-   */
-  private async shouldBlockOpenConversation(sessionId: string): Promise<boolean> {
-    const storage = this.host.sessionStorageOf(sessionId);
-    // 非 Overlay 对话不查能力：既省一次往返，也保证普通对话的打开路径与改动前一致
-    if (storage !== 'isolated') return false;
-    return this.shouldBlockForMountProxy(sessionId, storage);
-  }
-
-  /**
-   * 拦下「打开对话」并进入部署确认（specs/052 FR-001 / FR-002）。
-   *
-   * 目标在拦截时就解析：确认框要显示主机名，中途重新解析会出现「确认框显示 A 机、实际
-   * 装到 B 机」（与既有入口同一理由）。
-   */
-  private async blockOpenConversation(sessionId: string): Promise<void> {
-    const target = await this.host.resolveMountProxyTarget(sessionId);
-    if (!target) {
-      // Core 说可部署、宿主却给不出目标：接线不一致，直接报错不静默降级（铁律 1）
-      throw new Error(
-        `会话 ${sessionId} 是 Overlay 对话且需要部署挂载代理，但宿主解析不出部署目标`
-          + '（远端连接不可用，或会话工作区既非本地 Linux 也非 SSH）',
-      );
-    }
-    this.mountProxyTarget = target;
-    const gate = this.ensureMountProxyGate(target.host);
-    gate.block({ kind: 'openConversation', sessionId });
-    this.log(
-      `[WebviewMessageHandler] 打开对话被部署闸门拦下（session=${sessionId}, `
-        + `host=${target.host ?? 'localhost'}）`,
-    );
-  }
-
   /**
    * 对话切换锁的登记（specs/059 FR-007）。
    *
@@ -963,26 +598,6 @@ export class WebviewMessageHandler {
     ctx: WebviewRequestContext,
   ): void {
     this.host.setConversationSwitchLock(ctx.sender, message.locked, message.reason);
-  }
-
-  /**
-   * 用户取消部署（FR-003：本次提交整体作废）。
-   *
-   * 载体从未被消费（specs/059 FR-001）：输入框内容、勾选态、光标、列表与历史都还在
-   * 发送前的样子，因此取消**什么都不需要写回**，只把这次提交按 `submitId` 回执作废。
-   *
-   * 「打开对话」入口没有提交标识可回执，只清闸门状态：界面停在原位置
-   * （specs/052 FR-003「失败的打开动作无副作用」）。
-   */
-  private async handleMountProxyCancel(): Promise<void> {
-    const gate = this.mountProxyGate;
-    if (!gate) return;
-    const blocked = gate.peekBlocked();
-    gate.cancel();
-    this.mountProxyGate = null;
-    if (blocked && blocked.kind === 'message') {
-      this.replySubmitRejected(blocked.submitId, '');
-    }
   }
 
   /**
@@ -1018,13 +633,13 @@ export class WebviewMessageHandler {
     this.ensureSessionWorkspace(sessionId);
 
     try {
-      const verdict = await this.mountProxyVerdict(sessionId, payload.storage);
+      const verdict = await this.mountProxyDeploy.verdict(sessionId, payload.storage);
       if (verdict.kind === 'reject') {
         this.replySubmitRejected(submit.submitId, verdict.reason);
         return;
       }
       if (verdict.kind === 'needsDeploy') {
-        await this.blockMessageForMountProxyAsync(submit);
+        await this.mountProxyDeploy.blockSubmit({ submitId: submit.submitId, sessionId, payload });
         return;
       }
       // 可发送：先回执受理，由 webview 消费载体后走已受理消息的上行（`sendMessage`）
@@ -1073,7 +688,7 @@ export class WebviewMessageHandler {
     }
 
     // 静默复核：`!deployable` 不再抛错（这条消息没有载体可弹框），一律丢弃并点名原因
-    const verdict = await this.mountProxyVerdict(sessionId, message.storage);
+    const verdict = await this.mountProxyDeploy.verdict(sessionId, message.storage);
     if (verdict.kind !== 'send') {
       const why = verdict.kind === 'reject' ? verdict.reason : '需要部署挂载代理';
       this.log(
@@ -1366,8 +981,8 @@ export class WebviewMessageHandler {
     // 第二个部署入口（specs/052 FR-001）：Overlay 对话的内容在挂载命名空间里，代理未部署
     // 时打开它只能得到空视图。闸门必须在**读盘与切会话之前**判：放弃打开时没有任何副作用，
     // 界面停在原位置（FR-003）。判据与「发第一条消息」入口共用同一份实现。
-    if (await this.shouldBlockOpenConversation(message.sessionId)) {
-      await this.blockOpenConversation(message.sessionId);
+    if (await this.mountProxyDeploy.shouldBlockOpenConversation(message.sessionId)) {
+      await this.mountProxyDeploy.blockOpenConversation(message.sessionId);
       return;
     }
 
@@ -1757,453 +1372,6 @@ export class WebviewMessageHandler {
     }
   }
 
-  /**
-   * 主界面模型菜单的数据源：只读 `settings.json`，不访问网关。
-   *
-   * 菜单顺序即 `settings.json` 中 `llm.providers` 的书写顺序与各 provider `models`
-   * 数组的书写顺序；网关的最新模型列表只在设置面板里按需拉取
-   * （`fetchProviderModels` / `detectProviderModelApiTypes`），不参与菜单排序。
-   */
-  private handleRequestModels(): void {
-    this.log(`[WebviewMessageHandler] Requesting model list from all providers`);
-    try {
-      const settings = getSettingsStore().getRawSettings();
-      const providersMap: Record<string, any> =
-        settings?.llm?.providers && typeof settings.llm.providers === 'object'
-          ? settings.llm.providers
-          : {};
-      const activeKey = typeof settings?.llm?.activeProvider === 'string'
-        && providersMap[settings.llm.activeProvider]?.baseURL
-        ? settings.llm.activeProvider
-        : '';
-
-      const normalize = (raw: unknown): string[] => Array.isArray(raw)
-        ? Array.from(new Set(
-            (raw as unknown[])
-              .filter((m): m is string => typeof m === 'string' && !!m.trim())
-              .map((m) => m.trim()),
-          ))
-        : [];
-
-      // 按 settings.json 的定义顺序收集全部 provider（baseURL 非空）。
-      // 模型名与 provider 分开存放，菜单据此建立三级子菜单，不做字符串拼接。
-      const groups = Object.entries(providersMap)
-        .filter(([, p]) => !!p?.baseURL)
-        .map(([key, p]) => {
-          const models = normalize(p?.models);
-          const defaultModel = typeof p?.defaultModel === 'string' && p.defaultModel.trim()
-            ? p.defaultModel.trim()
-            : models[0];
-          const unique = Array.from(new Set(models.filter((m) => !!m.trim())));
-          // 默认模型被用户从 models 里删掉时补回列表头部，保证当前选中项在菜单里可见
-          if (defaultModel && !unique.includes(defaultModel)) unique.unshift(defaultModel);
-          return { key, models: unique };
-        });
-
-      this.host.sendToWebview({
-        type: 'setModels',
-        providers: groups,
-        activeProvider: activeKey,
-      });
-    } catch (err: any) {
-      this.log(`[WebviewMessageHandler] Failed to read models from settings: ${err.message}`);
-      this.host.sendToWebview({ type: 'setModels', providers: [], activeProvider: '' });
-    }
-  }
-
-  /** 从消息里提取「模型名 -> 协议」映射（只保留合法的协议值） */
-  private extractApiTypeMap(raw: unknown): Record<string, string> {
-    const out: Record<string, string> = {};
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-    for (const [model, apiType] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof apiType === 'string' && (apiType === 'Responses' || apiType === 'OpenAI' || apiType === 'Anthropic')) {
-        out[model] = apiType;
-      }
-    }
-    return out;
-  }
-
-  /** 从消息里提取「模型名 -> 上下文窗口」映射（只保留正整数，非法值直接丢弃） */
-  private extractModelContextMap(raw: unknown): Record<string, number> {
-    const out: Record<string, number> = {};
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-    for (const [model, context] of Object.entries(raw as Record<string, unknown>)) {
-      if (typeof context === 'number' && Number.isSafeInteger(context) && context > 0) {
-        out[model] = context;
-      }
-    }
-    return out;
-  }
-
-  /**
-   * 处理设置页的「自动获取模型」请求 —— 阶段一：拉取模型列表，并顺路取回上下文窗口。
-   *
-   * 协议探测会向服务商发送探测请求（虽然极小，但可能产生少量 token），
-   * 因此这里只把「哪些模型还没有协议」回传给面板，由用户确认后再执行探测
-   * （见 handleDetectProviderModelApiTypes）。
-   *
-   * 上下文窗口跟着同一次响应体回来，不额外发请求（specs/060 FR-001）；取不到的模型
-   * 不出现在 `modelContexts` 里，面板据此判断是否置灰「尝试获取 context 大小」。
-   *
-   * 回包同时带上每个模型的限值事实（specs/061 FR-001）：解析在宿主侧完成，面板把
-   * `probed` 与解析值直接写进弹层的两个输入框，不做模型名匹配与限值推导。
-   */
-  private async handleFetchProviderModels(message: Extract<WebviewToHostMessage, { type: 'fetchProviderModels' }>): Promise<void> {
-    const baseURL = typeof message?.baseURL === 'string' ? message.baseURL.trim() : '';
-    const apiKey = typeof message?.apiKey === 'string' ? message.apiKey.trim() : '';
-    // 面板已知的模型协议：已有值的不需要再探测
-    const knownApiTypes = this.extractApiTypeMap(message?.knownApiTypes);
-    if (!baseURL || !apiKey) {
-      this.host.sendToWebview({
-        type: 'providerModelsFetched',
-        models: [], modelApiTypes: {}, needDetect: [], modelContexts: {}, modelLimits: {},
-      });
-      return;
-    }
-    try {
-      this.log(`[WebviewMessageHandler] Fetching provider models from ${baseURL}`);
-      const { models, modelContexts } = await this.fetchModelsFromProvider(baseURL, apiKey);
-
-      // 只回传「本次列表里且已有协议」的映射，避免把无关模型带回面板
-      const modelApiTypes: Record<string, string> = {};
-      for (const model of models) {
-        if (knownApiTypes[model]) modelApiTypes[model] = knownApiTypes[model];
-      }
-      const needDetect = models.filter((m) => !modelApiTypes[m]);
-      // 限值事实在宿主侧解析：注册表匹配与已有显式值的合并由快照同源的纯函数完成
-      // （specs/061 FR-001 / FR-005），面板只消费结果
-      const modelLimits = resolveModelLimitFacts(models, this.storedModelConfigsOf(baseURL), modelContexts);
-      this.log(`[WebviewMessageHandler] Fetched ${models.length} models, ${needDetect.length} without API type, ${Object.keys(modelContexts).length} with context size`);
-      this.host.sendToWebview({ type: 'providerModelsFetched', models, modelApiTypes, needDetect, modelContexts, modelLimits });
-    } catch (err: any) {
-      this.log(`[WebviewMessageHandler] Failed to fetch provider models: ${err.message}`);
-      this.host.sendToWebview({
-        type: 'providerModelsFetched',
-        models: [], modelApiTypes: {}, needDetect: [], modelContexts: {}, modelLimits: {},
-      });
-    }
-  }
-
-  /**
-   * 读取某个服务商在 `settings.json` 里的 `modelConfigs`（限值解析的「已有显式值」一级）。
-   *
-   * 与 `applyLlmConfigSave` 读的是同一份磁盘对象：键口径用当前推导规则，取不到时按
-   * `baseURL` 找同源条目——磁盘上可能还是旧口径的键
-   * （`docs/architecture/core-ui-separation.md` 第 4.3 节 快照字段）。
-   * 新服务商第一次获取模型时返回空对象（走注册表）。
-   */
-  private storedModelConfigsOf(baseURL: string): Record<string, ModelTokenLimits> {
-    const providers = getSettingsStore().getRawSettings()?.llm?.providers;
-    if (!providers || typeof providers !== 'object') return {};
-    const key = providerKeyFromBaseURL(baseURL);
-    let entry: any = key ? (providers as Record<string, any>)[key] : undefined;
-    if (!entry || typeof entry !== 'object') {
-      for (const value of Object.values(providers as Record<string, any>)) {
-        if (value && typeof value === 'object' && typeof value.baseURL === 'string'
-          && value.baseURL.trim() === baseURL) {
-          entry = value;
-          break;
-        }
-      }
-    }
-    const configs = entry?.modelConfigs;
-    return configs && typeof configs === 'object' && !Array.isArray(configs) ? configs : {};
-  }
-
-  /**
-   * 处理设置页的「确认后自动检测模型协议」请求 —— 阶段二。
-   * 面板已就「可能消耗少量 token」征得用户同意，这里才真正发起探测。
-   *
-   * `modelContexts` 是阶段一取回的上下文候选，原样带回 `providerModelsResult`：
-   * 阶段二不重新拉模型列表（那会重复请求），宿主也不在两次消息之间缓存
-   * （同一事实只留面板一份，specs/060 FR-006）。
-   *
-   * `modelLimits` 同理原样带回（specs/061 FR-001）：重算会与阶段一漂移，
-   * 而面板已经按阶段一的结果填好了输入框。
-   */
-  private async handleDetectProviderModelApiTypes(message: Extract<WebviewToHostMessage, { type: 'detectProviderModelApiTypes' }>): Promise<void> {
-    const baseURL = typeof message?.baseURL === 'string' ? message.baseURL.trim() : '';
-    const apiKey = typeof message?.apiKey === 'string' ? message.apiKey.trim() : '';
-    const models = Array.isArray(message?.models)
-      ? Array.from(new Set(
-          (message.models as unknown[])
-            .filter((m): m is string => typeof m === 'string' && !!m.trim())
-            .map((m) => m.trim()),
-        ))
-      : [];
-    const knownApiTypes = this.extractApiTypeMap(message?.knownApiTypes);
-    const modelContexts = this.extractModelContextMap(message?.modelContexts);
-    const modelLimits = this.extractModelLimitFacts(message?.modelLimits);
-
-    const modelApiTypes: Record<string, string> = {};
-    for (const model of models) {
-      if (knownApiTypes[model]) modelApiTypes[model] = knownApiTypes[model];
-    }
-    const toDetect = models.filter((m) => !modelApiTypes[m]);
-
-    if (!baseURL || !apiKey || toDetect.length === 0) {
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
-      return;
-    }
-
-    try {
-      this.log(`[WebviewMessageHandler] Detecting API type for ${toDetect.length} model(s) concurrently (concurrency=${API_TYPE_PROBE_CONCURRENCY})...`);
-      const started = Date.now();
-      const detected = await mapWithConcurrency(
-        toDetect,
-        API_TYPE_PROBE_CONCURRENCY,
-        async (model) => ({ model, apiType: await this.detectModelApiType(baseURL, apiKey, model) }),
-      );
-      for (const item of detected) {
-        if (item.apiType) modelApiTypes[item.model] = item.apiType;
-      }
-      this.log(`[WebviewMessageHandler] API type detection finished in ${Date.now() - started}ms (${Object.keys(modelApiTypes).length}/${models.length} resolved)`);
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
-    } catch (err: any) {
-      this.log(`[WebviewMessageHandler] Failed to detect provider model api types: ${err.message}`);
-      this.host.sendToWebview({ type: 'providerModelsResult', models, modelApiTypes, modelContexts, modelLimits });
-    }
-  }
-
-  /**
-   * 从消息里提取限值事实映射（specs/061 FR-001）：逐项校验形态，非法项直接丢弃。
-   *
-   * `probed` 允许为 `null`（本次没取到窗口），其余字段必须是正整数。
-   */
-  private extractModelLimitFacts(raw: unknown): Record<string, ModelLimitFacts> {
-    const out: Record<string, ModelLimitFacts> = {};
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-    const positiveInt = (value: unknown): value is number =>
-      typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-    for (const [model, facts] of Object.entries(raw as Record<string, unknown>)) {
-      if (!model || !facts || typeof facts !== 'object' || Array.isArray(facts)) continue;
-      const { context, output, probed } = facts as Record<string, unknown>;
-      if (!positiveInt(context) || !positiveInt(output)) continue;
-      let normalizedProbe: { context: number; output: number } | null = null;
-      if (probed && typeof probed === 'object' && !Array.isArray(probed)) {
-        const probe = probed as Record<string, unknown>;
-        if (positiveInt(probe.context) && positiveInt(probe.output)) {
-          normalizedProbe = { context: probe.context, output: probe.output };
-        }
-      }
-      out[model] = { context, output, probed: normalizedProbe };
-    }
-    return out;
-  }
-
-  /**
-   * 从服务商拉取模型列表（兼容 /v1/models 与 /models，兼容 data[].id / data[].model / data[].slug / string）。
-   *
-   * 上下文窗口在**同一次响应体**里顺路取回（specs/060 FR-001）：不新增请求、不另探端点。
-   * 取不到的模型不进 `modelContexts`——「映射为空」即面板的置灰判据。
-   */
-  private async fetchModelsFromProvider(baseURL: string, apiKey: string): Promise<{
-    models: string[];
-    modelContexts: Record<string, number>;
-  }> {
-    const trimmed = baseURL.replace(/\/+$/, '');
-    const probeSessionId = `probe-${Date.now()}`;
-    const headers: Record<string, string> = {
-      'Accept': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      // 同时携带 Anthropic 风格的鉴权头，兼容只认 x-api-key 的网关
-      'x-api-key': apiKey,
-      'x-opencode-session': probeSessionId,
-      'x-session-id': probeSessionId,
-    };
-    const candidateUrls = [
-      joinV1Path(trimmed, 'models'),
-      `${trimmed}/models`,
-    ];
-    for (const url of candidateUrls) {
-      try {
-        const response = await undiciFetch(url, { headers, dispatcher: getProbeDispatcher() });
-        if (!response.ok) continue;
-        const data = await response.json() as { data?: unknown[]; models?: unknown[]; model_ids?: unknown[] };
-        const rawList: unknown[] = Array.isArray(data.data) ? data.data
-          : Array.isArray(data.models) ? data.models
-          : Array.isArray(data.model_ids) ? data.model_ids
-          : [];
-        const modelContexts: Record<string, number> = {};
-        const models = rawList
-          .map((item: unknown) => {
-            if (typeof item === 'string') return item.trim();
-            if (item && typeof item === 'object') {
-              const record = item as Record<string, unknown>;
-              // 智谱 /api/v1（Responses 网关）的条目名在 slug，既无 id 也无 model
-              const id = typeof record.id === 'string' ? record.id
-                : typeof record.model === 'string' ? record.model
-                : typeof record.slug === 'string' ? record.slug
-                : '';
-              const name = id.trim();
-              // 先按条目提候选再 trim：字段在条目上，与模型名是否合法无关
-              const context = readModelContextFromEntry(record);
-              if (name && context !== null) modelContexts[name] = context;
-              return name;
-            }
-            return '';
-          })
-          .filter((m): m is string => !!m);
-        if (models.length > 0) {
-          const deduped = Array.from(new Set(models));
-          // 去重后只保留仍在列表里的名字（同一条目的候选以先出现者为准）
-          const contexts: Record<string, number> = {};
-          for (const model of deduped) {
-            const context = modelContexts[model];
-            if (context !== undefined) contexts[model] = context;
-          }
-          return { models: deduped, modelContexts: contexts };
-        }
-      } catch {
-        // 尝试下一个候选地址
-      }
-    }
-    return { models: [], modelContexts: {} };
-  }
-
-  /**
-   * 近乎零成本地探测单个模型支持的 API 协议。
-   *
-   * 各协议的探测规则（如何构建探测请求、如何判定响应）由 apiTypes 注册表中的
-   * 协议类实现（一个 Type 一个类），这里只负责按优先级并发发起、按顺序等待，
-   * 取第一个可用的协议。
-   *
-   * 原理：网关按「路径定协议 → 查模型是否注册该协议 → 鉴权 → 转发上游」的顺序处理。
-   * 探测 body 故意不携带必填字段，请求会在上游入参校验阶段被拒，正常情况下不会
-   * 进入推理，因此不产生 completion、不消耗 token（各协议实现里用 1 token 兜底封顶）。
-   *
-   * 结果不确定（限流 / 地区限制 / 网络异常）时返回 null 而不是猜测，
-   * 避免写入错误的协议。
-   *
-   * @returns 探测到的协议；不确定或所有协议都不支持时返回 null
-   */
-  private async detectModelApiType(baseURL: string, apiKey: string, model: string): Promise<ApiType | null> {
-    const sessionId = `probe-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-    // 按探测优先级取已注册的协议（未注册的协议自动跳过）
-    const definitions = apiTypeRegistry.listByProbePriority();
-    if (definitions.length === 0) return null;
-
-    const candidates = definitions.map((definition) => ({
-      definition,
-      request: definition.buildProbeRequest({ baseURL, apiKey, model, sessionId }),
-    }));
-
-    // 所有协议**同时发起**，但按优先级顺序 await：
-    // 高优先级一旦有结论就立即返回并 abort 掉其余探测，
-    // 不必等低优先级那些慢请求（最坏情况等价于 Promise.all，最好情况省掉大部分等待）。
-    const controllers = candidates.map(() => new AbortController());
-    const timers = controllers.map((controller) =>
-      setTimeout(() => controller.abort(), API_TYPE_PROBE_TIMEOUT_MS));
-
-    const probes = candidates.map((candidate, index) =>
-      this.probeWithRetry(candidate, model, sessionId, controllers[index]));
-
-    const abortLower = (fromIndex: number): void => {
-      for (let lower = fromIndex + 1; lower < controllers.length; lower++) {
-        controllers[lower].abort();
-      }
-    };
-
-    try {
-      for (let index = 0; index < candidates.length; index++) {
-        const verdict = await probes[index];
-        if (verdict === 'supported') {
-          // 命中即中止所有更低优先级的探测，避免无谓等待
-          abortLower(index);
-          return candidates[index].definition.type;
-        }
-        if (verdict === 'unknown') {
-          // 高优先级结果不确定（限流重试后仍失败 / 地区限制 / 网络异常）：
-          // 不猜测、不降级到低优先级，交给用户手动选择或下次自动获取时重试
-          this.log(`[WebviewMessageHandler] probe ${model}: ${candidates[index].definition.type} verdict unknown, skipping detection (will retry next fetch)`);
-          abortLower(index);
-          return null;
-        }
-      }
-      return null;
-    } finally {
-      for (const controller of controllers) controller.abort();
-      for (const timer of timers) clearTimeout(timer);
-    }
-  }
-
-  /**
-   * 探测一次（含限流重试）。
-   *
-   * 网关/上游返回 429（限流）、502/503/504（瞬时故障）时按退避重试，
-   * 而不是直接判为「不支持」——否则一次限流就会让该模型选到错误的协议。
-   * 优先遵循 Retry-After 响应头。
-   */
-  private async probeWithRetry(
-    candidate: { definition: ApiTypeDefinition; request: ApiTypeProbeRequest },
-    model: string,
-    sessionId: string,
-    controller: AbortController,
-  ): Promise<ProbeVerdict> {
-    const apiType = candidate.definition.type;
-    let lastStatus = 0;
-    for (let attempt = 0; attempt <= API_TYPE_PROBE_MAX_RETRIES; attempt++) {
-      if (controller.signal.aborted) return 'unknown';
-      try {
-        const response = await undiciFetch(candidate.request.url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-opencode-session': sessionId,
-            'x-session-id': sessionId,
-            ...candidate.request.headers,
-          },
-          body: JSON.stringify(candidate.request.body),
-          signal: controller.signal,
-          dispatcher: getProbeDispatcher(),
-        });
-        const text = await response.text();
-        lastStatus = response.status;
-
-        // 限流 / 瞬时故障：退避重试
-        if (API_TYPE_PROBE_RETRYABLE_STATUS.has(response.status) && attempt < API_TYPE_PROBE_MAX_RETRIES) {
-          const retryAfterMs = this.parseRetryAfterMs(response.headers.get('retry-after'));
-          const delay = retryAfterMs ?? API_TYPE_PROBE_RETRY_BASE_DELAY_MS * (attempt + 1);
-          this.log(`[WebviewMessageHandler] probe ${model} ${apiType} -> HTTP ${response.status} (retryable), retrying in ${delay}ms (${attempt + 1}/${API_TYPE_PROBE_MAX_RETRIES})`);
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          continue;
-        }
-
-        // 判定规则由协议类实现（默认复用 ProbeClassify 的通用三态规则）
-        const verdict = candidate.definition.classifyProbeResponse(response.status, text);
-        this.log(`[WebviewMessageHandler] probe ${model} ${apiType} -> HTTP ${response.status} ${verdict}${verdict === 'supported' ? '' : ` ${text.slice(0, 160)}`}`);
-        return verdict;
-      } catch (err: any) {
-        // 被主动 abort 的低优先级探测不记录为错误
-        if (controller.signal.aborted) return 'unknown';
-        // 网络错误也重试
-        if (attempt < API_TYPE_PROBE_MAX_RETRIES) {
-          const delay = API_TYPE_PROBE_RETRY_BASE_DELAY_MS * (attempt + 1);
-          this.log(`[WebviewMessageHandler] probe ${model} ${apiType} -> error ${err?.message || err}, retrying in ${delay}ms (${attempt + 1}/${API_TYPE_PROBE_MAX_RETRIES})`);
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          continue;
-        }
-        this.log(`[WebviewMessageHandler] probe ${model} ${apiType} -> error ${err?.message || err}`);
-        return 'unknown';
-      }
-    }
-    this.log(`[WebviewMessageHandler] probe ${model} ${apiType} -> exhausted retries (last HTTP ${lastStatus})`);
-    return 'unknown';
-  }
-
-  /** 解析 Retry-After 响应头（秒数或 HTTP 日期），非法时返回 undefined */
-  private parseRetryAfterMs(header: string | null): number | undefined {
-    if (!header) return undefined;
-    const seconds = Number(header);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.min(seconds * 1000, API_TYPE_PROBE_MAX_RETRY_DELAY_MS);
-    }
-    const date = Date.parse(header);
-    if (Number.isFinite(date)) {
-      return Math.min(Math.max(date - Date.now(), 0), API_TYPE_PROBE_MAX_RETRY_DELAY_MS);
-    }
-    return undefined;
-  }
 
   /**
    * 会话 Todo 清单（`docs/features/todo-list.md` FR-002）。

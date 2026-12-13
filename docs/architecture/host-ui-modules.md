@@ -21,6 +21,14 @@ last_reviewed: 2026-11-16
 | `ToolHandler` | `src/host/ui/toolHandler.ts` | 工具卡片的展示与状态更新（**不含权限规则**） |
 | `WebviewMessageHandler` | `src/host/ui/webviewMessageHandler.ts` | webview 协议消息的解析与分发（解析 + 翻译） |
 
+`WebviewMessageHandler` 再把两块自带宿主往返的逻辑委派给同目录的协作类，两者都只认
+构造期注入的窄端口（不认识 handler 本身）：
+
+| 协作类 | 文件 | 职责 |
+| --- | --- | --- |
+| `ProviderModelProbe` | `src/host/ui/providerModelProbe.ts` | 主界面模型菜单的数据源（只读 `settings.json`）、设置页「自动获取模型」两阶段（拉列表与上下文窗口 → 用户确认后探测协议）、限流退避重试 |
+| `MountProxyDeploy` | `src/host/ui/mountProxyDeploy.ts` | Overlay 部署闸门（specs/051）：拦截 → 确认框 → 三条部署通道 → 重查能力 → 按原载荷续跑；续跑发消息 / 打开对话经注入的回调回到 handler |
+
 **隔离规则**：子模块拿不到 `WebViewUI` 的事件处理方法（`onMessage` / `onQueryBegin` / …），
 只能通过两类依赖访问外界：
 
