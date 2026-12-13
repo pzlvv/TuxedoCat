@@ -186,10 +186,10 @@ checkbox 置灰，普通选项全部置灰——已勾选保持勾选、未勾�
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools.rs` 的 `definitions()`、`core-rs/src/tool_input.rs` 的 `check_questions` | `core-rs/src/tools_tests.rs`、`core-rs/fixtures/toolInputValidation.json` | 自动 |
+| FR-001 | `core-rs/src/tools.rs` 的 `definitions()`、`core-rs/src/tool_input.rs` 的 `check_questions` | `core-rs/src/tools_tests.rs`（定义与分派）、`core-rs/src/tools_parity_tests.rs`、`core-rs/fixtures/toolInputValidation.json` | 自动 |
 | FR-002 | `src/shared/UserChoiceQueue.ts`、`src/host/ui/webviewMessageHandler.ts` | `src/test/userChoiceDelivery.test.ts`、`src/test/userChoiceQueue.test.ts` | 自动 |
-| FR-003 | `src/webview/QuestionOverlay.tsx`、`core-rs/src/tools.rs` 的 `run_ask_user_question`、`core-rs/src/engine.rs` 的 `waiting_request` | `core-rs/src/engine_tests.rs` 的 `user_cancel_of_ask_user_question_interrupts_the_round`、`core-rs/src/tools_tests.rs` 的 `ask_user_question_cancel_marks_the_session_cancel_and_returns_canceled`、`e2e/webview/userChoiceCancellation.spec.ts` | 自动 |
+| FR-003 | `src/webview/QuestionOverlay.tsx`、`core-rs/src/tools.rs` 的 `run_ask_user_question`、`core-rs/src/engine.rs` 的 `waiting_request` | `core-rs/src/engine_tests.rs` 的 `user_cancel_of_ask_user_question_interrupts_the_round`、`core-rs/src/tools_todo_ask_tests.rs` 的 `ask_user_question_cancel_marks_the_session_cancel_and_returns_canceled`、`e2e/webview/userChoiceCancellation.spec.ts` | 自动 |
 | FR-004 | `src/webview/QuestionOverlay.tsx` | 无自动覆盖 + 现有 webview 无渲染单测车道 | 无自动覆盖 + 渲染层 |
-| FR-005 | `core-rs/src/tools.rs` 的 `run_ask_user_question` | `core-rs/src/tools_tests.rs` | 自动 |
-| FR-006 | `core-rs/src/tool_input.rs` | `core-rs/src/tools_tests.rs`、`core-rs/src/engine_tests.rs` | 自动 |
+| FR-005 | `core-rs/src/tools.rs` 的 `run_ask_user_question` | `core-rs/src/tools_todo_ask_tests.rs` | 自动 |
+| FR-006 | `core-rs/src/tool_input.rs` | `core-rs/src/tools_parity_tests.rs`、`core-rs/src/engine_tests.rs` | 自动 |
 | FR-007 | `core-rs/src/permission.rs` 的 `resolve_tool_permission`、`core-rs/src/engine.rs` 的 `run_query_loop` | `core-rs/src/permission_tests.rs` 的 `ask_user_question_denied_in_auto_mode`、`core-rs/src/engine_tests.rs` 的 `ask_user_question_is_denied_in_auto_mode` 与 `ask_user_question_follows_the_agent_mode_at_call_time` | 自动 |

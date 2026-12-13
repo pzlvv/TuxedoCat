@@ -53,11 +53,11 @@ FR-002（中止使前台工作立即失效）与
 
 - **RT-1**：`Bash` 执行 `sleep 3 && touch late.marker`，1.2s 后置取消标记。断言工具结果为
   `Command was interrupted`，且等过命令的自然结束点后 `late.marker` 不存在（命令没有继续跑）。
-  （落点：`core-rs/src/tools_tests.rs`「bash_abort_kills_the_whole_process_tree」）
+  （落点：`core-rs/src/tools_bash_lifecycle_tests.rs`「bash_abort_kills_the_whole_process_tree」）
 - **RT-2**：`Bash` 执行 `sleep 3 && echo done`，1.2s 后置取消标记并收集进度回调。断言工具
   结果为 `Command was interrupted`，且等过命令的自然结束点后进度回调次数不再增加
   （工具结果之后没有迟到的 `toolProgress`）。
-  （落点：`core-rs/src/tools_tests.rs`「bash_abort_stops_reporting_progress_after_the_result」）
+  （落点：`core-rs/src/tools_bash_lifecycle_tests.rs`「bash_abort_stops_reporting_progress_after_the_result」）
 
 ## 验证记录
 

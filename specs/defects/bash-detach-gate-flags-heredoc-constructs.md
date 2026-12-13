@@ -66,10 +66,10 @@ FR-001：闸门拦的是**控制操作符位**的单 `&`，而 heredoc 正文对
   同一行双 heredoc / 体内含 `; nohup x`、`&& setsid x` 的 8 个用例；同时断言终止行
   之后的真构造仍命中（`&` 与 `nohup`），以及 `<<<` here-string / 引号内 `<<` / 注释里
   的 `<<` / 反斜杠定界符 `<<\EOF` / 未闭合 heredoc 不误吞后续命令行。
-  （落点：`core-rs/src/tools_tests.rs`「find_detach_construct_ignores_heredoc_bodies」）
+  （落点：`core-rs/src/tools_bash_lifecycle_tests.rs`「find_detach_construct_ignores_heredoc_bodies」）
 - **RT-2**：经闸门执行 `cat > a.c <<'EOF'\nint *p = &x;\nEOF` 不报错（命令真的执行、
   文件写出），而 `cat > a.c <<'EOF'\n&\nEOF\ntrue &` 报错且点名为 `&`。
-  （落点：`core-rs/src/tools_tests.rs`「bash_gate_allows_ampersand_inside_heredoc」）
+  （落点：`core-rs/src/tools_bash_lifecycle_tests.rs`「bash_gate_allows_ampersand_inside_heredoc」）
 - **RT-3**：`detach: true` 且 `&` 只出现在 heredoc 正文时不算危险操作
   （`is_operation_risky` 为假）、`risk` 下决策为 `Allow`、`ask_message` 不是
   「请求脱离管理执行」文案；对照用例（真构造 `nohup server`）仍在 `risk` 下 `Ask`。

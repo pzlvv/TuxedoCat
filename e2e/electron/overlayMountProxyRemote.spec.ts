@@ -1529,7 +1529,7 @@ test('FR-006 隔离会话里 gcc 编译运行 main.c，产物只在叠加视图�
  * 分层分工（改这条用例前先读）：
  *
  * - **工具侧**「视图不可用 → Write / Bash 报错且不落磁盘」由 Core 单测覆盖
- *   （`core-rs/src/tools_tests.rs` 的 `write_fails_closed_when_view_unavailable` /
+ *   （`core-rs/src/tools_write_edit_tests.rs` 的 `write_fails_closed_when_view_unavailable` /
  *   `bash_fails_closed_when_view_unavailable`）。端到端**构造不出**那个状态：
  *   宿主在消息到达 Core 之前就按 `capabilities.isolatedWorkView` 把它拦进部署确认框
  *   （`src/host/ui/mountProxyDeploy.ts` 的 `shouldBlock`），

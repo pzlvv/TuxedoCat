@@ -5726,3 +5726,39 @@ fn run_skill(input: &Value, ctx: &ToolContext) -> ToolOutcome {
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tools_bash_tests.rs"]
+mod bash_tests;
+
+#[cfg(test)]
+#[path = "tools_read_tests.rs"]
+mod read_tests;
+
+#[cfg(test)]
+#[path = "tools_write_edit_tests.rs"]
+mod write_edit_tests;
+
+#[cfg(test)]
+#[path = "tools_search_tests.rs"]
+mod search_tests;
+
+#[cfg(test)]
+#[path = "tools_todo_ask_tests.rs"]
+mod todo_ask_tests;
+
+#[cfg(test)]
+#[path = "tools_parity_tests.rs"]
+mod parity_tests;
+
+#[cfg(test)]
+#[path = "tools_bash_lifecycle_tests.rs"]
+mod bash_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "tools_agent_transfer_tests.rs"]
+mod agent_transfer_tests;
+
+#[cfg(test)]
+#[path = "tools_skill_tests.rs"]
+mod skill_tests;

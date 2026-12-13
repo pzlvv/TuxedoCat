@@ -387,7 +387,7 @@ SSH 远程），以便跨工作区协作时不用手工复制——典型是先�
 3. 触发链不新增总线事件：`toolResult` 事件由 `WebViewUI` 旁路转交宿主
    （`UIHost.onToolResult`），Electron 解析输出首行的 `Created file: ` /
    `Updated file: ` / `Edited file: ` 前缀（core 输出契约由
-   `core-rs/src/tools_tests.rs` 锁定）、按会话工作区索引展开相对路径并在打开集合内做
+   `core-rs/src/tools_write_edit_tests.rs` 锁定）、按会话工作区索引展开相对路径并在打开集合内做
    包含判定后，推送侧栏刷新（`electron/toolResultSideEffects.ts`）。
 
 ### US-62 条目悬停显示修改时间

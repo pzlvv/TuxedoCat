@@ -63,7 +63,7 @@ footer 里，落盘副本给不出任何模型看不到的内容。
 
 | 覆盖 | 落点 |
 | --- | --- |
-| 统一上限按 UTF-16 计、Read 不落盘 | `core-rs/src/tools_tests.rs` 的 `cap_tool_result_*` |
-| Read 窗口：行号、`offset` / `limit`、单行截断、10K 整行截断 | `core-rs/src/tools_tests.rs` 的 `read_*` |
-| 工具结果文本对照表（含两个 Read 上限用例） | `core-rs/fixtures/toolResult.json` 与 `tools_tests.rs` 的 `tool_result_parity_tests` |
+| 统一上限按 UTF-16 计、Read 不落盘 | `core-rs/src/tools_parity_tests.rs` 的 `cap_tool_result_*` |
+| Read 窗口：行号、`offset` / `limit`、单行截断、10K 整行截断 | `core-rs/src/tools_read_tests.rs` 的 `read_*` |
+| 工具结果文本对照表（含两个 Read 上限用例） | `core-rs/fixtures/toolResult.json` 与 `tools_parity_tests.rs` 的 `tool_result_parity_tests` |
 | 端到端：超限 Read 不产生 `tool-results/` 副本 | `core-rs/src/engine_tests.rs` 的 `read_results_are_not_persisted_to_disk` |
