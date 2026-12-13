@@ -13,7 +13,7 @@ status: 已修
 ## 现状
 
 跨工作区子代理的运行时在目标工作区的 Core 里，发起方 Core 只做 `subagent::register` +
-`register_remote` 登记远程记录、**不创建本地会话状态**（`core-rs/src/engine.rs` 的
+`register_remote` 登记远程记录、**不创建本地会话状态**（`core-rs/src/engine/subagent.rs` 的
 `spawn_remote_agent`），因此 `Core::deliver_agent_reply` 第一句 `session_if_exists(target)`
 取不到目标，兜底分支只覆盖「子代理 → 创建者」方向（读**调用者**的 `creator`，普通会话为
 `SessionCreator::User`），命中不了即返回 `目标会话 <id> 不存在`；`run_reply`

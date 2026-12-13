@@ -24,7 +24,7 @@ pub(crate) const SUB_AGENT_ROLES: &[&str] = &["Master", "Explorer"];
 /// 角色的 LLM 工具白名单；`None` = 不限（Master 与普通会话同款全量工具）。
 ///
 /// 白名单含 `Reply`：子代理完成判定与 Reminder 都以「调用过 Reply」为基准
-/// （`engine.rs` 的 `sub_agent_has_reply`），Reply 是生命周期设施，不是工作工具。
+/// （`engine/subagent.rs` 的 `sub_agent_has_reply`），Reply 是生命周期设施，不是工作工具。
 /// 非 Master 角色由引擎按白名单过滤工具清单（FR-002），并固定不联网 / 无 MCP
 /// （FR-003）——工具集在会话创建时由角色一次确定，生命周期不变。
 pub(crate) fn sub_agent_role_tools(role: &str) -> Option<&'static [&'static str]> {

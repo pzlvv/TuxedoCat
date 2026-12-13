@@ -9,7 +9,7 @@ status: 已修
 
 ## 现状
 
-`ensure_work_view`（`core-rs/src/engine.rs`）只对 `session_storage` 为 `Isolated` 的会话
+`ensure_work_view`（`core-rs/src/engine/work_view.rs`）只对 `session_storage` 为 `Isolated` 的会话
 建立视图，而归属在两处断链。
 
 ### 一、webview 勾选从未通知 Core

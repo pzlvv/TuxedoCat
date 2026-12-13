@@ -56,7 +56,7 @@ export type WorkViewFilesResult =
 注意 `src/shared/` 不能 import `src/host/`——`DirectoryEntry` 因此需要下沉到 `src/shared/`，
 由 `sshClient.ts` 改为 re-export（保持既有 import 点不变）。
 
-`core-rs/src/main.rs` 的 `dispatch_ui_request` 增分支；请求缺 `sessionId` / `dir` 时报错
+`core-rs/src/ui_request.rs` 的 `dispatch_ui_request` 增分支；请求缺 `sessionId` / `dir` 时报错
 （不静默取默认值）。
 
 ### 4. 宿主侧
@@ -114,7 +114,7 @@ overlaySessionId: string | null;
 | `core-rs/src/work_view_linux.rs` | 修改 | 新增 `list_view_dir` |
 | `core-rs/src/work_view_unsupported.rs` | 修改 | 同签名回 `Err` |
 | `core-rs/src/work_view.rs` | 修改 | 导出 `list_view_dir` |
-| `core-rs/src/main.rs` | 修改 | `dispatch_ui_request` 增分支 |
+| `core-rs/src/ui_request.rs` | 修改 | `dispatch_ui_request` 增分支 |
 | `src/host/coreFacts.ts` | 修改 | 新增 `requestWorkViewFiles` |
 | `electron/main.ts` | 修改 | 新增 `sidebar:files-list-overlay` / `sidebar:files-open-overlay` |
 | `electron/sidebarPreload.ts` | 修改 | 两个新通道的 preload 出口 |

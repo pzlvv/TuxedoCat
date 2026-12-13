@@ -14,7 +14,7 @@ status: 已修
 
 ## 现状
 
-- `core-rs/src/engine.rs` 的 `abort_foreground` 只置 `cancel` 与清 `pause_loop`；子代理
+- `core-rs/src/engine/abort.rs` 的 `abort_foreground` 只置 `cancel` 与清 `pause_loop`；子代理
   驱动 `run_sub_agent` 在循环顶看到 `cancel` 后 `break`，然后清队、发 `queryEnd`、
   释放槽位（`engine.rs` 的 `run_sub_agent` 收尾段）。全程没有任何「投递回创建者」的动作。
 - `abort_session_scope` 对本地子代理递归调用自身，对跨工作区子代理只发

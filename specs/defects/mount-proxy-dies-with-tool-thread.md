@@ -30,7 +30,7 @@ let _ = sys::set_pdeathsig();
 `prctl(2)` 的 `PR_SET_PDEATHSIG` 跟随的是**父线程**（parent task），不是父进程。Core 侧
 `spawn` 代理的是工具批里的短命线程：
 
-```ts src=core-rs/src/engine.rs
+```ts src=core-rs/src/engine/consumer.rs
             std::thread::spawn(move || {
                 execute_tool(
 ```

@@ -108,7 +108,7 @@ TodoWrite ──成功──▶ Core 的 sessionId → [TodoEntry] 表（唯一�
 ```
 
 「哪个工具改 Todo」只写在 `tools.rs`：`run_todo_write` 成功后返回
-`ToolOutcome::SuccessWithTodos`，`engine.rs` 的 `emit_tool_outcome` 在 `toolResult` 之后推送
+`ToolOutcome::SuccessWithTodos`，`engine/consumer.rs` 的 `emit_tool_outcome` 在 `toolResult` 之后推送
 `todosChanged`（串行与并行两条执行路径共用该函数，推送只接一处）。
 
 ### 3.2 计数与派生
@@ -155,8 +155,8 @@ TodoWrite ──成功──▶ Core 的 sessionId → [TodoEntry] 表（唯一�
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools/todo_ask.rs`（`TodoEntry` / `TODOS` / `ensure_session_todos` / `rebuild_todos_from_history`）、`core-rs/src/engine.rs`（会话关闭清理） | `core-rs/src/tools_todo_ask_tests.rs`（`todo_rebuild_*`）、`core-rs/src/compact_engine_tests.rs`（`todo_table_survives_*`、`todo_rebuild_after_compaction_*`） | 自动 |
-| FR-002 | `src/shared/types.ts`（`TodoEntry`）、`src/shared/AssistantEventBus.ts`、`core-rs/src/main.rs`（`dispatch_ui_request`）、`core-rs/src/engine/consumer.rs`（`emit_tool_outcome`）、`src/host/coreFacts.ts`、`src/host/ui/webviewMessageHandler.ts`、`src/host/WebViewUI.ts`、`src/host/todoProgress.ts`、`src/webview/App.tsx`、`src/webview/InputArea.tsx` | `core-rs/src/engine_cross_workspace_tests.rs`（`todo_write_emits_todos_changed`）、`core-rs/src/main_tests.rs`（`ui_request_answers_session_todos`）、`src/test/todoProgress.test.ts`、`e2e/webview/todoProgress.spec.ts` | 自动 |
+| FR-001 | `core-rs/src/tools/todo_ask.rs`（`TodoEntry` / `TODOS` / `ensure_session_todos` / `rebuild_todos_from_history`）、`core-rs/src/engine/session.rs`（会话关闭清理） | `core-rs/src/tools_todo_ask_tests.rs`（`todo_rebuild_*`）、`core-rs/src/compact_engine_tests.rs`（`todo_table_survives_*`、`todo_rebuild_after_compaction_*`） | 自动 |
+| FR-002 | `src/shared/types.ts`（`TodoEntry`）、`src/shared/AssistantEventBus.ts`、`core-rs/src/ui_request.rs`（`dispatch_ui_request`）、`core-rs/src/engine/consumer.rs`（`emit_tool_outcome`）、`src/host/coreFacts.ts`、`src/host/ui/webviewMessageHandler.ts`、`src/host/WebViewUI.ts`、`src/host/todoProgress.ts`、`src/webview/App.tsx`、`src/webview/InputArea.tsx` | `core-rs/src/engine_cross_workspace_tests.rs`（`todo_write_emits_todos_changed`）、`core-rs/src/main_tests.rs`（`ui_request_answers_session_todos`）、`src/test/todoProgress.test.ts`、`e2e/webview/todoProgress.spec.ts` | 自动 |
 | FR-003 | `src/webview/InputArea.tsx`（悬停计时 / 固定状态 / 浮层） | `e2e/webview/todoProgress.spec.ts`（100ms 阈值、固定与取消、切换对话复位） | 自动 |
 | FR-004 | `src/webview/colors.ts` 既有主题色 + `src/webview/tools/TodoWrite.tsx`（`TODO_STATUS_COLOR`，卡片与浮层共用）+ `InputArea.tsx` 取色 | `e2e/webview/todoProgress.spec.ts`（dark / light 两轮渲染） | 自动 |
 | FR-005 | `core-rs/src/tools/transfer.rs`（`sub_agent_role_tools`）、`core-rs/src/prompt.rs`（角色说明） | `core-rs/src/tools_agent_transfer_tests.rs`（`sub_agent_role_registry_lists_roles_and_allowlists`）、`core-rs/src/prompt_tests.rs`（`explorer_role_description_matches_allowlist`）、`e2e/electron/subagentExplorer.spec.ts` | 自动 |

@@ -25,7 +25,7 @@ conversationWriteQueue），跨进程没有任何互斥。这违反了
   宿主侧 conversationWriteQueue 是进程内 `Promise` 链。两个进程对同一 `<sid>.jsonl`
   的行写没有任何互斥，`writeln!` 还把正文与换行拆成两次 write。
 - **写窗口真实存在**：Core 发 `toolPermissionRequested` 时**不等回包**，随后自己追加
-  `_meta.confirmTimestamp`（`core-rs/src/engine.rs` 的 `resolve_permission` 之后）；
+  `_meta.confirmTimestamp`（`core-rs/src/engine/permission.rs` 的 `resolve_permission` 之后）；
   宿主恰在这段时间里追加 diff `_meta`。
 - **远程工作区必错**：getConversationPath 走 `resolveHomeDir()` 的本地口径，
   SSH 远程会话时算出的路径落在本机、通常不存在，append 失败只记一条日志。

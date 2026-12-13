@@ -12,11 +12,11 @@ status: 已修
 
 ## 现状
 
-- 校验失败分支（`core-rs/src/engine.rs`，`validation_message` 命中后的 `let _ =
+- 校验失败分支（`core-rs/src/engine/query_loop.rs`，`validation_message` 命中后的 `let _ =
   core.waiting_request(...)`）与未知工具分支（`core-rs/src/engine/consumer.rs`，`!is_known_tool`
   后的同一调用）都经 `waiting_request` 发 `toolPermissionRequested`。
 - `waiting_request` 的语义就是「真的在等用户」：入队前把 `SessionState.waiting` 置
-  `true` 并 `emit_runtime()`，应答后置回 `false` 再 `emit_runtime()`（`core-rs/src/engine.rs`
+  `true` 并 `emit_runtime()`，应答后置回 `false` 再 `emit_runtime()`（`core-rs/src/engine/runtime.rs`
   的 `waiting_request`）。
 - 与规格冲突：[docs/core/session-runtime.md 第 1 节](../../docs/core/session-runtime.md#1-来源与调用点) 规定 `waiting` 只表示真的在等用户，
   `CoreRequest.toolPermissionRequested` 的往返**不算**（宿主拿到 `permResult` 就返回，

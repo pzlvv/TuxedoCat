@@ -655,7 +655,7 @@ impl ToolOutcome {
             ToolOutcome::SuccessWithMeta { text, .. } => text,
             ToolOutcome::SuccessWithMessages { text, .. } => text,
             ToolOutcome::SuccessWithTodos { text, .. } => text,
-            // 结构化 block 没有文本形态；调用方必须先判 SuccessBlocks（见 engine.rs）
+            // 结构化 block 没有文本形态；调用方必须先判 SuccessBlocks（见 `engine/consumer.rs`）
             ToolOutcome::SuccessBlocks(_) => "",
         }
     }

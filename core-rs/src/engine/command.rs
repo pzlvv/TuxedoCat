@@ -742,7 +742,7 @@ pub(crate) fn persist_unpersisted_messages(
 /// 追加一条消息到内存与磁盘（不发事件、不刷 `meta.json`）。
 ///
 /// 写入前先补写内存里尚未落盘的消息，保证磁盘顺序：恢复消息在前、新消息在后。
-/// 落盘一条消息（`main.rs` 的回退回执等宿主侧收尾走这里）。
+/// 落盘一条消息（`ui_event.rs` 的回退回执等宿主侧收尾走这里）。
 ///
 /// 与内部 `persist_message` 同一实现：一份写入点，不复制第二份追加逻辑。
 pub(crate) fn persist_public_message(

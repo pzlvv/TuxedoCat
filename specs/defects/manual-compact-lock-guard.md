@@ -17,9 +17,9 @@ specs/032 会话独占锁（已归档，delta 并入
 
 ## 现状
 
-- `core-rs/src/main.rs` 的 `compactArchiveRequested` 分支：`begin_mutation` 取变更租约后
+- `core-rs/src/ui_request.rs` 的 `compactArchiveRequested` 分支：`begin_mutation` 取变更租约后
   才读归档——会话被其他实例持有时该**纯读**被拒（`Err` + 占用通知）。
-- `core-rs/src/engine.rs` 的 `request_compact`（`compactRequested` 的处理体）：从
+- `core-rs/src/engine/turn.rs` 的 `request_compact`（`compactRequested` 的处理体）：从
   `session_if_exists` / 可压缩判定到 `compact_and_apply_messages` 全程无会话锁——
   会话被其他实例持有时压缩照常执行、改写 JSONL 与归档。
 - 复现路径：沙箱内持目标会话的裸句柄（模拟另一实例），调用

@@ -13,12 +13,12 @@ status: 已修
 ## 现状
 
 - core 对「配置事件 → 注入」是正确的：`webSearchChanged` 写入
-  `state.web_search`（`core-rs/src/engine.rs` `on_session_config_changed`），
+  `state.web_search`（`core-rs/src/engine/session.rs` `on_session_config_changed`），
   `run_turn` 合并、`run_query_loop` 按生效值注入（有测试
   `web_tools_follow_the_web_search_flag` 与
   `web_search_toggle_syncs_tool_list_and_prompt_details` 锁定）。
 - 但 `on_user_message` 对**随消息携带的 `webSearch` 负载无条件覆盖**会话状态
-  （`core-rs/src/engine.rs`，`if let Some(enabled) = payload.get("webSearch") …
+  （`core-rs/src/engine/session.rs`，`if let Some(enabled) = payload.get("webSearch") …
   state.web_search = Some(enabled)`），且该覆盖不落 meta.json。webview 每条
   `sendMessage` 都带自己的本地 `webSearch` 值（`useAppHandlers.ts`
   `buildSubmitPayloadFromInput`），宿主原样转发（`webviewMessageHandler.ts`

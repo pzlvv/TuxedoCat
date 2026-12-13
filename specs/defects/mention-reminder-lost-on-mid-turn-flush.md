@@ -13,7 +13,7 @@ status: 已修
 
 ## 现状
 
-- `@` 命令的唯一解析点是 `core-rs/src/engine.rs` 的 `resolve_pending_mention`，唯一调用点
+- `@` 命令的唯一解析点是 `core-rs/src/engine/command.rs` 的 `resolve_pending_mention`，唯一调用点
   在 `run_consumer_with_ui` 的轮次边界（`take_queued_batch(&state, true)` 之前）。
 - 查询中途的排队消息走另一条出口：`run_query_loop` 每次 LLM 请求前调
   `flush_queued_messages` → `take_queued_batch(state, false)`。该出口只按 `/` 前缀把

@@ -111,8 +111,8 @@ Bash 必须在**私有挂载命名空间**里执行：子进程 `unshare(CLONE_N
 | `core-rs/src/work_view_linux.rs` | 新增：Linux 实现 | 无 |
 | `core-rs/src/work_view_unsupported.rs` | 新增：非 Linux 占位，能力恒 false | 无 |
 | `core-rs/src/tools/bash.rs` | 修改：`ToolContext` 增 `work_view`；`run_bash` 走私有命名空间 | 无 |
-| `core-rs/src/main.rs` | 修改：`run_core()` 开头进命名空间；两条会话事件接视图生命周期；新增能力查询分支 | `storageCapabilitiesRequested` |
-| `core-rs/src/engine.rs` | 修改：会话归属记录与释放 | `conversationStarted.storage` |
+| `core-rs/src/main.rs`（`run_core`）、`core-rs/src/ui_event.rs` / `core-rs/src/ui_request.rs` | 修改：`run_core()` 开头进命名空间；两条会话事件接视图生命周期；新增能力查询分支 | `storageCapabilitiesRequested` |
+| `core-rs/src/engine/work_view.rs` / `core-rs/src/engine/session.rs` | 修改：会话归属记录与释放 | `conversationStarted.storage` |
 | `src/shared/AssistantEventBus.ts` | 修改：两个契约成员与类型 | `storage`、`storageCapabilitiesRequested` |
 | `src/host/coreFacts.ts` | 修改：能力查询封装 | 无 |
 | `electron/main.ts` | 修改：能力转发、会话创建传归属、删除时回收 | 无 |

@@ -132,7 +132,7 @@ fn now_ms() -> u64 {
 /// `api.deepseek.com` provider、请求失败或响应里没有 `balance_infos` 时返回 `None`
 /// （调用方据此清空 UI 上的旧余额）。
 ///
-/// 由 `main.rs` 的 `dispatch_ui_request` 在独立线程调用（specs/defects/
+/// 由 `ui_request.rs` 的 `dispatch_ui_request` 在独立线程调用（specs/defects/
 /// balance-fetch-blocks-frame-loop）：余额是状态条装饰性信息，超时 3 秒即按失败
 /// 处理（宿主清空显示），不值得让帧循环等更久。
 pub fn fetch_balance() -> Option<Value> {

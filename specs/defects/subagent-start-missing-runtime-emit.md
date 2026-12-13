@@ -11,7 +11,7 @@ status: 已修
 
 ## 现状
 
-- `core-rs/src/engine.rs` 的 `run_sub_agent` 在起跑时先发 `queryBegin`，再给首条任务消息
+- `core-rs/src/engine/subagent.rs` 的 `run_sub_agent` 在起跑时先发 `queryBegin`，再给首条任务消息
   入队并置 `running = true`（Reminder 重入同样置位），但**没有调用 `emit_runtime()`**。
 - 同一文件的 `create_sub_agent` 先 `self.session(&sub_session_id)` 登记子会话，随后
   `emit_runtime()`，**然后**才 `thread::spawn(run_sub_agent)`。因此消费者拿到的最后一份快照
@@ -26,11 +26,11 @@ status: 已修
   「对话树流水灯不在这里刷新：它只读 core 推送的 `sessionRuntimeStates`」，
   `queryBegin` / `queryEnd` 不驱动灯。
 - 打开子会话会补一次快照：`src/host/ui/webviewMessageHandler.ts` 的 `loadConversation`
-  发 `conversationOpened`，`core-rs/src/engine.rs` 的 `on_conversation_opened` 无条件
+  发 `conversationOpened`，`core-rs/src/engine/session.rs` 的 `on_conversation_opened` 无条件
   `emit_runtime()`——这就是「打开后才亮」的直接原因。
 - spin 与普通子代理走同一条路径：`core-rs/src/spin_host.rs` 的 `CoreSpinHost::run_sub_agent`
   调 `submit_tool_use("Agent")`，最终进 `create_sub_agent` → `run_sub_agent`。spin 更明显是因为
-  `/spin` 在父会话消费循环里同步执行（`core-rs/src/engine.rs` 的 `resolve_pending_command`
+  `/spin` 在父会话消费循环里同步执行（`core-rs/src/engine/command.rs` 的 `resolve_pending_command`
   调 `spin_host::run_spin_command`），整个 spin 期间父会话没有轮次收尾的 `emit_runtime()`；
   普通对话里父轮次收尾的那次全量快照会把子会话的 `queryRunning` 一起刷新，所以通常只是晚几秒。
 - 与规格冲突：[docs/core/session-runtime.md 第 1 节](../../docs/core/session-runtime.md#1-来源与调用点)

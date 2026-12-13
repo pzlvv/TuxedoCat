@@ -54,7 +54,7 @@ flowchart TB
 
 | 模块 | 位置 | 职责 | 依赖 | 被依赖 |
 | --- | --- | --- | --- | --- |
-| Core（Rust） | `core-rs/` | core 侧全部职责：引擎（`engine.rs`）、历史（`history.rs`）、工具（`tools.rs`）、MCP（`mcp.rs`）、LLM 客户端（`llm.rs` / `responses.rs`）、压缩（`compact.rs`）、skills（`skills.rs`）、命令分发（`commands.rs`） | 帧协议（`frame.rs`）；不 import TS 侧任何代码 | 宿主经帧通道消费 |
+| Core（Rust） | `core-rs/` | core 侧全部职责：引擎（`engine/` 目录）、历史（`history.rs`）、工具（`tools.rs`）、MCP（`mcp.rs`）、LLM 客户端（`llm.rs` / `responses.rs`）、压缩（`compact.rs`）、skills（`skills.rs`）、命令分发（`commands.rs`） | 帧协议（`frame.rs`）；不 import TS 侧任何代码 | 宿主经帧通道消费 |
 | AssistantEventBus（事件契约） | `src/shared/AssistantEventBus.ts` | Core 与 UI 之间唯一的耦合点；事件词汇表 `CoreEvent` / `CoreRequest` / `UiEvent` / `UiRequest`；全局注册（`setGlobalEventBus` / `requireEventBus` / `resetGlobalEventBus`） | 无（纯接口 + 纯数据类型） | shared、host、宿主实现 |
 | shared（TS 共享叶子层） | `src/shared/` | 总线契约、共享类型（`types.ts` / `webviewTypes.ts` / `settingsSnapshot.ts` 配置默认值唯一来源）、会话落盘格式读写库（`history/`，与 Core 共用同一格式）、纯工具（`utils/`）、Spin 设计器纯逻辑（`spin/`） | 无（不 import host 与宿主 API） | host、宿主实现、webview |
 | host（UI 层） | `src/host/`，禁止 import `vscode` / `electron` | `WebViewUI`（唯一 UI 实现）；三契约 `UIHost` / `SpinDesign` / `ConversationManager`；连接模型 `Client` / `Connection` 与帧通道总线实现（`standalone/`）；共享子模块（`ui/toolHandler.ts` / `ui/userChoice.ts` / `ui/webviewMessageHandler.ts`）；`SessionUiState` | shared 的类型与只读函数 | 宿主实现（implements 三契约） |
@@ -64,7 +64,7 @@ flowchart TB
 
 - **Core（core-rs/）**：不依赖 UI、宿主与渲染，也不 import TS 侧任何代码。对外只做两
   件事——把 `CoreEvent` / `CoreRequest` 写为帧通道上的帧、消费 `UiEvent` / `UiRequest`；
-  `UiEvent` 的分发入口是 `main.rs` 的 `dispatch_ui_event`（逐事件分派到对应模块）。
+  `UiEvent` 的分发入口是 `ui_event.rs` 的 `dispatch_ui_event`（逐事件分派到对应模块）。
 - **host/WebViewUI**：唯一的 UI 实现，不实现任何事件契约。构造时经 `Client` 一次性
   注册处理器（映射类型强制穷尽检查；每个 Connection 建立时把同一份表注册到自己的
   总线），需要通知 core 时调用 `emitToCore(UiEvent)`（Client 按 `sessionId` 路由）；

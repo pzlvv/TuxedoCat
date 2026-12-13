@@ -25,7 +25,7 @@ status: 已修
   `wait_for_grant → on_grant` 放进 `std::thread::spawn` 出来的线程
   （`core-rs/src/subagent.rs`），`on_grant` 才调 `create_sub_agent`，而
   `generate_sub_session_id()` 是 `create_sub_agent` 的第一行
-  （`core-rs/src/engine.rs`）。两个排队者被 `notify_one` 连续唤醒时，**后唤醒者完全
+  （`core-rs/src/engine/subagent.rs`）。两个排队者被 `notify_one` 连续唤醒时，**后唤醒者完全
   可能先被调度到 CPU**，它取的毫秒就更小——判据据此报「FIFO 破坏」。
 - 触发条件是「两个排队者的授予时刻挨得太近」：本用例此前给两个排队者**同样的
   `delayMs: 900`**，于是任务 5 跑完释放槽位、任务 6 立刻获预留，两次授予挤在毫秒级

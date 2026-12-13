@@ -11,7 +11,7 @@ LLM 请求前消费该标记；如果请求发生在当前轮次的最后一次 
 
 ## 现状
 
-- `Core::request_compact`（`core-rs/src/engine.rs`）在会话非空闲时只做
+- `Core::request_compact`（`core-rs/src/engine/turn.rs`）在会话非空闲时只做
   `compact::mark_pending_compact`，不启动压缩。
 - 唯一消费点在 `run_query_loop` 每轮 `aiBegin` 之前：
   `let pending_compact = compact::is_pending_compact(session_id);`，随后清除并

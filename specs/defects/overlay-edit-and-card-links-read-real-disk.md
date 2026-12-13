@@ -67,7 +67,7 @@ Overlay 对话的改动只落在该对话私有的叠加视图里，磁盘（`lo
   | 落点 | 现状 | 为什么不是本缺陷 |
   | --- | --- | --- |
   | `core-rs/src/rollback.rs` 的 `restore_before` | `std::fs::remove_file` / `write` 直接落真实磁盘 | 回滚是「把改动写回」的用户显式动作，直接写盘是它要的效果；Overlay 会话里回滚应写视图（另一条需求，未在 spec 中定义状态） |
-  | `core-rs/src/engine.rs` 里建空会话 JSONL 的那处 `std::fs::write`（`write_conversation_title` 的补空 `.jsonl` 分支） | `std::fs::write` 建空的会话 JSONL | 写的是 Core 自己的数据目录（会话落盘），不是工作区文件 |
+  | `core-rs/src/engine/session.rs` 里建空会话 JSONL 的那处 `std::fs::write`（`write_conversation_title` 的补空 `.jsonl` 分支） | `std::fs::write` 建空的会话 JSONL | 写的是 Core 自己的数据目录（会话落盘），不是工作区文件 |
 
   `core-rs/src/permission.rs` 与 `core-rs/src/tools.rs` 的 `ToolContext` 是本次唯一改动的
   两处；后者把 `std::fs` 分支收进 `WorkViewState`，让权限层能够复用同一条通道。

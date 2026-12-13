@@ -18,7 +18,7 @@ Windows 上运行中的 exe 锁住旧扩展目录、Linux 上旧目录同样被�
   `spawnChild` 只设置 `stdio: ['pipe','pipe','pipe']` 与 `windowsHide`，没有父进程存活
   探测，也没有把子进程绑定到宿主的操作系统级生命周期（Windows 无 Job Object、Unix 无
   进程组约束）。
-- Core 侧的退出条件只有两条（`core-rs/src/main.rs` 的 `run_core` / `run_frame_loop`）：
+- Core 侧的退出条件只有两条（`core-rs/src/frame_loop.rs` 的 `run_core` / `run_frame_loop`）：
   收到 `shutdown` 帧，或标准输入读到 EOF。EOF 之后还要串行执行 `mcp::shutdown()`
   （对每个 MCP server `taskkill` + `wait`），没有总超时。
 - 宿主侧的退出清理只有 `deactivate()` 一条路（`src/extension.ts`）：`shutdownCore()` →

@@ -68,7 +68,7 @@ SpinLoop 为节点的一轮执行经 Agent 工具起一个子对话（Master 角
 | --- | --- | --- |
 | 子对话 | SpinLoop 经 Agent 工具起的子代理会话（Master 角色，登记在父会话的 spin 子代理表） | Core |
 | `Reply` | 子对话经 Reply 工具投递回父会话的执行反馈 | `Core::deliver_agent_reply` |
-| 驱动收尾 | 引擎子代理后台驱动退出（消费循环不再运行、Reminder 不再注入） | `engine.rs` 的子代理后台驱动 |
+| 驱动收尾 | 引擎子代理后台驱动退出（消费循环不再运行、Reminder 不再注入） | `engine/subagent.rs` 的子代理后台驱动 |
 | Idle | 子对话自身 `query` / `waiting` / `compacting` / `background` 全空且无排队用户消息 | `SessionState` 的自身 idle 判定 |
 
 ### 3.2 判定与重试时序
@@ -112,5 +112,5 @@ SpinLoop 为节点的一轮执行经 Agent 工具起一个子对话（Master 角
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `CoreSpinHost::run_sub_agent` 等待循环（`core-rs/src/spin_host.rs`）＋会话状态上的子代理驱动收尾标记（`core-rs/src/engine.rs`） | `core-rs/src/spin_host_tests.rs` 的 `spin_run_retries_when_sub_agent_ends_without_reply` | 自动 |
+| FR-001 | `CoreSpinHost::run_sub_agent` 等待循环（`core-rs/src/spin_host.rs`）＋会话状态上的子代理驱动收尾标记（`core-rs/src/engine/subagent.rs`） | `core-rs/src/spin_host_tests.rs` 的 `spin_run_retries_when_sub_agent_ends_without_reply` | 自动 |
 | FR-002 | `SpinLoop::run` 的无 `Reply` 失败分支（`core-rs/src/spin.rs`） | `core-rs/src/spin_tests.rs` 的 `spin_loop_retries_without_reply_failure_without_counting_attempts` / `spin_loop_stops_only_on_acceptance_failures` | 自动 |

@@ -145,7 +145,7 @@ pub(crate) fn has_sleep_command(command: &str) -> bool {
 /// 命中判据与旧闸门同口径（`is_cd_sed_only_command`），但命令**照常执行**。提醒**不混进
 /// tool_result 文本**——它经 `SuccessWithMessages` 在该批工具结果之后补发成一条 silent
 /// 消息（与 Skill 正文、`Agent` 的 Transfer reminder 同一注入通道），工具结果保持命令
-/// 自己的输出。消息形态由 `engine.rs` 的 `build_reminder_message` 构造，reminder 的形态
+/// 自己的输出。消息形态由 `engine/command.rs` 的 `build_reminder_message` 构造，reminder 的形态
 /// 只有一份。
 ///
 /// 只在成功返回上挂：`CommandFailed` 没有消息通道（不为一条提醒扩它的载荷），而命令失败

@@ -995,7 +995,7 @@ impl McpManager {
 
     /// 会话打开：按该会话当前的启用列表建立引用（幂等）
     ///
-    /// MCP 会话生命周期尚未接入生产路径（见 `main.rs` 的 MCP 迁移缺口），
+    /// MCP 会话生命周期尚未接入生产路径（见 `ui_event.rs` 的 MCP 迁移缺口），
     /// 当前由对等测试驱动。
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn acquire(&self, session_id: &str) {

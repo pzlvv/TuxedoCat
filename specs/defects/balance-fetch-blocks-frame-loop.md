@@ -12,7 +12,7 @@ status: 已修
 
 ## 现状
 
-- `run_frame_loop`（`core-rs/src/main.rs`）单线程逐帧处理；
+- `run_frame_loop`（`core-rs/src/frame_loop.rs`）单线程逐帧处理；
   `dispatch_ui_request` 的 `"balanceRequested"` 分支直接调用
   `balance::fetch_balance()`——内含 `reqwest::blocking::Client` 同步请求，
   超时 30 秒（`core-rs/src/balance.rs`）。

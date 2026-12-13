@@ -18,7 +18,7 @@ last_reviewed: 2026-11-16
 | 宿主取总线 | `requireEventBus()` 未注册直接抛错 | `src/shared/AssistantEventBus.ts` |
 | `onCoreEvents` / `onCoreRequests` 重复注册 | 抛错（处理器表只注册一次，接线错误启动期暴露） | `src/host/standalone/StandaloneEventBus.ts` |
 | Core 事件在 UI 注册处理器前到达 | 排队，注册后按序补投（**合法启动窗口**） | 同上 |
-| Core 收到无消费方的 `UiEvent` | 记 log 丢弃（**合法中间态**） | `core-rs/src/main.rs` 的 `dispatch_ui_event` |
+| Core 收到无消费方的 `UiEvent` | 记 log 丢弃（**合法中间态**） | `core-rs/src/ui_event.rs` 的 `dispatch_ui_event` |
 | 宿主请求无处理器 | `request()` reject；总线不内置超时，**当前两个请求都不设超时**（[events.md 第 6 节](events.md#6-边界语义)） | Core 侧请求失败 → deny |
 | webview 读宿主能力 | `getHostInfo()` 逐字段校验，缺失或非法直接抛错 | `src/webview/webviewEnv.ts` |
 | 取 UI 单例 | `WebViewUI.getInstance()` 未创建直接抛错（替代静默 `undefined`） | `src/host/WebViewUI.ts` |
@@ -77,7 +77,7 @@ last_reviewed: 2026-11-16
 | --- | --- | --- |
 | MCP 引用 | Core 进程（`core-rs/src/mcp.rs` 引用计数） | Core：`on_conversation_closed` / `on_conversation_deleted`（[contracts.md 第 3 节](contracts.md#3-mcp-生命周期core-进程内)） |
 | 引擎 / 消息缓存 | Core 进程 | 释放在 Core（`on_conversation_closed`）；**时机**由宿主决定（空闲判定只读 Core 推送的运行时快照，[contracts.md 第 4 节](contracts.md#4-对话相关数据conversationmanager)） |
-| 会话运行状态 `idle` / `waiting` | Core 进程（`engine.rs` 的运行时状态表） | Core 的各事实变化点，推 `sessionRuntimeChanged`（[docs/core/session-runtime.md](../core/session-runtime.md)） |
+| 会话运行状态 `idle` / `waiting` | Core 进程（`engine/runtime.rs` 的运行时状态表） | Core 的各事实变化点，推 `sessionRuntimeChanged`（[docs/core/session-runtime.md](../core/session-runtime.md)） |
 | 对话列表刷新 | UI（磁盘是 source of truth，「刷新哪些视图、节流多久」是表现策略） | UI：`onConversationListChanged` → `ConversationManager.refresh()`（[contracts.md 第 4 节](contracts.md#4-对话相关数据conversationmanager)） |
 | Spin 设计器内容 | Core 的 `spin.json`（面板缓存只是投影） | core 发 `spinDesignDataChanged`，UI 决定什么时候经 `UiRequest.spinDesignRequested` 重取（[contracts.md 第 2 节](contracts.md#2-spin-设计器契约spindesign)） |
 | 空闲回收 | 宿主 | `SingleWebViewConversationManager`（[contracts.md 第 4 节](contracts.md#4-对话相关数据conversationmanager)） |

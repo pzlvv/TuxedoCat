@@ -176,12 +176,12 @@ Core 在放弃一次 `userChoice` 等待时发出一次作废宣告（`CoreEvent
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `CoreEvent.userChoiceCanceled`；`core-rs/src/engine.rs` 的 `waiting_request` 与 `abort` 路径 | `core-rs/src/engine_tests.rs` | 自动 |
+| FR-001 | `CoreEvent.userChoiceCanceled`；`core-rs/src/engine/permission.rs` 的 `waiting_request` 与 `abort` 路径 | `core-rs/src/engine_tests.rs` | 自动 |
 | FR-002 | `src/host/ui/userChoice.ts`（按标识拒答 + 收框）、`src/host/ui/webviewMessageHandler.ts` | `src/test/userChoiceCancellation.test.ts` | 自动 |
 | FR-003 | `requestUserChoice` wire 的 `toolUseId`、`src/webview/hooks/handlers/toolHandlers.ts` | `e2e/webview/userChoiceCancellation.spec.ts` | 自动 |
 | FR-004 | `src/webview/UserChoiceOverlay.tsx`、`QuestionOverlay.tsx`、`respondUserChoice` wire | `e2e/webview/userChoiceCancellation.spec.ts` | 自动 |
 | FR-005 | `src/shared/AssistantEventBus.ts`、`src/host/webviewMessages.ts`、四个宿主的 `CoreEvent` 分发 | `src/test/docsLint.test.ts` | 自动 |
-| FR-006 | `src/shared/settingsSnapshot.ts`（字段与默认值单源）、`core-rs/src/settings.rs`（快照字段）、`core-rs/src/config.rs`（访问器）、`core-rs/src/engine.rs` 的 `waiting_request` | `src/test/settingsSnapshot.test.ts`、`core-rs/src/engine_tests.rs` | 自动 |
+| FR-006 | `src/shared/settingsSnapshot.ts`（字段与默认值单源）、`core-rs/src/settings.rs`（快照字段）、`core-rs/src/config.rs`（访问器）、`core-rs/src/engine/permission.rs` 的 `waiting_request` | `src/test/settingsSnapshot.test.ts`、`core-rs/src/engine_tests.rs` | 自动 |
 
 ## 待澄清
 
@@ -190,9 +190,9 @@ Core 在放弃一次 `userChoice` 等待时发出一次作废宣告（`CoreEvent
 ## 收敛记录
 
 - **已满足**
-  - FR-001（AC-1 / AC-2 / AC-3 / AC-4 / AC-10 / AC-11）：`core-rs/src/engine.rs` 的
+  - FR-001（AC-1 / AC-2 / AC-3 / AC-4 / AC-10 / AC-11）：`core-rs/src/engine/permission.rs` 的
     `cancel_user_choice` 唯一出口；`abort_pending_user_choice` 用 drop sender 打断等待
-    （不轮询），`abort_session_scope` 与 `on_abort` 的前台分支都调它；
+    （不轮询），`core-rs/src/engine/abort.rs` 的 `abort_session_scope` 与 `on_abort` 的前台分支都调它；
     `core-rs/src/bus.rs` 的 `abort_pending_user_choice` + `PendingRequest` 元数据。
     证据：`engine::tests::abort_during_the_tool_loop_skips_the_next_llm_round`（断言作废
     宣告的 `reason=aborted` 且 `choiceRequestId` 与下发值同源）。

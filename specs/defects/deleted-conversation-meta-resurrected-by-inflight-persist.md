@@ -12,12 +12,12 @@ status: 已修
 
 ## 现状
 
-- 删除入口 `core-rs/src/engine.rs` 的 `on_conversation_deleted`：遍历闭包调
+- 删除入口 `core-rs/src/engine/session.rs` 的 `on_conversation_deleted`：遍历闭包调
   `abort_session_scope` → `drop_session` → 清理 todo / MCP，最后
   `let _ = history::delete_conversation(session_id, &project)` 删盘，再广播
   `conversationListChanged`。
 - `abort_session_scope` 内部对每个会话调 `abort_foreground`，后者只做
-  `state.cancel.store(true, Ordering::Relaxed)`（`core-rs/src/engine.rs` 第 1198 行的
+  `state.cancel.store(true, Ordering::Relaxed)`（`core-rs/src/engine/abort.rs` 第 1198 行的
   `abort_foreground`），**没有 join / 等待**。
 - 在途线程的落盘路径会「缺档即建」：
   - `history::touch_metadata`（第 1304 行）的兜底建档分支：meta 缺失时用默认值建一份；

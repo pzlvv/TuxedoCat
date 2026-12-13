@@ -554,20 +554,28 @@ function coreEmitModules(coreEventNames: ReadonlySet<string>): { emits: Map<stri
   const emits = new Map<string, Set<string>>();
   const universe = new Set<string>();
   const coreDir = path.join(REPO_ROOT, 'core-rs', 'src');
-  for (const entry of fs.readdirSync(coreDir, { withFileTypes: true })) {
-    if (!entry.name.endsWith('.rs')) continue;
-    if (entry.name.includes('_tests') || entry.name === 'test_support.rs') continue;
-    const module = entry.name.replace(/\.rs$/, '');
-    universe.add(module);
-    const src = fs.readFileSync(path.join(coreDir, entry.name), 'utf-8');
-    for (const m of src.matchAll(/"type":\s*"([a-zA-Z]+)"/g)) {
-      const name = m[1];
-      if (name === undefined || !coreEventNames.has(name)) continue;
-      const set = emits.get(name) ?? new Set<string>();
-      set.add(module);
-      emits.set(name, set);
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.rs')) continue;
+      if (entry.name.includes('_tests') || entry.name === 'test_support.rs') continue;
+      const module = path.relative(coreDir, full).replace(/\\/g, '/').replace(/\.rs$/, '');
+      universe.add(module);
+      const src = fs.readFileSync(full, 'utf-8');
+      for (const m of src.matchAll(/"type":\s*"([a-zA-Z]+)"/g)) {
+        const name = m[1];
+        if (name === undefined || !coreEventNames.has(name)) continue;
+        const set = emits.get(name) ?? new Set<string>();
+        set.add(module);
+        emits.set(name, set);
+      }
     }
-  }
+  };
+  walk(coreDir);
   return { emits, universe };
 }
 
@@ -985,8 +993,9 @@ function main(): void {
     const cols = line.split('|');
     const type = (cols[2] ?? '').trim().replace(/`/g, '');
     const triggerCell = (cols[4] ?? '').trim();
-    // 触发点列的约定：模块名一律反引号包裹、形如 `engine.rs` / `main.rs`（Rust 源文件，
-    // 对照时去 `.rs` 后缀）；括号里的散文说明（事件名、设置键、其它文档）不参与对照。
+    // 触发点列的约定：模块名一律反引号包裹、形如 `engine.rs` / `main.rs` / `engine/runtime.rs`
+    // （Rust 源文件，对照时去 `.rs` 后缀、目录用 `/` 分隔）；括号里的散文说明（事件名、
+    // 设置键、其它文档）不参与对照。
     // 判定按三档：含 `/` 或大写开头且在模块宇宙里 → 模块；形状像模块但宇宙里没有 →
     // 拼写漂移；其余（小写开头的事件名 / 键名）→ 忽略。`同上` 沿用上一行的清单。
     const classified = (token: string): 'module' | 'phantom' | 'ignore' => {

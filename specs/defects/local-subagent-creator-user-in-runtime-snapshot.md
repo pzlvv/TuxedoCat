@@ -13,7 +13,7 @@ Electron 宿主在子代理完成后播放托盘提醒音、并给归属标签�
 
 **1. 本地子代理的内存 `creator` 停留在默认值**
 
-`core-rs/src/engine.rs` 的 `create_sub_agent` 在初始化子会话状态时只写树事实：
+`core-rs/src/engine/subagent.rs` 的 `create_sub_agent` 在初始化子会话状态时只写树事实：
 
 ```rust
 state.parent_session_id = Some(creator.clone());

@@ -14,7 +14,7 @@ status: 已修
 
 ## 现状
 
-- `Core::create_sub_agent`（`core-rs/src/engine.rs`）从创建者会话读出
+- `Core::create_sub_agent`（`core-rs/src/engine/subagent.rs`）从创建者会话读出
   `agent_mode` / `model` / `provider` / `thinking_effort` / `web_search`
   写进子会话 `SessionState`（内存继承成立），随后只对 `agentMode` 调一次
   `persist_context`；`thinking_effort` / `web_search` 没有对应的落盘调用，

@@ -6,7 +6,7 @@ last_reviewed: 2026-11-21
 # 规格：会话运行时状态（Core 进程）
 
 本文描述 `CoreEvent.sessionRuntimeChanged` 的生产者——Core 进程内的会话运行时状态表
-（`core-rs/src/engine.rs` 的 `SessionState` 与 `emit_runtime`），它是会话运行时状态的
+（`core-rs/src/engine/state.rs` 的 `SessionState` 与 `core-rs/src/engine/runtime.rs` 的 `emit_runtime`），它是会话运行时状态的
 **唯一 owner**（as-built）。事件词汇表见
 [events.md](../architecture/events.md)，架构原则见
 [principles.md](../architecture/principles.md)。
@@ -87,9 +87,9 @@ spin 模式下父会话的消费循环被 SpinLoop 占用：`queryRunning` 为�
 engine。按钮表现按工作模式归入黄色档（`workMode` 单独注入推导，见
 [docs/features/abort-button.md](../features/abort-button.md) FR-001）。
 
-`backgroundRunning` 来源还驱动后台任务的两类提醒：查询结束时的兜底提醒（`engine.rs`
+`backgroundRunning` 来源还驱动后台任务的两类提醒：查询结束时的兜底提醒（`engine/command.rs`
 消费循环收尾的 `background_reminder`；距上次访问满 3min，或命令含 `sleep` 且还没兜底过
-才投递；由 reminder 拉起的那一轮收尾直接跳过）与周期性进度提醒（`engine.rs` 的
+才投递；由 reminder 拉起的那一轮收尾直接跳过）与周期性进度提醒（`engine/background.rs` 的
 `tick_background_reminders` 调度线程）。周期提醒只在该会话 `queryRunning` / `compacting`
 均为假（abort 按钮为黄）时推进每个运行中任务的时钟——只看引擎状态，不看查询由什么
 触发——按 5 / 10 / 20 / 30min（此后 30min）向 LLM 投递 reminder，投递时刷新该任务的

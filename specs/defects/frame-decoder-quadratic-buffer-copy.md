@@ -12,7 +12,7 @@ status: 已修
 
 帧大小没有上限（[docs/core/standalone-core.md 第 5.1 节](../../docs/core/standalone-core.md#51-帧)：
 「无帧大小上限，按行读取」），而 `conversationLoadRequested` 的应答是**整段会话历史一个帧**
-（`core-rs/src/main.rs` 的 `conversation_load_payload` 全量返回 `messages`）。会话越长，
+（`core-rs/src/ui_request.rs` 的 `conversation_load_payload` 全量返回 `messages`）。会话越长，
 这个帧越大，解码成本按平方增长。远程 SSH 转发通道的分块是 32KB
 （`node_modules/ssh2/lib/Channel.js` 的 `PACKET_SIZE`），正好落在最坏分块区间。
 

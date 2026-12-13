@@ -123,7 +123,7 @@ sleep 豁免都不再命中，因此查询收尾的兜底提醒（FR-003）不�
   全部不满足时本次不投递；门槛按**当时的**距上次访问时长判定，不满足的任务留着，后续
   查询结束再判。
 - 一次「访问」＝投递周期提醒，或一轮查询结束（无论本次是否兜底）。查询结束时由
-  `engine.rs` 的 `background_reminder` 把本会话运行中任务的上次访问时刻刷成当前时刻
+  `engine/command.rs` 的 `background_reminder` 把本会话运行中任务的上次访问时刻刷成当前时刻
   （`ReminderEntry.last_accessed_ms`），本次投递的任务同时登记为「已兜底」
   （`ReminderEntry.fallback_reminded`）：sleep 豁免每个任务只走一次，否则查询结束会每轮命中。
 - 由 reminder 拉起的那一轮结束时**直接跳过**兜底提醒（`SessionState.reminder_driven_run`）：
@@ -131,7 +131,7 @@ sleep 豁免都不再命中，因此查询收尾的兜底提醒（FR-003）不�
   那一轮有意义；下一轮照常按门槛判定。
 - 手工转后台（FR-001）的任务在转换成功时即登记为「已兜底」：3 分钟
   门槛与 sleep 豁免都不再命中，查询收尾的兜底提醒不会为它拉起新查询，暂停语义不失效。
-- 兜底提醒的调用点是 `engine.rs` 的 `background_reminder`（在消费循环的「队列排空」判定里调用）。
+- 兜底提醒的调用点是 `engine/command.rs` 的 `background_reminder`（在消费循环的「队列排空」判定里调用）。
 - 本条与周期提醒互相独立：兜底提醒只是「启动一次查询」的众多原因之一，对周期时钟没有
   特殊影响（见 FR-004 的暂停口径）；反过来周期提醒投递时会刷新「上次访问时刻」，这正是
   定时提醒不会紧接着触发兜底提醒的原因。
@@ -257,7 +257,7 @@ schema 不复述（最小披露口径，与 `detach` 同款）。`default` 属�
 「内容要流进另一条命令时照常用 `sed`」的例外。
 
 提醒**不混在工具结果里**：Bash 的 tool_result 只有命令自己的输出。提醒是一条 `silent` /
-`origin=agent` 的 user 消息，形态由 `engine.rs` 的 `build_reminder_message` 给出（与其它
+`origin=agent` 的 user 消息，形态由 `engine/command.rs` 的 `build_reminder_message` 给出（与其它
 reminder 同一份构造、同一 `<Reminder>` 包装），经工具结果的 `newMessages` 通道在该批
 tool_result 之后落盘 + 进上下文——模型读得到，UI 消息流与回放不展示。
 
@@ -281,12 +281,12 @@ tool_result 之后落盘 + 进上下文——模型读得到，UI 消息流与�
 | 按钮 | `src/webview/tools/Bash.tsx`（webview 两宿主共用） |
 | 协议消息 | `backgroundBashTool`（`src/host/webviewMessages.ts`） |
 | UiEvent | `bashBackgroundRequested`（`src/shared/AssistantEventBus.ts`） |
-| core 分发 | `main.rs` 的 `dispatch_ui_event` → `Core::on_bash_background_requested` |
+| core 分发 | `ui_event.rs` 的 `dispatch_ui_event` → `Core::on_bash_background_requested` |
 | 注册表 | `tools.rs` 的 `MANUAL_BG`（`tool_use_id` → 请求标记） |
 | 暂停信号 | `tools.rs` 的 `LoopPauseSignal`（`paused` + `source_task`）挂在 `SessionState.pause_loop` |
 | `restricted` 闸门 | `permission.rs` 的 `base_check` Bash 分支（只读判定之前 deny）；纯函数 `tools.rs` 的 `has_sleep_command`（共用 `gate_segments`），文案 `BASH_RESTRICTED_SLEEP_MESSAGE` |
 | 读文件 / 搜索口径（FR-008） | `core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 `**Prefer the Read tool**` / `**Prefer the Grep and Glob tools**` 块；对照表 `core-rs/fixtures/systemPrompt.json` |
-| `sed` 读 / 改文件 Reminder（FR-009） | `tools.rs` 的 `with_sed_read_reminder`（判据 `is_cd_sed_only_command`）挂成 `SuccessWithMessages`，消息形态 `engine.rs` 的 `build_reminder_message`，正文 `BASH_SED_READ_REMINDER`；注入通道同 Skill 正文（`engine.rs` 批末 `new_messages` 落盘） |
+| `sed` 读 / 改文件 Reminder（FR-009） | `tools.rs` 的 `with_sed_read_reminder`（判据 `is_cd_sed_only_command`）挂成 `SuccessWithMessages`，消息形态 `engine/command.rs` 的 `build_reminder_message`，正文 `BASH_SED_READ_REMINDER`；注入通道同 Skill 正文（`engine/query_loop.rs` 批末 `new_messages` 落盘） |
 | 兜底抑制 | 暂停出口消费 `source_task` → `ReminderEntry.fallback_reminded` |
 | 消费点 | `core-rs/src/engine/query_loop.rs` 的 `run_query_loop`（工具批收尾、下一轮请求前） |
 

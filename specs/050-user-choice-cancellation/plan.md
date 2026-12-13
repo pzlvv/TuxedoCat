@@ -29,7 +29,7 @@ webview 重建会重新生成，跨重建不成立；wire 帧 `id` 是总线内�
 
 ### 2. Core 的作废点：两个来源，都靠主动推送
 
-现状 `waiting_request`（`core-rs/src/engine.rs`）用 `await_response` 等写死的 3600s，
+现状 `waiting_request`（`core-rs/src/engine/permission.rs`）用 `await_response` 等写死的 3600s，
 超时返回 `None`，宿主不知情。
 
 **来源一：用户回复超时（可配置）。** 在途请求等待「发起时刻取到的超时值」，到期就地发作废：
@@ -66,7 +66,7 @@ user_choice_timeout()` 与 `default_agent_mode` 同型——读快照、缺失�
    `(PendingRequest, Sender<Value>)`，`PendingRequest { request_type, session_id,
    choice_request_id }`——`session_id` 取请求载荷的 `sessionId` 字段（`userChoice` /
    `crossWorkspaceAgentRequested` 都有），`choice_request_id` 只对 `userChoice` 有值。
-3. `abort_session_scope`（`core-rs/src/engine.rs`）在置 `cancel` 之外，对每个被中止的
+3. `abort_session_scope`（`core-rs/src/engine/abort.rs`）在置 `cancel` 之外，对每个被中止的
    会话调一次 `bus.abort_pending(该会话在途的 userChoice)`。
 4. 等待线程的 `recv_timeout` 随即返回 `Disconnected` → `await_response` 返回 `None`
    → 与来源一同一条 `cancel_user_choice`。**不需要分辨「超时还是 abort」**：两个来源的
@@ -180,7 +180,7 @@ Core 侧读快照、不声明常量：
 | 规范化 | `src/shared/settingsSnapshot.ts` | `SettingsSnapshot.llm.userChoiceTimeoutSeconds: number`；正整数才接受，非数值 / ≤ 0 / 缺失取默认值 1800 |
 | 下发 | `CoreEvent.hostEnvironmentProvided.settings` | 随快照整份下发，无需新事件 |
 | 读取 | `core-rs/src/settings.rs` 的 `SettingsSnapshot.llm`、`core-rs/src/config.rs` 的 `user_choice_timeout()` | 与 `default_web_search()` 同型；快照未就绪时回落默认值 |
-| 消费 | `core-rs/src/engine.rs` 的 `waiting_request` | 发起时取一次，本请求沿用 |
+| 消费 | `core-rs/src/engine/permission.rs` 的 `waiting_request` | 发起时取一次，本请求沿用 |
 
 不做设置面板控件（非目标）：本 spec 只要求该项可从 `settings.json` 配置并生效，
 UI 编辑入口另行排期。这与「同一字段默认值只有一处」不冲突——默认值仍在
@@ -212,7 +212,7 @@ UI 编辑入口另行排期。这与「同一字段默认值只有一处」不�
 | `src/webview/UserChoiceOverlay.tsx` / `QuestionOverlay.tsx` | 修改 | 取消按钮 + Esc |
 | `src/webview/i18n/{zh,en}.ts` | 修改 | 取消按钮文案 |
 | `core-rs/src/bus.rs` | 修改 | `pending` value 改 `PendingRequest` 结构（含 `session_id` / `choice_request_id`）；新增 `abort_pending(filter)`——移除并 drop sender 以打断等待 |
-| `core-rs/src/engine.rs` | 修改 | `waiting_request` 生成标识、按 `config::user_choice_timeout()` 等待、统一走 `cancel_user_choice(reason)`，返回 `Result<Value, UserChoiceFailure>`；`abort_session_scope` 调 `abort_pending` 打断在途等待；`UserBlockingRequest` 带标识；`request_user_choice` 按原因收敛 |
+| `core-rs/src/engine/permission.rs` / `core-rs/src/engine/abort.rs` | 修改 | `waiting_request` 生成标识、按 `config::user_choice_timeout()` 等待、统一走 `cancel_user_choice(reason)`，返回 `Result<Value, UserChoiceFailure>`；`abort_session_scope` 调 `abort_pending` 打断在途等待；`UserBlockingRequest` 带标识；`request_user_choice` 按原因收敛 |
 | `core-rs/src/settings.rs` | 修改 | `SettingsSnapshot.llm.userChoiceTimeoutSeconds` 反序列化字段 |
 | `core-rs/src/config.rs` | 修改 | 新增 `user_choice_timeout()`（与 `default_web_search()` 同型） |
 | `core-rs/src/tools/todo_ask.rs` | 修改 | `UserChoiceFn` 改 `Result` 型；`run_ask_user_question` 区分超时与中止文案 |

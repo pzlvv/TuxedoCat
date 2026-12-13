@@ -22,7 +22,7 @@
       `cargo test --bin standalone-core work_view_lists_overlay_directory` 通过
       （对话内新建的文件列出、磁盘上的同目录没有它）。
 
-- [x] **T004**（FR-002、FR-004）：Core 请求分支 —— `core-rs/src/main.rs` 的
+- [x] **T004**（FR-002、FR-004）：Core 请求分支 —— `core-rs/src/ui_request.rs` 的
       `dispatch_ui_request` 增 `workViewFilesRequested` 分支，缺 `sessionId` / `dir` 时报错
       （不静默取默认值）。依赖：T002、T003；完成判据：
       `cargo test --bin standalone-core work_view_files_request_roundtrip` 通过。

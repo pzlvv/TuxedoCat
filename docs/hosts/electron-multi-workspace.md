@@ -493,8 +493,8 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
 | 聊天视图工作目录 | `electron/ChatViewManager.ts` 的 `createView`（`--workspace=` 参数） |
 | 工作区代理身份 | `src/host/workspaceIdentity.ts` 的 `resolveMachineName` / `workspaceAgentId`；`src/host/ui/webviewMessageHandler.ts` 的 `handleRequestWorkspaces` |
 | 跨工作区派发 | `src/host/WebViewUI.ts` 的 `requestCrossWorkspaceAgent`（`CoreRequest.crossWorkspaceAgentRequested`）；`src/host/crossWorkspaceRouting.ts` 的 `resolveCrossWorkspaceTarget` |
-| 跨工作区子代理会话 | `core-rs/src/engine.rs` 的 `start_remote_sub_agent` / `spawn_remote_agent`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata`（creator 归属，specs/025 FR-001 / FR-002） |
+| 跨工作区子代理会话 | `core-rs/src/engine/subagent.rs` 的 `start_remote_sub_agent` / `spawn_remote_agent`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata`（creator 归属，specs/025 FR-001 / FR-002） |
 | 跨工作区跳转 | `src/webview/App.tsx` 的「返回发起方」（按 `creator` 寻址）；`src/webview/tools/Agent.tsx` 的工具卡片跳转 |
 | 工具工作目录 | `src/shared/tools/Tool.ts` 的 `ToolUseContext.cwd`（Core 侧工具执行以它为基准展开相对路径） |
-| 引擎 cwd | Core 进程内的会话引擎（`core-rs/src/engine.rs`，随会话工作目录派生） |
+| 引擎 cwd | Core 进程内的会话引擎（`core-rs/src/engine/session.rs`，随会话工作目录派生） |
 | 浮窗模式 | `electron/main.ts` 的 `applyWindowMode` / `canToggleWindowMode` / `workspaceDisplayName` |

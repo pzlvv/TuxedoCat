@@ -214,7 +214,7 @@ MCP 的生命周期**不是宿主契约**：没有 VSCode / Electron 两个实�
 
 `host_session_opened` / `host_session_enabled_changed` 在连接 / 断开进入最终状态
 （running 或 error）后广播 `sessionConfigChanged(mcpEnabled)`（servers-changed 出口，
-sink 注册在 `main.rs`）：连接是异步的，缺这条事实，webview 的 MCP 菜单会一直停在
+sink 注册在 `frame_loop.rs`）：连接是异步的，缺这条事实，webview 的 MCP 菜单会一直停在
 乐观更新 / 首次推送时的「连接中」。UI 收到后重新读取运行时状态并回推 `setMcpServers`
 （[docs/architecture/events.md 第 2.1 节](events.md#21-coreeventcore--ui单向)的 `sessionConfigChanged`）。
 

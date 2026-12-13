@@ -378,7 +378,7 @@ impl WorkViewHandle {
 /// 的含义是「这份视图没有登记」，不替调用方决定怎么补救。
 ///
 /// `owner` 是**视图所有者**的会话 id（specs/058 FR-002）：`isolated` 的本地子代理与发起
-/// 对话共用同一份视图，调用方（`main.rs` 的请求分支）已按 `Core::work_view_owner` 解析过。
+/// 对话共用同一份视图，调用方（`ui_request.rs` 的请求分支）已按 `Core::work_view_owner` 解析过。
 ///
 /// **不降级**（`docs/architecture/principles.md` 铁律 4.1）：视图取不到时回 `Err` 而不是
 /// 偷偷列磁盘——那是两个不同的事实，由宿主决定怎么呈现。
@@ -421,7 +421,7 @@ fn sanitize_view_relative(dir: &str) -> Result<PathBuf, String> {
 /// 重启保留（specs/045 FR-006）。
 ///
 /// `owner` 是视图所有者（specs/058 FR-003）：使用者（本地子代理）关闭时**不**走这里，
-/// 否则会把所有者还在用的常驻代理一起丢掉（`main.rs` 的 `release_owned_work_view`）。
+/// 否则会把所有者还在用的常驻代理一起丢掉（`view_lifecycle.rs` 的 `release_owned_work_view`）。
 pub fn release(_workspace: &str, owner: &str) {
     // 发布期间不拆视图：发布结束后再走同一套释放。
     if is_publishing(owner) {

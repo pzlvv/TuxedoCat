@@ -19,7 +19,7 @@ Standalone Core 的帧通道里，`CoreRequest` 帧的处理器不是随帧同�
   先到达宿主，`request` 的处理器最后才启动。
 - 微任务只排一次，但方向是反的：实际观测顺序是 `toolCall` → `toolResult` → `toolPermissionRequested`，
   与 core 的写入顺序（`toolCall` → `toolPermissionRequested` → `toolCall` → `toolResult`，
-  见 `core-rs/src/engine.rs` 的 `resolve_permission`）相反。
+  见 `core-rs/src/engine/permission.rs` 的 `resolve_permission`）相反。
 - 用户可见的后果链（Standalone Core，含经 daemon 的远程工作区；两条路径共用
   `createCoreChannelBus`，`CoreDaemon.handleFrame` 同样同步转发）：
   1. `CoreEvent.toolCall` → `WebViewUI.onToolCall` → `markToolPhase` + 投 `updateToolStatus: running`；

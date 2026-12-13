@@ -14,7 +14,7 @@ status: 已修
 
 Core 对同一个 thinking 块发**两条** `streamEnd`，带同一个 `streamId`：
 
-1. `BlockStop` —— 思考块真正结束。`core-rs/src/engine.rs` 的 `LlmEvent::BlockStop`
+1. `BlockStop` —— 思考块真正结束。`core-rs/src/engine/query_loop.rs` 的 `LlmEvent::BlockStop`
    分支发出，`data` 里**不带 `usage`**。
 2. `MessageDelta` —— 整轮结束。同文件的 `LlmEvent::MessageDelta` 分支发出，
    `data` 带本轮 `usage`（含 `reasoning_tokens`）。

@@ -10,7 +10,7 @@ status: 已修
 
 ## 现状
 
-- `Core::on_session_config_changed`（`core-rs/src/engine.rs`）是会话级配置的唯一写入口：
+- `Core::on_session_config_changed`（`core-rs/src/engine/session.rs`）是会话级配置的唯一写入口：
   先写 `SessionState`，再 `persist_context` → `history::update_context` 落 `meta.json`
   的 `context.*`。
 - 但 `history::update_context` 开头有硬闸门（`core-rs/src/history.rs`）：
