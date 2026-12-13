@@ -12,7 +12,7 @@ ubuntu 上两次内必现（smoke 车道实证）；Windows 是调度运气。
 
 ## 现状
 
-- `core-rs/src/tools.rs` 的 `read_pipe`：锁内追加 + 取快照，锁外发 `BashProgress`
+- `core-rs/src/tools/bash.rs` 的 `read_pipe`：锁内追加 + 取快照，锁外发 `BashProgress`
   （`total_bytes: utf16_len(snapshot)`）。
 - 两线程交错时：A 读 6 字节（快照 6）→ B 读 7 字节（快照 13）→ B 先发（total=13）、
   A 后发（total=6）——事件流 total 回跳。

@@ -28,7 +28,7 @@ webview 没有 error boundary，任何一个组件在渲染期抛错都让整棵
    （数字 / 对象）时，`agentSessionId` 处的 `.startsWith('#')` 立刻抛 `TypeError`。同文件
    的 `metaFilePath` 与 `metaWorkspaceId` 已经是「先判类型再取值」的写法，
    `metaParam` 是这三者里唯一漏掉的。`meta.param` 的合法形态横跨两处产出方——core 的
-   子代理 From/To（`core-rs/src/engine.rs` 的 `agent_source_info` 调用点）与工具卡片
+   子代理 From/To（`core-rs/src/engine/command.rs` 的 `agent_source_info` 调用点）与工具卡片
    （`src/host/ui/toolHandler.ts`），读取侧不能假定它一定是字符串。
 
 3. **选择框草稿与问题清单失去同步**（`src/webview/QuestionOverlay.tsx` 的组件体：

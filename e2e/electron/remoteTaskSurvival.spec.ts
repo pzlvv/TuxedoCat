@@ -276,7 +276,7 @@ function armSleepTaskHandler(mockLlm: MockLlm): void {
     // 为什么不能对任意非 tool 轮次都回 sleep：前台 Bash 死线 = max(60s, sleep 总和)
     // = 90s，与 sleep 90 本身几乎相等（printf 先跑，shell 比死线晚几毫秒退出），
     // 30ms 的收尾轮询偶尔落在「死线已过、shell 未退」的窗口里——按产品口径超时
-    // **不杀进程、转入后台继续跑**（core-rs/src/tools.rs 的 auto_background_command）。
+    // **不杀进程、转入后台继续跑**（core-rs/src/tools/bash.rs 的 auto_background_command）。
     // 后台任务跑完经 enqueue_bash_notification 注入一条 origin=bash 的用户消息、
     // 拉起新一轮，这一轮最后一条不是 tool；若仍回 sleep 90 就再起一个 90s 任务，
     // 孤儿忙期叠到约 210s，撞穿 AC-4 的 180s 收尾窗口（run 45885611474，本机 WAN
@@ -295,7 +295,7 @@ function armSleepTaskHandler(mockLlm: MockLlm): void {
       // 90s 留约 2 倍余量；再往下（试过 60s）任务会在终答回来之前就跑完，
       // 「在跑任务继续执行直至完成」这条断言就会拿到空结果。
       //
-      // 注意前台超时口径（`core-rs/src/tools.rs` 的 `default_bash_timeout_ms`）：默认
+      // 注意前台超时口径（`core-rs/src/tools/bash.rs` 的 `default_bash_timeout_ms`）：默认
       // 60s，含 `sleep` 的命令取 `max(60s, sleep 时长总和)`——sleep 只把死线后移、
       // 不注销死线，因此**不会**有「超时先收口出工具结果」这种捷径可依赖。
       //

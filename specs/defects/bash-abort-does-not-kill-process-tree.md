@@ -18,7 +18,7 @@ FR-002（中止使前台工作立即失效）与
 - `core-rs/src/shell.rs` 的探测优先返回 `<git>/bin/bash.exe`；该路径是启动器而非执行命令的
   shell（实测：以 `bin/bash.exe -c "sleep 2 && echo done > late.marker"` 起进程，0.4s 时
   `kill()` 直接子进程，2.5s 后标记文件仍出现；换 `usr/bin/bash.exe` 则不出现）。
-- `core-rs/src/tools.rs` 的 `run_bash` 中止路径是 `let _ = child.kill()`——只杀直接子进程，
+- `core-rs/src/tools/bash.rs` 的 `run_bash` 中止路径是 `let _ = child.kill()`——只杀直接子进程，
   没有走进程树终止；同文件的前台等待出错分支与自动转后台失败分支同样是 `child.kill()`。
 - `core-rs/src/bash_task.rs` 的 `kill_tree` 虽封装了 `taskkill /T /F`，但只服务后台任务，
   前台执行路径完全没有接入；且顺序是「先 `child.kill()` 再 `taskkill`」——根进程先被杀掉

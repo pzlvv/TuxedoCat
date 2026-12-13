@@ -534,7 +534,7 @@ e2e/
     首装（FR-009 / 审计行）与「代理不可用」（FR-010）两条用例的 ready 不该到达，不接这一步。
 25. **长任务脚本不能对「任意非 tool 轮次」都回 sleep——前台超时转后台会再拉起一轮**：
     `remoteTaskSurvival.spec.ts` 的 `sleep 90` 前台死线 = `max(60s, sleep 总和)` = 90s
-    （`core-rs/src/tools.rs` 的 `default_bash_timeout_ms`），与 sleep 本身几乎相等：`printf`
+    （`core-rs/src/tools/bash.rs` 的 `default_bash_timeout_ms`），与 sleep 本身几乎相等：`printf`
     先跑，shell 比死线晚几毫秒退出，30ms 的收尾轮询偶尔落在「死线已过、shell 未退」的窗口里。
     产品口径此时**不杀进程、把命令转入后台继续跑**（`auto_background_command`，前台超时不杀），
     后台任务跑完经 `enqueue_bash_notification`（`core-rs/src/engine.rs`，origin=bash）注入一条

@@ -21,7 +21,7 @@ status: 已修
   `abort_foreground`），**没有 join / 等待**。
 - 在途线程的落盘路径会「缺档即建」：
   - `history::touch_metadata`（第 1304 行）的兜底建档分支：meta 缺失时用默认值建一份；
-  - `update_title_if_needed`（`core-rs/src/engine.rs` 第 7410 行）在 `meta_missing` 时
+  - `update_title_if_needed`（`core-rs/src/engine/message.rs` 第 7410 行）在 `meta_missing` 时
     同样走建档分支。
   两者都经 `write_file_atomic`（第 436 行）落盘，临时名形如 `<name>.tmp-<随机>`。
 - 实测（本机 `electron-app` 车道，`--repeat-each=3` 整套文件连跑）删除后逐次采样目录：

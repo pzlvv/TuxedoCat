@@ -12,7 +12,7 @@ status: 已修
 ## 现状
 
 - 注入过滤本身生效：`run_query_loop` 组装工具清单时按生效联网搜索值剔除两工具
-  （`core-rs/src/engine.rs` `run_query_loop`），有测试锁定（`engine_turn_tests.rs`
+  （`core-rs/src/engine/query_loop.rs` `run_query_loop`），有测试锁定（`engine_turn_tests.rs`
   `web_tools_follow_the_web_search_flag`）。
 - `tool_usage_section` 的 `## Tool Usage` 清单按过滤后列表生成，但 `## Tool Details`
   追加的是静态常量 `TOOL_DETAILS_BEFORE_TRANSFER` 与 `TOOL_DETAILS_AFTER_TRANSFER`（`core-rs/src/prompt.rs`），其中 `### WebSearch` /

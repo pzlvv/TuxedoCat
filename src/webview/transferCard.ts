@@ -6,7 +6,7 @@
  * 重放（历史会话重新打开）与实时会话走同一份代码，因此卡片形状天然一致
  * （specs/042 FR-005）。
  *
- * 结果文本格式（`core-rs/src/tools.rs` 的 `run_transfer` 生成，夹具
+ * 结果文本格式（`core-rs/src/tools/transfer.rs` 的 `run_transfer` 生成，夹具
  * `core-rs/fixtures/transferResult.txt` 锁定）：
  *
  * ```
@@ -20,7 +20,7 @@
  * webview bundle 直接 import，单测也直接 import（与 `persistedOutputParse.ts` 同模式）。
  */
 
-/** 路径明细的上限：与 `core-rs/src/tools.rs` 的 `TRANSFER_PATH_DETAIL_LIMIT` 同值 */
+/** 路径明细的上限：与 `core-rs/src/tools/transfer.rs` 的 `TRANSFER_PATH_DETAIL_LIMIT` 同值 */
 export const TRANSFER_PATH_LIMIT = 20;
 
 /** 长路径按中点截断时保留的最大字符数（含省略号） */

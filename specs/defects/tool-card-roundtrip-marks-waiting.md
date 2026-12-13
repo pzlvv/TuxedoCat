@@ -13,7 +13,7 @@ status: 已修
 ## 现状
 
 - 校验失败分支（`core-rs/src/engine.rs`，`validation_message` 命中后的 `let _ =
-  core.waiting_request(...)`）与未知工具分支（`core-rs/src/engine.rs`，`!is_known_tool`
+  core.waiting_request(...)`）与未知工具分支（`core-rs/src/engine/consumer.rs`，`!is_known_tool`
   后的同一调用）都经 `waiting_request` 发 `toolPermissionRequested`。
 - `waiting_request` 的语义就是「真的在等用户」：入队前把 `SessionState.waiting` 置
   `true` 并 `emit_runtime()`，应答后置回 `false` 再 `emit_runtime()`（`core-rs/src/engine.rs`

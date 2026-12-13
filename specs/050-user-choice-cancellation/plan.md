@@ -215,7 +215,7 @@ UI 编辑入口另行排期。这与「同一字段默认值只有一处」不�
 | `core-rs/src/engine.rs` | 修改 | `waiting_request` 生成标识、按 `config::user_choice_timeout()` 等待、统一走 `cancel_user_choice(reason)`，返回 `Result<Value, UserChoiceFailure>`；`abort_session_scope` 调 `abort_pending` 打断在途等待；`UserBlockingRequest` 带标识；`request_user_choice` 按原因收敛 |
 | `core-rs/src/settings.rs` | 修改 | `SettingsSnapshot.llm.userChoiceTimeoutSeconds` 反序列化字段 |
 | `core-rs/src/config.rs` | 修改 | 新增 `user_choice_timeout()`（与 `default_web_search()` 同型） |
-| `core-rs/src/tools.rs` | 修改 | `UserChoiceFn` 改 `Result` 型；`run_ask_user_question` 区分超时与中止文案 |
+| `core-rs/src/tools/todo_ask.rs` | 修改 | `UserChoiceFn` 改 `Result` 型；`run_ask_user_question` 区分超时与中止文案 |
 | `pycharm-plugin/.../HostUi.kt` | 修改 | 分发 `userChoiceCanceled` |
 | `pycharm-plugin/.../UserChoiceManager.kt` | 修改 | 按标识取消 |
 | `tui-rs/src/host.rs` / `choices.rs` | 修改 | 分发 `userChoiceCanceled`；按 frame 取消 |

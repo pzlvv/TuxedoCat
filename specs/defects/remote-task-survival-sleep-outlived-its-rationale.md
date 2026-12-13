@@ -60,7 +60,7 @@ status: 已修
   语义（孤儿必须跨过 idle-exit 窗口而不被收尾）才保留固定时长，并写明为什么必须等满。
 - 预算随取值一起收敛：`sleep 60` 后 US-65「离场完成」的最坏路径是 `60 + 30 = 90s`，
   轮询窗口与 `test.setTimeout` 都要跟着收紧，不得继续留着迁就 210s 的空转余量。
-- 注释里的超时依据必须与 `core-rs/src/tools.rs` 的 `default_bash_timeout_ms` 一致
+- 注释里的超时依据必须与 `core-rs/src/tools/bash.rs` 的 `default_bash_timeout_ms` 一致
   （默认 60s，含 `sleep` 按 `sleep 时长总和` 顺延，不注销死线）。
 
 ## 不变量

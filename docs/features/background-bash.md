@@ -288,13 +288,13 @@ tool_result 之后落盘 + 进上下文——模型读得到，UI 消息流与�
 | 读文件 / 搜索口径（FR-008） | `core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 `**Prefer the Read tool**` / `**Prefer the Grep and Glob tools**` 块；对照表 `core-rs/fixtures/systemPrompt.json` |
 | `sed` 读 / 改文件 Reminder（FR-009） | `tools.rs` 的 `with_sed_read_reminder`（判据 `is_cd_sed_only_command`）挂成 `SuccessWithMessages`，消息形态 `engine.rs` 的 `build_reminder_message`，正文 `BASH_SED_READ_REMINDER`；注入通道同 Skill 正文（`engine.rs` 批末 `new_messages` 落盘） |
 | 兜底抑制 | 暂停出口消费 `source_task` → `ReminderEntry.fallback_reminded` |
-| 消费点 | `core-rs/src/engine.rs` 的 `run_query_loop`（工具批收尾、下一轮请求前） |
+| 消费点 | `core-rs/src/engine/query_loop.rs` 的 `run_query_loop`（工具批收尾、下一轮请求前） |
 
 ### 3.2 提醒实现
 
 | 环节 | 落点 |
 | --- | --- |
-| 调度 | `core-rs/src/engine.rs` 的 `tick_background_reminders`（进程级调度线程；`ReminderEntry.last_accessed_ms`） |
+| 调度 | `core-rs/src/engine/command.rs` 的 `tick_background_reminders`（进程级调度线程；`ReminderEntry.last_accessed_ms`） |
 | 纯函数 | `core-rs/src/bash_task.rs` 的 `advance_reminder_clock` / `build_background_reminder_text` / `qualifies_fallback_reminder` |
 
 - 时钟登记 / 注销挂在后台任务生命周期上：调度线程按
@@ -380,9 +380,9 @@ Read 工具），见 [user-stories/tools.md](user-stories/tools.md#us-76-后台�
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
 | FR-001 | `core-rs/src/tools/bash.rs` 的 `MANUAL_BG`（`auto_background_command(manual = true)`） | `core-rs/src/tools_bash_tests.rs` 的 `bash_manual_background_converts_and_requests_loop_pause`；e2e `e2e/webview/bashBackgroundButton.spec.ts` | 自动 |
-| FR-002 | `core-rs/src/engine.rs` 的 `run_query_loop` | `core-rs/src/engine_turn_tests.rs` 的 `manual_background_pauses_the_loop_until_a_queued_message_arrives`；e2e `e2e/electron/backgroundBash.spec.ts` | 自动 |
-| FR-003 | `core-rs/src/engine.rs` 的 `background_reminder`（门槛与刷新，`core-rs/src/bash_task.rs` 的 `qualifies_fallback_reminder`） | `core-rs/src/engine_context_reminder_tests.rs` 的 `fallback_reminder_gate`；`core-rs/src/tools_bash_tests.rs` 的 `contains_sleep_command_splits_on_separators` | 自动 |
-| FR-004 | `core-rs/src/engine.rs` 的 `tick_background_reminders`（纯函数 `core-rs/src/bash_task.rs` 的 `advance_reminder_clock` / `build_background_reminder_text`） | `core-rs/src/bash_task_tests.rs` 的 `background_reminder_parity`；事件序列对照表 `core-rs/fixtures/eventTypes.json` | 自动 |
+| FR-002 | `core-rs/src/engine/query_loop.rs` 的 `run_query_loop` | `core-rs/src/engine_turn_tests.rs` 的 `manual_background_pauses_the_loop_until_a_queued_message_arrives`；e2e `e2e/electron/backgroundBash.spec.ts` | 自动 |
+| FR-003 | `core-rs/src/engine/command.rs` 的 `background_reminder`（门槛与刷新，`core-rs/src/bash_task.rs` 的 `qualifies_fallback_reminder`） | `core-rs/src/engine_context_reminder_tests.rs` 的 `fallback_reminder_gate`；`core-rs/src/tools_bash_tests.rs` 的 `contains_sleep_command_splits_on_separators` | 自动 |
+| FR-004 | `core-rs/src/engine/command.rs` 的 `tick_background_reminders`（纯函数 `core-rs/src/bash_task.rs` 的 `advance_reminder_clock` / `build_background_reminder_text`） | `core-rs/src/bash_task_tests.rs` 的 `background_reminder_parity`；事件序列对照表 `core-rs/fixtures/eventTypes.json` | 自动 |
 | FR-005 | `core-rs/src/permission.rs` 的 `base_check` Bash 分支；纯函数 `core-rs/src/tools/bash.rs` 的 `has_sleep_command`（共用 `gate_segments`）与 `bash_restricted`，文案 `BASH_RESTRICTED_SLEEP_MESSAGE` | `core-rs/src/tools_bash_tests.rs` 的 `restricted_gate_rejects_sleep_anywhere`；`core-rs/src/permission_tests.rs` 的 `restricted_sleep_gate_denies_in_every_agent_mode` / `restricted_gate_ignores_quoted_comment_and_heredoc_sleep` / `sed_read_commands_follow_the_existing_permission_path` / `restricted_false_lifts_the_sleep_gate_only` / `restricted_false_keeps_detach_gate` / `restricted_gate_is_not_lifted_by_detach` / `restricted_gate_wins_over_detach_gate` / `restricted_defaults_to_true`；对照表 `core-rs/fixtures/permission.json` | 自动 |
 | FR-006 | `core-rs/src/tools.rs` 的 `BASH_RESTRICTED_FIELD`；`core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 | `core-rs/src/prompt_tests.rs` 的 `system_prompt_static_text_matches_the_shared_table`；`core-rs/src/tools_parity_tests.rs` 的 `schema_parity_tests`；对照表 `core-rs/fixtures/toolSchema.json` / `systemPrompt.json` | 自动 |
 | FR-007 | `core-rs/src/tools.rs` 的 `BASH_RESTRICTED_SLEEP_MESSAGE` 末行 | `core-rs/src/permission_tests.rs` 的 `restricted_messages_name_the_escape_hatch` / `restricted_false_lifts_the_sleep_gate_only` | 自动 |

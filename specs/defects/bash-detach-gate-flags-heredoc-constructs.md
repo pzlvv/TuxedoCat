@@ -14,7 +14,7 @@ FR-001：闸门拦的是**控制操作符位**的单 `&`，而 heredoc 正文对
 
 ## 现状
 
-- 检测纯函数 `core-rs/src/tools.rs` 的 `find_detach_construct` 走两条路径：段首词
+- 检测纯函数 `core-rs/src/tools/bash.rs` 的 `find_detach_construct` 走两条路径：段首词
   （`permission::split_by_separators` + `extract_command_name`）与字符级
   `scan_background_ampersand`。两者都不认 heredoc：正文被当成普通命令行文本。
 - 实测（`cargo test` 内直接调 `find_detach_construct`）：
