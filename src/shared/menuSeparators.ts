@@ -17,8 +17,8 @@
  * 分隔线异常说明菜单定义接线错了，悄悄补删只会掩盖真实原因。
  *
  * 分隔线的两种形状：Electron 原生模板 / 菜单定义用 `type: 'separator'`；webview 的
- * antd `Dropdown` 菜单没有原生分隔线类型，分隔线是自绘 label（`InputArea.tsx` 的
- * `makeDivider`），靠 `separator: true` 标记让同一份守护认得出来。
+ * antd `Dropdown` 菜单没有原生分隔线类型，分隔线是自绘 label（`components/ToggleMenu.tsx`
+ * 的 `makeDivider`），靠 `separator: true` 标记让同一份守护认得出来。
  *
  * 口径由 `src/test/menuSeparators.test.ts` 锁定。
  */

@@ -62,6 +62,6 @@ Edit / Write 拒绝**基于过期内容**的改动：文件在本会话最后一
 | 覆盖 | 落点 |
 | --- | --- |
 | 判定矩阵四行、路径归一、非法 UTF-8 指纹、两条文案 | `core-rs/src/read_guard_tests.rs` |
-| 外部改写后 Edit / Write 被拒且磁盘不变、重读后放行、连续两次 Edit、从未读过的已存在文件、Write 新建、片段 Read、会话隔离 | `core-rs/src/tools_tests.rs` 的守卫专项组 |
-| 会话释放清理 | `core-rs/src/engine_tests.rs` 的 `drop_session_clears_the_read_guard_records_of_that_session` |
+| 外部改写后 Edit / Write 被拒且磁盘不变、重读后放行、连续两次 Edit、从未读过的已存在文件、Write 新建、片段 Read、会话隔离 | `core-rs/src/tools_write_edit_tests.rs` 的守卫专项组 |
+| 会话释放清理 | `core-rs/src/engine_session_tests.rs` 的 `drop_session_clears_the_read_guard_records_of_that_session` |
 | 端到端（Read → 外部改写 → 拒绝 → 重读 → 成功） | `e2e/electron/assistant.spec.ts`（US-74） |

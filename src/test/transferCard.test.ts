@@ -4,7 +4,7 @@
  * 卡片的信息全部来自工具入参（两端身份）与工具结果文本（统计行 + 路径明细行）：
  * 解析口径、20 条上限、失败态与重放一致性都在这里锁定。夹具
  * `core-rs/fixtures/transferResult.txt` 是生成侧的同一份格式样本（Rust 侧
- * `tools_tests.rs` 断言 `run_transfer` 产出的文本与它逐字同形），两侧共用一份口径。
+ * `tools_agent_transfer_tests.rs` 断言 `run_transfer` 产出的文本与它逐字同形），两侧共用一份口径。
  *
  * 运行方式：npm run test:unit -- transfer-card
  */

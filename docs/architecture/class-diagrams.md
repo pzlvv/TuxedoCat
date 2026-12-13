@@ -222,7 +222,7 @@ classDiagram
   direction LR
 
   class CoreEngine {
-    engine.rs
+    engine/
     会话消费循环与运行时状态
   }
   class Commands {

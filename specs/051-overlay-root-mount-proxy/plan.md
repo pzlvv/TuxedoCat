@@ -134,9 +134,9 @@ Core ──spawn──▶ 代理 A（setuid root，euid 0，真实 uid U）
 | `core-rs/src/work_view_linux.rs` | `enter()` / `enter_in_place()` / `write_id_maps()` / `finish_mount_namespace()` 全部删除；`entered()` 判据换成「ProxyClient 连接就绪」。**`probe_overlay()` 搬进代理**（Core 没有 `CAP_SYS_ADMIN`，自己挂必然失败），Core 侧改成一次 `probeOverlay` 请求或直接读 `--self-check` 结论。`mounted_at()` / `umount_all()` 同样搬进代理（Core 的 `/proc/self/mountinfo` 看不到 B 的挂载） |
 | `core-rs/src/work_view.rs` | `Capabilities` 保持四字段。`isolated_work_view` 的判据改为「代理 Client 连接就绪 + 代理报回 overlay 实测可挂」；`available()` 与 `mount_proxy: Absent` 的组合不再可达，注释与 T010 的单测同步改 |
 | `core-rs/src/tools.rs::ToolContext` | 三态不变；`view(handle)` 下的路径解析改为经代执行（`spawn` / `readFile` / `writeFile`） |
-| `core-rs/src/main.rs::dispatch_ui_request` | `workViewFilesRequested` / `workViewChangesRequested` / `workViewFileDiffRequested` 改走代执行（原先直接读挂载点） |
+| `core-rs/src/ui_request.rs::dispatch_ui_request` | `workViewFilesRequested` / `workViewChangesRequested` / `workViewFileDiffRequested` 改走代执行（原先直接读挂载点） |
 | `core-rs/src/work_view_changes.rs` | `gitShow` 类取数改走代执行 |
-| `core-rs/src/main.rs::start_conversation` | 能力不可用时拒绝把 `isolated` 写进 `meta.json`（不变） |
+| `core-rs/src/ui_event.rs::start_conversation` | 能力不可用时拒绝把 `isolated` 写进 `meta.json`（不变） |
 
 **删除面**：`work_view_linux.rs` 的 `enter_in_place` / `write_id_maps` / `finish_mount_namespace`
 全部不再需要；`mount_proxy.rs` 的 bootstrap 标记机制删除。这些是旧架构的核心，留着会与新路径
@@ -345,7 +345,7 @@ npm run test:e2e:ssh -- overlayMountProxyRemote
 | `core-rs/src/mount_proxy/exec.rs` | 新增 | 代执行（spawn / 读 / 写 / 列目录） |
 | `core-rs/src/mount_proxy/overlay.rs` | 新增 | 挂载 / 卸载请求 |
 | `core-rs/src/work_view_linux.rs` | 重写 | 删除本地 `unshare`；改为向代理请求 |
-| `core-rs/src/main.rs` | 修改 | 删除启动期 bootstrap；UI 请求改走代执行 |
+| `core-rs/src/main.rs` / `core-rs/src/frame_loop.rs` / `core-rs/src/ui_request.rs` | 修改 | 删除启动期 bootstrap；UI 请求改走代执行 |
 | `core-rs/src/tools.rs` | 修改 | 视图路径下的 IO 经代执行 |
 | `core-rs/src/work_view_changes.rs` | 修改 | 取数经代执行 |
 | `mount-proxy-rs/src/main.rs` | 重写 | 增 `--serve` 形态 |

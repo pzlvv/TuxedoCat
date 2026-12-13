@@ -595,7 +595,7 @@ fn stream_anthropic(req: &LlmRequest, emit: &mut dyn FnMut(LlmEvent)) -> Result<
     body.insert(
         "messages".to_string(),
         // tool_use 的非法 JSON 入参归一为对象：Anthropic 协议的 input 字段要求对象，
-        // 原样字符串会让整轮请求 400 并毒化此后的每一轮（见 engine.rs 的
+        // 原样字符串会让整轮请求 400 并毒化此后的每一轮（见 `engine/message.rs` 的
         // `sanitize_anthropic_messages`）。
         Value::Array(crate::engine::sanitize_anthropic_messages(req.messages)),
     );

@@ -58,11 +58,11 @@ webview 不持有任何配置默认值；事实尚未到达时，界面给出明
 | 首帧主题 | 同步注入 `window.__initialTheme` | 抛错（接线错误） | `src/webview/webviewEnv.ts` |
 | thinking 动画风格 | 同步注入 `window.__uiThinkingAnimation`；变更后随 `llmConfigSaved` / `settingsDefaults` | 抛错（接线错误） | `src/webview/thinkingAnimationStyle.ts` |
 | 会话配置（模型 / 思考强度 / 询问模式 / 联网搜索） | `conversationLoaded`、`setNewConversationDefaults`、`settingsDefaults` | 输入框禁用 + 转圈 | `src/webview/App.tsx`、`src/webview/InputArea.tsx` |
-| 新对话默认值 | `settingsDefaults` | 输入区菜单显示等待项 | `src/webview/InputArea.tsx` |
+| 新对话默认值 | `settingsDefaults` | 输入区菜单显示等待项 | `src/webview/components/ToggleMenu.tsx` |
 | 服务商配置是否完成 | `settingsDefaults.providerConfigured` | 未知：不显示「请配置服务商」 | `src/webview/App.tsx` |
-| 模型列表 | `setModels` | 模型菜单显示等待项 | `src/webview/InputArea.tsx` |
-| MCP 服务器列表 | `setMcpServers` | 菜单显示连接中 | `src/webview/InputArea.tsx` |
-| 上下文上限 | `contextLimitUpdated` | 不渲染用量进度条 | `src/webview/InputArea.tsx` |
+| 模型列表 | `setModels` | 模型菜单显示等待项 | `src/webview/components/ToggleMenu.tsx` |
+| MCP 服务器列表 | `setMcpServers` | 菜单显示连接中 | `src/webview/components/ToggleMenu.tsx` |
+| 上下文上限 | `contextLimitUpdated` | 不渲染用量进度条 | `src/webview/components/ContextProgressBar.tsx` |
 | 账户余额 | `balanceUpdate` | 不渲染余额 | `src/webview/InputArea.tsx` |
 | 对话列表 | `conversationsData` | 列表显示加载中 | `src/webview/App.tsx` |
 | 会话运行时状态 | `sessionRuntimeStates` | 流水灯按未运行渲染 | `src/webview/App.tsx` |
@@ -187,7 +187,7 @@ thinking 动画风格也走这条：它决定 thinking 指示第一次绘制用�
 | 跨层服务地址常量 | `src/shared/endpoints.ts` |
 | 会话配置状态（`undefined` 起） | `src/webview/App.tsx`、`src/webview/sessionState.ts` |
 | 等待态渲染 | `src/webview/InputArea.tsx` |
-| 面板载荷入参（全必选） | `src/webview/LLMConfigPanel.tsx`、`src/host/WebViewUI.ts` |
+| 面板载荷入参（全必选） | `src/webview/hooks/useLLMConfigPanel.ts` 的 `LLMConfigPanelProps`（渲染侧 `src/webview/LLMConfigPanel.tsx`）、`src/host/WebViewUI.ts` |
 | 同步注入（主题 / 语言 / 字号 / 能力） | `src/extension.ts`、`electron/preload.ts`、`src/webview/webviewEnv.ts`、`src/webview/i18n/index.ts`、`src/webview/fontSize.ts` |
 | 宿主侧配置派生纯函数 | `src/host/settingsRead.ts` |
 | 界面语言默认值（宿主） | `src/host/SettingsStore.ts` |

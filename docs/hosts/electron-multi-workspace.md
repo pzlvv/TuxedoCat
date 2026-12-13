@@ -263,7 +263,7 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
   - 文档视图：`git diff --numstat -M --relative --diff-filter=d HEAD -- '*.md' '*.markdown'` + 未跟踪（按全文计新增），行数徽标；
   - 全部变更：同一套取数与解析，pathspec 置空以覆盖全部类型；非 git 工作区返回
     `not-a-git-workspace` 提示而不是空列表。三态由分区底部的分段 switch 选择（单选框语义，口径见 [host-matrix 第 6 节](host-matrix.md#6-宿主固有差异有意保留)）。
-  两个变更视图的文件行首是**状态字母**（`A` 新增绿 / `M` 修改黄橙 / `R` 重命名蓝紫，占目录树类型图标同一个 14px 槽位，三段切换时行内不跳动；目录行仍是文件夹图标）：`A` / `M` 行尾带 +N / -M 徽标，`R` 行显示 `旧名 → 新名`（悬停给完整前后路径，`electron/sidebar/main.ts` 的 `renameOldName`）且不显示行数。字母取自 `diff --name-status -z -M` 的事实、与 numstat 同批取回按新路径对齐，不由行数反推——纯重命名（numstat `0 0`）因此以 `R` 行显示而不是被剔除；记录口径（非 git 工作区）没有这个事实，继续用类型图标。
+  两个变更视图的文件行首是**状态字母**（`A` 新增绿 / `M` 修改黄橙 / `R` 重命名蓝紫，占目录树类型图标同一个 14px 槽位，三段切换时行内不跳动；目录行仍是文件夹图标）：`A` / `M` 行尾带 +N / -M 徽标，`R` 行显示 `旧名 → 新名`（悬停给完整前后路径，`electron/sidebar/filesPanel.ts` 的 `renameOldName`）且不显示行数。字母取自 `diff --name-status -z -M` 的事实、与 numstat 同批取回按新路径对齐，不由行数反推——纯重命名（numstat `0 0`）因此以 `R` 行显示而不是被剔除；记录口径（非 git 工作区）没有这个事实，继续用类型图标。
   两个变更视图共用同一套失效推送（reasons 同时带 `doc` / `changes`，渲染层按当前模式各取所需），
   触发源是 git 哨兵与工具旁路两条（口径见 [US-61](../features/user-stories/desktop.md#us-61-工具改动自动刷新文件树与变更视图)）。
   数据走 Electron 私有 IPC（`sidebar:files-list` / `sidebar:files-doc-list`（带 `scope`）/
@@ -493,8 +493,8 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
 | 聊天视图工作目录 | `electron/ChatViewManager.ts` 的 `createView`（`--workspace=` 参数） |
 | 工作区代理身份 | `src/host/workspaceIdentity.ts` 的 `resolveMachineName` / `workspaceAgentId`；`src/host/ui/webviewMessageHandler.ts` 的 `handleRequestWorkspaces` |
 | 跨工作区派发 | `src/host/WebViewUI.ts` 的 `requestCrossWorkspaceAgent`（`CoreRequest.crossWorkspaceAgentRequested`）；`src/host/crossWorkspaceRouting.ts` 的 `resolveCrossWorkspaceTarget` |
-| 跨工作区子代理会话 | `core-rs/src/engine.rs` 的 `start_remote_sub_agent` / `spawn_remote_agent`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata`（creator 归属，specs/025 FR-001 / FR-002） |
+| 跨工作区子代理会话 | `core-rs/src/engine/subagent.rs` 的 `start_remote_sub_agent` / `spawn_remote_agent`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata`（creator 归属，specs/025 FR-001 / FR-002） |
 | 跨工作区跳转 | `src/webview/App.tsx` 的「返回发起方」（按 `creator` 寻址）；`src/webview/tools/Agent.tsx` 的工具卡片跳转 |
 | 工具工作目录 | `src/shared/tools/Tool.ts` 的 `ToolUseContext.cwd`（Core 侧工具执行以它为基准展开相对路径） |
-| 引擎 cwd | Core 进程内的会话引擎（`core-rs/src/engine.rs`，随会话工作目录派生） |
+| 引擎 cwd | Core 进程内的会话引擎（`core-rs/src/engine/session.rs`，随会话工作目录派生） |
 | 浮窗模式 | `electron/main.ts` 的 `applyWindowMode` / `canToggleWindowMode` / `workspaceDisplayName` |

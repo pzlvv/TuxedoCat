@@ -19,7 +19,7 @@ model 为空串、provider 为 `None`，store 里 `session.model` 被写成 `Som
 
 ## 现状
 
-- `core-rs/src/engine.rs`：`sessionConfigChanged` 的 model 键发
+- `core-rs/src/engine/session.rs`：`sessionConfigChanged` 的 model 键发
   `json!({ "key": "model", "ref": { "model": …, "provider": … } })`。
 - `tui-rs/src/host.rs`：`"model" =>` 分支 `change.get("value")` → `Null` →
   `Action::SetModel { model: "", provider: None }`。

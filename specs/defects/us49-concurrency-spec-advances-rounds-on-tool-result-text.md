@@ -15,7 +15,7 @@ status: 已修
   与 `const queued = context.split('Agent [Master] queued').length - 1;`，按 `created` / `queued`
   决定该发第 1 批（任务 1–4）、任务 5、任务 6 还是收尾。两者都是**工具结果文案**，
   要经过「工具结果回投父会话 → 父会话下一轮请求到达 mock」这条链路才进上下文。
-- 回投与下一轮驱动之间是竞态：`core-rs/src/engine.rs` 里工具结果回投是独立的
+- 回投与下一轮驱动之间是竞态：`core-rs/src/engine/query_loop.rs` 里工具结果回投是独立的
   `message` 事件，而下一轮驱动由工具批结束触发，两者相对顺序在单核 runner 上不固定。
 - 失败断言：`expect(ordered.slice(4).map(taskOf)).toEqual([5, 6])`，实际收到 `[6, 5]`
   （`e2e/electron/subagentConcurrency.spec.ts` 的 `ordered` 按 `startedAt` 排序）。

@@ -9,7 +9,7 @@
 //!
 //! 鉴权与余额查询同一口径：Key 取配置快照里 baseURL host 为 `api.deepseek.com`
 //! 的 provider（`balance.rs::deepseek_provider_api_key`），与 active provider 无关。
-//! 工具是否下发由引擎按会话的联网搜索生效值过滤（`engine.rs`）。
+//! 工具是否下发由引擎按会话的联网搜索生效值过滤（`engine/query_loop.rs`）。
 //!
 //! 错误口径（不自动重试；错误文本附提示，由模型决定是否再次调用）：
 //! - 未配置 DeepSeek 服务商 / 参数非法：直接工具错误，不发请求；

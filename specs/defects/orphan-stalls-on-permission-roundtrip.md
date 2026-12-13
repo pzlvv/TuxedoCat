@@ -14,7 +14,7 @@ daemon 重放缓存的请求帧、宿主自动应答后，会话才继续往下�
 
 ## 现状
 
-- `resolve_permission`（`core-rs/src/engine.rs`）无论本地策略算出 allow / deny / ask，
+- `resolve_permission`（`core-rs/src/engine/permission.rs`）无论本地策略算出 allow / deny / ask，
   都先发 `CoreRequest.toolPermissionRequested` 并经 `plain_request`
   → `await_response`（上限 1 小时）**阻塞等待宿主回包**，
   以回包的 behavior 决定执行 / 拒绝 / 弹框；工具批的每个工具都在执行前过这道闸。
@@ -32,7 +32,7 @@ daemon 重放缓存的请求帧、宿主自动应答后，会话才继续往下�
   `src/host/WebViewUI.ts` 的 CoreRequest 映射表）→ 循环恢复。与用户观察一致：
   「过程中没有用户请求，后台没有进展，重连后才继续往下走」。
 - 同一阻塞模式还在 unknown tool 卡片与执行报错卡片的上架路径复用
-  （`core-rs/src/engine.rs` 里 `request_tool_permission` 的两个调用点，`let _ =` 只丢弃
+  （`core-rs/src/engine/permission.rs` 里 `request_tool_permission` 的两个调用点，`let _ =` 只丢弃
   返回值，阻塞等待照旧发生）。
 - 与 as-built 的冲突：specs/031（已收敛归档）FR-003「该工作区的 Core 继续运行：会话执行、
   后台 Bash 任务照常」、FR-005 只允许「用户请求（权限确认 / AskUserQuestion）无人应答时
@@ -73,7 +73,7 @@ daemon 重放缓存的请求帧、宿主自动应答后，会话才继续往下�
   FakeLlm 首轮回 tool_use（Bash `echo`，auto 模式本地策略 allow），应答器对
   `toolPermissionRequested` 不应答（其余照答），断言 `toolResult` success、第二轮到达、
   `queryEnd`、且 `toolPermissionRequested` 仍被发出（落点：
-  `core-rs/src/engine_tests.rs` `allowed_tool_executes_without_permission_response`）
+  `core-rs/src/engine_turn_tests.rs` `allowed_tool_executes_without_permission_response`）
 - **RT-2**：CoreRequest waiting 登记表在真实 Core 二进制上对照——`userChoice` 在途窗口内
   waiting=true 快照 ≥ 1，且 userChoice 到达前全程无 waiting=true（waiting 的唯一来源是
   userChoice；发后不等后 `tool-card-roundtrip-marks-waiting` 的「卡片上架不标 waiting」

@@ -12,11 +12,11 @@ status: 已修
 
 ## 现状
 
-- 校验失败分支（`core-rs/src/engine.rs`，`validation_message` 命中后的 `let _ =
-  core.waiting_request(...)`）与未知工具分支（`core-rs/src/engine.rs`，`!is_known_tool`
+- 校验失败分支（`core-rs/src/engine/query_loop.rs`，`validation_message` 命中后的 `let _ =
+  core.waiting_request(...)`）与未知工具分支（`core-rs/src/engine/consumer.rs`，`!is_known_tool`
   后的同一调用）都经 `waiting_request` 发 `toolPermissionRequested`。
 - `waiting_request` 的语义就是「真的在等用户」：入队前把 `SessionState.waiting` 置
-  `true` 并 `emit_runtime()`，应答后置回 `false` 再 `emit_runtime()`（`core-rs/src/engine.rs`
+  `true` 并 `emit_runtime()`，应答后置回 `false` 再 `emit_runtime()`（`core-rs/src/engine/runtime.rs`
   的 `waiting_request`）。
 - 与规格冲突：[docs/core/session-runtime.md 第 1 节](../../docs/core/session-runtime.md#1-来源与调用点) 规定 `waiting` 只表示真的在等用户，
   `CoreRequest.toolPermissionRequested` 的往返**不算**（宿主拿到 `permResult` 就返回，
@@ -61,14 +61,14 @@ status: 已修
 
 - **RT-1**：结构非法的 AskUserQuestion（`choices` 项带多余字段）→ `toolResult` 为
   `InputValidationError:` 开头、不发 `toolCall`、`toolPermissionRequested` 一次、
-  `userChoice` 零次、`waiting` 快照零条（落点：`core-rs/src/engine_tests.rs`
+  `userChoice` 零次、`waiting` 快照零条（落点：`core-rs/src/engine_command_tests.rs`
   `invalid_ask_user_question_schema_never_marks_the_session_waiting`）。
 - **RT-2**：语义非法的 AskUserQuestion（`question` 纯空白）→
   `InputValidationError: Question cannot be empty`、`userChoice` 零次、`waiting` 快照零条
-  （落点：`core-rs/src/engine_tests.rs`
+  （落点：`core-rs/src/engine_command_tests.rs`
   `blank_ask_user_question_never_marks_the_session_waiting`）。
 - **RT-3**：未知工具（模型幻觉出的名字）→ `Error: Tool "Nope" not found`、`userChoice`
-  零次、`waiting` 快照零条（落点：`core-rs/src/engine_tests.rs`
+  零次、`waiting` 快照零条（落点：`core-rs/src/engine_command_tests.rs`
   `unknown_tool_never_marks_the_session_waiting`）。
 
 ## 验证记录

@@ -14,7 +14,7 @@ status: 已修
 
 ## 现状
 
-`ensure_work_view`（`core-rs/src/engine.rs`）的「检查 — 登记 — 挂载」三步没有互斥：
+`ensure_work_view`（`core-rs/src/engine/work_view.rs`）的「检查 — 登记 — 挂载」三步没有互斥：
 
 ```text
 WorkViewHandle::of(session)   → None（都还没挂）

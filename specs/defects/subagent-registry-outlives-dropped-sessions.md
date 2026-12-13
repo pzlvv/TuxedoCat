@@ -13,7 +13,7 @@ status: 已修
 
 - `AGENTS` 条目的生产写入点只有 `register`（`create_sub_agent` 路径）；`unregister`
   挂着 `#[cfg_attr(not(test), allow(dead_code))]`，没有任何生产调用方。
-- `Core::drop_session`（`core-rs/src/engine.rs`）清理 `SessionState`、待压缩注册表、
+- `Core::drop_session`（`core-rs/src/engine/session.rs`）清理 `SessionState`、待压缩注册表、
   会话 todos 与 MCP 引用，唯独不注销该会话自身的子代理条目。会话经
   `on_conversation_closed`（关闭）或 `on_conversation_deleted`（删除，整个闭包逐个
   drop）终结后，条目永久残留。

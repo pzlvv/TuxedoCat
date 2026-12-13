@@ -21,7 +21,7 @@ core 只为这些 `tool_use` 补了 `toolResult`，从未发过 `toolPermissionR
 
 ## 现状
 
-- `core-rs/src/engine.rs` 的「流式期间被中止」分支（`cancelled || tool_uses.is_empty()`
+- `core-rs/src/engine/query_loop.rs` 的「流式期间被中止」分支（`cancelled || tool_uses.is_empty()`
   内的 `if cancelled`）对每个 `tool_use` 只做两件事：`emit toolResult` + 补
   `tool_result` block 落盘。没有 `request_tool_permission`。
 - 正常执行路径（`run_query_loop` 的工具循环）在执行前一律先发
@@ -64,7 +64,7 @@ core 只为这些 `tool_use` 补了 `toolResult`，从未发过 `toolPermissionR
 - **RT-1**：Rust——流式期间中止后，`toolPermissionRequested` 恰好一条、`toolUseId` /
   `toolName` / 展开后的 `displayArgs.command` 对得上、`permResult.behavior == allow`，
   且该请求帧**先于** `toolResult` 帧；原有落盘 / once 通知 / 不执行断言全部保持
-  （落点：`core-rs/src/engine_tests.rs` 的
+  （落点：`core-rs/src/engine_tool_result_tests.rs` 的
   `abort_with_pending_tool_uses_backfills_tool_results_and_reports_interruption`）。
 
 ## 验证记录

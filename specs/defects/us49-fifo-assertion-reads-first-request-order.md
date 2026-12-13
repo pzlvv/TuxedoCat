@@ -30,9 +30,9 @@ mock 的时刻」当成「槽位授予顺序」**，这两层之间有一个没�
      `std::thread::spawn` 出来的线程里执行（`core-rs/src/subagent.rs`）；
   2. `on_grant` 调 `Core::create_sub_agent`，其中要做「建 meta.json / 写 context /
      `register` / `emit_runtime` / `conversationListChanged`」多次落盘与 emit
-     （`core-rs/src/engine.rs`）；
+     （`core-rs/src/engine/subagent.rs`）；
   3. `create_sub_agent` 末尾再 `std::thread::spawn(run_sub_agent)`，真正发首请求的
-     线程到这里才被创建（`core-rs/src/engine.rs`）；
+     线程到这里才被创建（`core-rs/src/engine/subagent.rs`）；
   4. 首请求还要过 `run_consumer_with_ui` → `build_system_prompt`（首次会并发探测
      26 个命令 / 读 `AGENTS.md` / 探测 git，`core-rs/src/prompt.rs` 的
      `available_commands` / `GIT_CACHE` 带进程级缓存）→ `llm::stream` 才落到 mock。
@@ -100,7 +100,7 @@ mock 的时刻」当成「槽位授予顺序」**，这两层之间有一个没�
 | 缺陷现象（CI） | CI run `45089008241` / `45082033033` 的 `e2e-electron` 车道 | 红 | `expect(ordered.slice(4).map(taskOf)).toEqual([5, 6])` 读到 `[6, 5]`；同 run 122 passed / 1 failed |
 | 缺陷现象（本机） | `npx playwright test -c e2e/playwright.config.ts --project=electron-app subagentConcurrency` | 绿 | 多核本机连续跑全绿；缺陷是概率性的，本机不作为反证 |
 | 分层证据（只读代码） | 读 `core-rs/src/subagent.rs` 的 `enter_slot_queue` / `hand_off_reservation` / `wait_for_grant` | 绿 | 槽位入队与预留转移在同一把 `SLOTS` 锁内，FIFO 只保证到「预留」为止 |
-| 分层证据（只读代码） | 读 `core-rs/src/engine.rs` 的 `spawn_sub_agent_queued` / `create_sub_agent` | 绿 | 预留后经「后台线程 → 建 meta / 写 context / register / emit → 再 spawn 驱动线程」才发首请求，每段都无顺序依赖 |
+| 分层证据（只读代码） | 读 `core-rs/src/engine/subagent.rs` 的 `spawn_sub_agent_queued` / `create_sub_agent` | 绿 | 预留后经「后台线程 → 建 meta / 写 context / register / emit → 再 spawn 驱动线程」才发首请求，每段都无顺序依赖 |
 | 分层证据（只读代码） | 读 `core-rs/src/prompt.rs` 的 `available_commands` / `GIT_CACHE` | 绿 | 首个请求前的提示词组装带进程级缓存，命中与否决定该子代理的首请求快慢 |
 | 分层证据（诊断实测） | 临时诊断用例打印「槽位创建顺序」与「首请求顺序」 | 部分验证 | 同一次运行里槽位创建顺序为 `4 → 2 → 3 → 1`、`3 → 4 → 2 → 1` 等任意序，排队两条恒为 `5 → 6`；诊断用例用后即删，未入库 |
 | 回归用例（修复前，RT-1） | `npx playwright test -c e2e/playwright.config.ts --project=electron-app subagentConcurrency` | 部分验证 | 修改判据前本机多核跑绿（缺陷概率性，本机不复现）；红的证据取 CI run `45089008241` / `45082033033` |

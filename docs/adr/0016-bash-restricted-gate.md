@@ -34,7 +34,7 @@ Bash 新增布尔参数 `restricted`，**缺省 `true`**：
   用英文，且不提前点明它限制哪两类写法——判据细节只在失败文案里给（与
   [ADR-0014](0014-bash-detach-escape-hatch.md) 的 detach 口径一致）。
 
-默认值只在 `core-rs/src/tools.rs` 的 `bash_restricted` 一处定义
+默认值只在 `core-rs/src/tools/bash.rs` 的 `bash_restricted` 一处定义
 （[principles.md 第 9 节](../architecture/principles.md#9-同一字段的默认值只有一处)）。
 
 ## 替代方案（被否决）与后果（Consequences）

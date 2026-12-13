@@ -465,7 +465,7 @@ CoreEvent.notice { sessionId, key, params, level }
 | Core 侧快照入口 | `core-rs/src/settings.rs`（`apply_settings_snapshot` / `settings_snapshot` / `mcp_server_definitions`） |
 | Core 数据目录与项目清单 | `core-rs/src/config.rs`、`core-rs/src/history.rs` |
 | 会话工作目录登记与预热 | `core-rs/src/config.rs`（`set_session_workspace`）与 Core 进程内的环境事实缓存 |
-| 用户选择等待状态 | `src/host/ui/userChoice.ts`（上报）、Core 的会话运行时状态（`core-rs/src/engine.rs`，落地与读取） |
+| 用户选择等待状态 | `src/host/ui/userChoice.ts`（上报）、Core 的会话运行时状态（`core-rs/src/engine/state.rs` 与 `core-rs/src/engine/runtime.rs`，落地与读取） |
 | i18n | `src/host/i18n.ts` |
 | 瞬时通知渲染 | `src/host/WebViewUI.ts` |
 | 启动接线 | `src/host/bootstrapCore.ts` |

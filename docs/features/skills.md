@@ -200,7 +200,7 @@ realpath 去重日志形如 `deduped '<name>' (<路径> from <来源> is the sam
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/skills.rs`（两个布尔与名单过滤）、`core-rs/src/tools.rs`（`validate_input`）、`core-rs/src/commands.rs`（`dispatch`）、`core-rs/src/main.rs`（`skills_payload`） | `skills_tests.rs`、`tools_tests.rs`、`commands_tests.rs`、`main_tests.rs` | 自动 |
+| FR-001 | `core-rs/src/skills.rs`（两个布尔与名单过滤）、`core-rs/src/tools.rs`（`validate_input`）、`core-rs/src/commands.rs`（`dispatch`）、`core-rs/src/ui_request.rs`（`skills_payload`） | `skills_tests.rs`、`tools_skill_tests.rs`、`commands_tests.rs`、`main_tests.rs` | 自动 |
 | FR-002 | `core-rs/src/skills.rs` 的 `skill_roots` | `skills_tests.rs`（`agents_project_root_is_discovered` / `agents_user_root_is_discovered` / `claude_skills_root_is_ignored`） | 自动 |
 | FR-003 | `core-rs/src/skills.rs` 的 `arbitrate` / `dedupe_by_file_identity` / rank 常量 | `skills_tests.rs`（`arbitrate_reports_both_paths` / `same_file_via_multiple_roots_dedupes_without_warning` / `project_skill_shadows_bundled` 等） | 自动 |
 | FR-004 | `.agents/skills/**`、`.gitignore`、`AGENTS.md` 第 5 节 | 无自动覆盖 + 仓库内容与本地环境约定，靠 `git ls-files` 与手工核对 | 无自动覆盖 + 属于仓库布局 |

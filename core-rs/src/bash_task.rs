@@ -128,7 +128,7 @@ pub fn generate_auto_task_id() -> String {
 
 // ==================== 引擎钩子 ====================
 
-/// 引擎侧钩子（由 `engine.rs` 注入 `ToolContext`）。
+/// 引擎侧钩子（由 `engine/background.rs` 注入 `ToolContext`）。
 ///
 /// 单测 / 无引擎场景不注入：后台任务照常跑，只是完成通知与 `background` 事实不同步。
 #[derive(Clone)]

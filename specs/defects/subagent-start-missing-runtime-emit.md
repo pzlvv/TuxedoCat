@@ -11,7 +11,7 @@ status: 已修
 
 ## 现状
 
-- `core-rs/src/engine.rs` 的 `run_sub_agent` 在起跑时先发 `queryBegin`，再给首条任务消息
+- `core-rs/src/engine/subagent.rs` 的 `run_sub_agent` 在起跑时先发 `queryBegin`，再给首条任务消息
   入队并置 `running = true`（Reminder 重入同样置位），但**没有调用 `emit_runtime()`**。
 - 同一文件的 `create_sub_agent` 先 `self.session(&sub_session_id)` 登记子会话，随后
   `emit_runtime()`，**然后**才 `thread::spawn(run_sub_agent)`。因此消费者拿到的最后一份快照
@@ -26,11 +26,11 @@ status: 已修
   「对话树流水灯不在这里刷新：它只读 core 推送的 `sessionRuntimeStates`」，
   `queryBegin` / `queryEnd` 不驱动灯。
 - 打开子会话会补一次快照：`src/host/ui/webviewMessageHandler.ts` 的 `loadConversation`
-  发 `conversationOpened`，`core-rs/src/engine.rs` 的 `on_conversation_opened` 无条件
+  发 `conversationOpened`，`core-rs/src/engine/session.rs` 的 `on_conversation_opened` 无条件
   `emit_runtime()`——这就是「打开后才亮」的直接原因。
 - spin 与普通子代理走同一条路径：`core-rs/src/spin_host.rs` 的 `CoreSpinHost::run_sub_agent`
   调 `submit_tool_use("Agent")`，最终进 `create_sub_agent` → `run_sub_agent`。spin 更明显是因为
-  `/spin` 在父会话消费循环里同步执行（`core-rs/src/engine.rs` 的 `resolve_pending_command`
+  `/spin` 在父会话消费循环里同步执行（`core-rs/src/engine/command.rs` 的 `resolve_pending_command`
   调 `spin_host::run_spin_command`），整个 spin 期间父会话没有轮次收尾的 `emit_runtime()`；
   普通对话里父轮次收尾的那次全量快照会把子会话的 `queryRunning` 一起刷新，所以通常只是晚几秒。
 - 与规格冲突：[docs/core/session-runtime.md 第 1 节](../../docs/core/session-runtime.md#1-来源与调用点)
@@ -40,7 +40,7 @@ status: 已修
 - 复现路径：准备一个 `ready` 的 `spin.json`，执行 `/spin`；在某个节点的子代理运行期间观察对话树，
   该子会话行没有流水灯；点击该子会话打开它，流水灯出现。普通长任务子代理在该窗口内若没有
   其它 `emit_runtime()`（例如父轮次已结束、其它会话空闲）同样复现。
-- 现有用例覆盖不到：`core-rs/src/engine_tests.rs` 的
+- 现有用例覆盖不到：`core-rs/src/engine_session_tests.rs` 的
   `emit_runtime_reports_root_facts_and_busy_subagents` 是手动改 `running` 后再调
   `emit_runtime()`，没有断言「子代理起跑本身会推快照」。
 
@@ -71,7 +71,7 @@ status: 已修
 
 - **RT-1**：子代理首次出现在 `sessionRuntimeChanged` 中时就是 `queryRunning: true`
   （创建即 running，不允许 idle 中间态），父会话 `subAgentRunning: true` 且 `idle: false`。
-  （落点：`core-rs/src/engine_tests.rs::sub_agent_start_emits_running_runtime_snapshot`）
+  （落点：`core-rs/src/engine_session_tests.rs::sub_agent_start_emits_running_runtime_snapshot`）
 
 ## 验证记录
 

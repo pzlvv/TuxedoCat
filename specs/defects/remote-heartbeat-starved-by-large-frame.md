@@ -5,7 +5,7 @@ status: 已修
 # 缺陷：心跳与业务帧共用一条控制通道，大帧传输期间 Host 侧沉默判定误杀活链路
 
 远程工作区打开大对话时，`conversationLoadRequested` 的应答是**整段会话历史一帧**
-（`core-rs/src/main.rs` 的 `conversation_load_payload` 全量返回会话内容）。8MB 的会话
+（`core-rs/src/ui_request.rs` 的 `conversation_load_payload` 全量返回会话内容）。8MB 的会话
 JSON 在 3Mbps 链路上要传 20s 以上，而 Host 侧的沉默看门狗只看「有没有入站帧」，
 且心跳 `ping` / `pong` 与业务帧**共用同一条 daemon 控制通道**——daemon 的出站写线程
 严格按帧顺序写，大帧没写完之前 `pong` 排在它后面（`core-rs/src/remote.rs` 的

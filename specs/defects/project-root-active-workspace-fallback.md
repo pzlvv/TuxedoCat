@@ -15,7 +15,7 @@ Core 的项目根解析在生产链路上按会话登记（`set_session_workspac
 
 - `core-rs/src/config.rs` 的 `project_root(session_id)`：会话未登记时读取
   进程级活动工作目录全局值，非空即返回，两者皆无才返回 `Err`。
-- `core-rs/src/main.rs` 的 `dispatch_ui_event` 仍保留 `workspaceChanged` 分支，把
+- `core-rs/src/ui_event.rs` 的 `dispatch_ui_event` 仍保留 `workspaceChanged` 分支，把
   `workspacePath` 写入进程级活动工作目录全局值；`core-rs/src/engine.rs` 的
   `on_workspace_changed` 是该写入的唯一入口。该事件不在 `UiEvent` 词汇表里
   （`src/shared/AssistantEventBus.ts`），main.rs 的注释也写明这是遗留事件。

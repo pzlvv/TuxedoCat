@@ -18,19 +18,20 @@ AC-31 在「等工具结果回投」上 45 秒超时、`Received string: ""`（r
 ## 现状
 
 `WebviewMessageHandler.handleSubmitMessage`（`src/host/ui/webviewMessageHandler.ts`）先
-`ensureSessionWorkspace`，再 `await this.mountProxyVerdict(...)`，然后按
+`ensureSessionWorkspace`，再 `await this.mountProxyDeploy.verdict(...)`，然后按
 `send` / `needsDeploy` / `reject` 三态回执。这条 await 链上有两处会抛：
 
-1. **能力查询失败**：`mountProxyVerdict` 里 `requestStorageCapabilities({ sessionId })`
+1. **能力查询失败**：`MountProxyDeploy.verdict`（`src/host/ui/mountProxyDeploy.ts`）里
+   `requestStorageCapabilities({ sessionId })`
    直接向上抛。路由不到该会话的 Connection（`Client.connectionForRequest` 回 `null` →
    `No Connection can serve request(storageCapabilitiesRequested).`）、Connection 已关闭、
    或 Core 侧应答出错，都走这条。
-2. **部署目标解析失败**：`blockMessageForMountProxyAsync` 里
+2. **部署目标解析失败**：`MountProxyDeploy.blockSubmit` 里
    `this.host.resolveMountProxyTarget(sessionId)` 回 `null` 时主动 `throw`（宿主解析不出
    部署目标）。
 
 部署通道上还有两条同形态的入口，它们重查能力同样没有收尾：`applyDeployOutcome` 的
-`installed` 分支与手动命令轮询 `handleMountProxyManualCommand` 的 `poll`，都在
+`installed` 分支与手动命令轮询 `MountProxyDeploy.showManualCommand` 的 `poll`，都在
 `requestStorageCapabilities` 之后只做 `gate.fail(...)`——闸门进了失败态，被拦的提交却
 既没拿到受理也没拿到拒绝。
 

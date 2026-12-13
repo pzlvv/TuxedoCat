@@ -10,7 +10,7 @@ status: 已修
 
 ## 现状
 
-- `Core::on_session_config_changed`（`core-rs/src/engine.rs`）是会话级配置的唯一写入口：
+- `Core::on_session_config_changed`（`core-rs/src/engine/session.rs`）是会话级配置的唯一写入口：
   先写 `SessionState`，再 `persist_context` → `history::update_context` 落 `meta.json`
   的 `context.*`。
 - 但 `history::update_context` 开头有硬闸门（`core-rs/src/history.rs`）：
@@ -51,7 +51,7 @@ status: 已修
 
 - **RT-1**：新建会话（无 meta.json）后切 `webSearch: false`，meta.json 兜底建档且
   `context.webSearch === false`；随后 `ensure_loaded`（模拟重启后重开）恢复出
-  `state.web_search === Some(false)`（落点：`core-rs/src/engine_tests.rs`
+  `state.web_search === Some(false)`（落点：`core-rs/src/engine_request_tests.rs`
   `session_config_persists_before_first_message_and_restores`）。
 - **RT-2**：同场景切 `agentMode` / `thinkingMode`，两字段各自落盘并可恢复；
   且兜底建档的会话不出现在 `load_conversation_list` 里（messageCount 0 被过滤）

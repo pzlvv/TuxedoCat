@@ -9,7 +9,7 @@ import { createChecker, runTests } from './helpers/harness';
  *
  * 覆盖点（specs/030 FR-001 / FR-003，US-61）：
  * - `parseToolMutation`：Edit / Write + success 的三类首行前缀（`Created` / `Updated` /
- *   `Edited file:`，契约由 `core-rs/src/tools_tests.rs` 锁定），create 与 modify 的
+ *   `Edited file:`，契约由 `core-rs/src/tools_write_edit_tests.rs` 锁定），create 与 modify 的
  *   判别（create 才连树刷新）；失败结果与非工具输出返回 null；
  * - `resolveToolWorkspace`：相对路径按会话根展开、绝对路径包含判定、
  *   本地根大小写不敏感 / 远端根敏感、集合外与无会话根的相对路径返回 null。

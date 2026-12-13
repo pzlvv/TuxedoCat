@@ -14,7 +14,7 @@ status: 已修
 
 ## 现状
 
-- `core-rs/src/engine.rs` 的 `abort_foreground` 只置 `cancel` 与清 `pause_loop`；子代理
+- `core-rs/src/engine/abort.rs` 的 `abort_foreground` 只置 `cancel` 与清 `pause_loop`；子代理
   驱动 `run_sub_agent` 在循环顶看到 `cancel` 后 `break`，然后清队、发 `queryEnd`、
   释放槽位（`engine.rs` 的 `run_sub_agent` 收尾段）。全程没有任何「投递回创建者」的动作。
 - `abort_session_scope` 对本地子代理递归调用自身，对跨工作区子代理只发
@@ -69,24 +69,24 @@ status: 已修
 
 - **RT-1**：本地子代理在子会话视图被 abort（创建者忙碌）→ 创建者的自动消息队列新增一条
   `origin='agent'`、`from_session_id` 为子代理 id、文案含「canceled」的消息；重复 abort 不
-  重复投递。（落点：`core-rs/src/engine_tests.rs` 的
+  重复投递。（落点：`core-rs/src/engine_cancel_choice_tests.rs` 的
   `aborted_sub_agent_reports_cancel_notice_to_its_creator`）
 - **RT-2**：创建者黄灯态 abort 整棵树（创建者 + 运行中的本地子代理）→ 取消回报落进创建者
   上下文与消息流（`origin=agent`、非 `silent`）、上报 UI，但创建者 `cancel` 仍置位、
   `running` 仍为假、自动消息队列为空——不复活刚被中止的会话。（落点：
-  `core-rs/src/engine_tests.rs` 的
+  `core-rs/src/engine_cancel_choice_tests.rs` 的
   `whole_tree_abort_reports_cancel_without_resurrecting_the_creator`）
 - **RT-3**：目标工作区的跨工作区子代理被 abort（creator 为 agent 形态且 `workspaceId` 有值）
   → 发 `crossWorkspaceAgentReplyRequested`，`sessionId` 为发起方会话、
   `fromSessionId` 为子代理 id、`content` 含「canceled」。（落点：
-  `core-rs/src/engine_tests.rs` 的
+  `core-rs/src/engine_cancel_choice_tests.rs` 的
   `aborted_cross_workspace_sub_agent_reports_cancel_to_the_origin_workspace`）
 - **RT-4**：发起方刚被中止时收到另一工作区的取消回报（`agentReplyReceived` →
   `on_agent_reply_received`）→ 回报落进发起方上下文与消息流，但 `cancel` 保持置位、
-  `running` 为假、自动消息队列为空。（落点：`core-rs/src/engine_tests.rs` 的
+  `running` 为假、自动消息队列为空。（落点：`core-rs/src/engine_cancel_choice_tests.rs` 的
   `cancel_notice_from_another_workspace_does_not_restart_an_aborted_creator`）
 - **RT-5**：已调用过 `Reply` / 驱动已收尾的子代理被 abort 时不回报取消（创建者既无排队
-  自动消息也无取消消息）。（落点：`core-rs/src/engine_tests.rs` 的
+  自动消息也无取消消息）。（落点：`core-rs/src/engine_cancel_choice_tests.rs` 的
   `finished_sub_agent_does_not_report_cancel`）
 
 ## 验证记录

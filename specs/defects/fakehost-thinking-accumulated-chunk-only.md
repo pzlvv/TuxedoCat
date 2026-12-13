@@ -7,7 +7,7 @@ status: 已修
 e2e 假宿主（`e2e/helpers/fakeHost.ts`）播放 thinking 流时，每条 `streamMessage` 的
 `accumulated` 字段填的是**当前块**而不是累计全文。wire 契约（`src/host/webviewMessages.ts`
 的 `streamMessage` 载荷注释「当前累积的完整文本」）与 core 的真实实现
-（`core-rs/src/engine.rs` thinking delta 事件 `accumulated: streamed_thinking`）都要求累计全文；
+（`core-rs/src/engine/query_loop.rs` thinking delta 事件 `accumulated: streamed_thinking`）都要求累计全文；
 webview 的流式处理（`src/webview/hooks/handlers/streamHandlers.ts`）按契约把
 `msg.accumulated` 直接当消息全文写入。两边对不上时，thinking 的最终内容取决于
 「rAF 冲刷最后一块」与「streamEnd 到达」的竞争：冲刷先到则内容落到
@@ -37,7 +37,7 @@ webview 的流式处理（`src/webview/hooks/handlers/streamHandlers.ts`）按�
 
 - thinking 流的每条 `streamMessage.accumulated` = 从流开始到该条的累计全文，
   与 assistant 分支、`src/host/webviewMessages.ts` 的载荷注释、
-  `core-rs/src/engine.rs` 的真实 delta 事件三方一致。
+  `core-rs/src/engine/query_loop.rs` 的真实 delta 事件三方一致。
 - 修复后 webview 收到的 thinking 最终内容与 rAF / streamEnd 到达顺序无关，恒为全文；
   US-4 限高滚动用例在任意负载下确定通过（全文 8400 字远超 345px 限高）。
 

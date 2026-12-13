@@ -238,7 +238,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
 
     if (cfg.thinking) {
       // streamMessage 的 accumulated 契约是「当前累积的完整文本」（src/host/webviewMessages.ts
-      // 载荷注释；core-rs/src/engine.rs 的 thinking delta 事件同口径）：webview 把它当
+      // 载荷注释；core-rs/src/engine/query_loop.rs 的 thinking delta 事件同口径）：webview 把它当
       // 消息全文写入，发成块级值会让 thinking 内容缩成最后一个块——与 rAF / streamEnd
       // 的到达顺序竞态（specs/defects/fakehost-thinking-accumulated-chunk-only）。
       // 注意：本函数体整体是模板字符串（第 29 行起），注释里不能再用反引号。
@@ -267,7 +267,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     });
     // 不补发 assistant 的 addMessage：as-built 契约里 core 的 message 事件只发
     // 用户消息回执 / system / 失败回显（docs/architecture/events.md 第 2.1 节事件表
-    // 的触发点列；engine.rs 流式收尾后不再发 message），webview 因此对 assistant
+    // 的触发点列；engine/query_loop.rs 流式收尾后不再发 message），webview 因此对 assistant
     // 的 addMessage 没有去重逻辑——这里多发一条会把同一段回复渲染成两份。
 
     active.delete(sessionId);

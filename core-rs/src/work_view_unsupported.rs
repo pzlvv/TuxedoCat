@@ -118,7 +118,7 @@ pub fn publish(
 
 /// 非 Linux 上永远取不到句柄（`WorkViewHandle::of` 恒 `None`），列目录必然失败。
 ///
-/// 保留这个签名是为了让两个平台实现同一组符号，`main.rs` 的请求分支不必到处 `cfg`。
+/// 保留这个签名是为了让两个平台实现同一组符号，`ui_request.rs` 的请求分支不必到处 `cfg`。
 pub fn list_view_dir(_owner: &str, _dir: &str) -> Result<Vec<serde_json::Value>, String> {
     Err("Overlay 对话只在 Linux Core 上可用".to_string())
 }
@@ -135,7 +135,7 @@ pub fn file_diff(_owner: &str, _path: &str) -> Result<super::FileDiffOutcome, St
 
 /// 视图文件 IO（specs/056 FR-002 / FR-003）：非 Linux 上没有 Overlay 对话，恒失败。
 ///
-/// 保留这一组签名是为了让两个平台编译出同一组符号，`main.rs` 的请求分支不必到处 `cfg`。
+/// 保留这一组签名是为了让两个平台编译出同一组符号，`ui_request.rs` 的请求分支不必到处 `cfg`。
 pub fn view_stat(_owner: &str, _relative: &str) -> Result<super::ViewPathFacts, String> {
     Err("Overlay 对话只在 Linux Core 上可用".to_string())
 }

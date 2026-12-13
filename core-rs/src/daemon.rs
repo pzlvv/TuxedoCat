@@ -129,7 +129,7 @@ pub const OUTBOX_WARN_THRESHOLD: usize = 10_000;
 /// 最新快照恒在 `OrphanEntry::runtime_line` 单独保留，认领时补放。
 const REPLAY_BUFFER_LIMIT: usize = 200;
 
-/// 挂起请求的重放时效，对齐 Core 侧等待应答上限（`engine.rs` 的 3_600s）：
+/// 挂起请求的重放时效，对齐 Core 侧等待应答上限（`engine/permission.rs` 的 3_600s）：
 /// 超时的请求 Core 已不再等待，认领时不再重放（spec「边界与错误路径」）。
 const PENDING_REQUEST_TTL: Duration = Duration::from_secs(3_600);
 

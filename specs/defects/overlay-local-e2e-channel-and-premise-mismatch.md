@@ -39,7 +39,7 @@ Electron 宿主注入的是 `window.electronAPI`（`electron/preload.ts` 的
 ### 3. FR-010 的端到端前提不成立
 
 用例想验「能力不可用但消息带着 `isolated` 到达 Core → Core 拒绝落盘」。这个状态
-端到端构造不出来：宿主的部署闸门（`shouldBlockForMountProxy`）在消息进 Core **之前**
+端到端构造不出来：宿主的部署闸门（`MountProxyDeploy.shouldBlock`）在消息进 Core **之前**
 就按能力把它拦下，Core 永远收不到这条消息。`specs/defects/fr-010-e2e-does-not-reach-fail-closed.md`
 已就同一问题的远端车道定过分层口径（工具侧归 Core 单测、宿主拦截归端到端），本地这条
 没跟着收敛。

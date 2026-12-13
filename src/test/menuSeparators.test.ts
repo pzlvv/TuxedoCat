@@ -96,7 +96,7 @@ runTests('menuSeparators', () => {
   check('submenu 为对象实例时不下探', findMenuSeparatorIssues([item('a'), sep(), menuInstance, sep(), item('b')]).length === 0);
 
   // ---------- webview antd 菜单：separator 标记 + children 字段 ----------
-  // antd 菜单项没有原生分隔线类型，分隔线是自绘 label（InputArea.tsx 的 makeDivider），
+  // antd 菜单项没有原生分隔线类型，分隔线是自绘 label（components/ToggleMenu.tsx 的 makeDivider），
   // 靠 `separator: true` 标记让同一份守护认得出来（src/shared/menuSeparators.ts）。
   const webviewSep = (key: string): MenuGuardRow => ({ key, separator: true, label: {} });
   const webviewRows: MenuGuardRow[] = [

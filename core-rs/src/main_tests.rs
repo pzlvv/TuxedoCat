@@ -2063,10 +2063,10 @@ fn dispatch_ui_event_covers_every_ui_event_type() {
         serde_json::from_str(include_str!("../fixtures/eventTypes.json"))
             .expect("parse eventTypesParity.json");
 
-    let src = include_str!("main.rs");
+    let src = include_str!("ui_event.rs");
     let start = src
         .find("fn dispatch_ui_event")
-        .expect("dispatch_ui_event in main.rs");
+        .expect("dispatch_ui_event in ui_event.rs");
     let end = src[start..]
         .find("fn emit")
         .expect("fn emit after dispatch_ui_event")
@@ -2207,10 +2207,10 @@ fn rust_type_literals_are_registered_in_the_fixture() {
 #[test]
 fn dispatch_ui_request_covers_every_ui_request_type() {
     let fixture = event_parity_fixture();
-    let src = include_str!("main.rs");
+    let src = include_str!("ui_request.rs");
     let start = src
         .find("fn dispatch_ui_request")
-        .expect("dispatch_ui_request in main.rs");
+        .expect("dispatch_ui_request in ui_request.rs");
     // 取到下一个顶级声明为止（列位 0 的 `fn ` / `pub fn ` / `const `；属性行不影响定位）
     let offset = src[start + 1..]
         .find("\nfn ")

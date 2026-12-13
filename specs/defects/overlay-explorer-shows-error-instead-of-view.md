@@ -16,7 +16,7 @@ Core 侧少了一次「取数前把视图备好」，代理侧少了一次「按
 
 ### 1. 取数不建立视图
 
-[specs/046](../046-overlay-file-explorer/spec.md) 的 FR-004 原本规定「视图未建立时列磁盘基线」，实现在 `core-rs/src/main.rs`
+[specs/046](../046-overlay-file-explorer/spec.md) 的 FR-004 原本规定「视图未建立时列磁盘基线」，实现在 `core-rs/src/ui_request.rs`
 的 `workViewFilesRequested` 分支里直接调 `work_view::list_view_dir`，而后者只认
 `WorkViewHandle::of(session)`——视图未挂载时回 `Err("会话 <id> 没有已挂载的 Overlay 视图")`。
 

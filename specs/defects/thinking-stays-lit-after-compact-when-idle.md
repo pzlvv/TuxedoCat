@@ -31,7 +31,7 @@ queryBegin / queryEnd / compressProgress / conversationLoaded 恢复驱动，从
    （`src/host/ui/webviewMessageHandler.ts` 读 `isQueryActive`）把陈旧 `true` 恢复进 webview。
    此时点手动压缩：start 快照 `preCompressHasActiveQuery=true` → complete 恢复点亮。
 2. **queryEnd 与压缩事件交错（同进程竞态）**：消费循环退出时先置 `running=false`
-   （`core-rs/src/engine.rs` 队列排空 / 取消分支），随后才做 `flush_session_mcp_to_meta`
+   （`core-rs/src/engine/consumer.rs` 队列排空 / 取消分支），随后才做 `flush_session_mcp_to_meta`
    （文件 IO）→ `emit_runtime` → `queryEnd`。这个窗口内 `request_compact` 的立即执行路径
    （复核分支）判定前台空闲、在**请求线程**上接手压缩：`compactBegin` 先于 `queryEnd` 进
    webview（快照到 `hasActiveQuery=true`），压缩的 LLM 调用耗时秒级，`queryEnd` 必然落在

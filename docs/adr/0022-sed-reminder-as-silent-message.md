@@ -31,7 +31,7 @@
   `newMessages` 通道在该批 tool_result **之后**落盘 + 进上下文（与 Skill 技能正文、
   `Agent` 跨工作区派发的 Transfer reminder 同一条通道）。
 - 消息形态与其它 reminder 同源：`{ type: 'user', silent: true, origin: 'agent' }`，正文
-  `BASH_SED_READ_REMINDER` 用 `<Reminder>` 包装——构造点就是 `engine.rs` 的
+  `BASH_SED_READ_REMINDER` 用 `<Reminder>` 包装——构造点就是 `engine/command.rs` 的
   `build_reminder_message`（reminder 的形态只有一份）。模型读得到，UI 消息流与回放不展示，
   压缩按 `<Reminder>` 把它算作系统提醒。
 - 挂载点仍只有一处（`tools.rs` 的 `with_sed_read_reminder`，判据 `is_cd_sed_only_command`），
