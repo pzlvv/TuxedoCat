@@ -147,7 +147,8 @@ TUI 不提供本能力。
 - 选中替换：替换 `@` 到光标之间的文本（引号形态替换到闭合引号），插入 `@<身份> `
   或 `@"<身份>" `，保留其后原文，光标置于输入末尾。
 - 键盘与 `/` 补全一致（↑ / ↓ / Ctrl+P / Ctrl+N / Enter / Tab / Esc）；只认首字符；
-  身份之后的内容可多行。实现见 `src/webview/mentionState.ts` 与 `InputArea` 的候选菜单。
+  身份之后的内容可多行。实现见 `src/webview/mentionState.ts` 与候选菜单
+  `src/webview/components/WorkspacePopup.tsx`（由 `InputArea` 挂载）。
 
 ### FR-008：`@` 命令的 reminder 注入
 
@@ -253,7 +254,7 @@ TUI 不提供本能力。
 | FR-003 | `core-rs/src/engine.rs` 的 `start_remote_sub_agent` / `deliver_agent_reply`；`core-rs/src/history.rs` 的 `create_remote_sub_agent_metadata` | `core-rs/src/engine_tests.rs` | 自动 |
 | FR-005 | `src/webview/App.tsx` 的「返回发起方」（按 `creator` 跳转）；`src/webview/tools/Agent.tsx` | `e2e/electron/crossWorkspaceAgent.spec.ts` | 自动 |
 | FR-006 | `core-rs/src/engine.rs` 的 `abort_session_scope` / `Core::notify_creator_of_cancel`；`src/host/WebViewUI.ts` 的中止转发 | `core-rs/src/engine_tests.rs` 的 `aborted_cross_workspace_sub_agent_reports_cancel_to_the_origin_workspace` / `cancel_notice_from_another_workspace_does_not_restart_an_aborted_creator`、`src/test/abortButtonState.test.ts` | 自动 |
-| FR-007 | `src/webview/mentionState.ts`；`src/host/workspaceIdentity.ts` 的 `workspaceMentionCandidates`；`src/webview/InputArea.tsx` | `src/test/mentionState.test.ts`、`src/test/workspaceIdentity.test.ts`、`e2e/webview/workspaceMention.spec.ts` | 自动 |
+| FR-007 | `src/webview/mentionState.ts`；`src/host/workspaceIdentity.ts` 的 `workspaceMentionCandidates`；`src/webview/InputArea.tsx` 与 `src/webview/components/WorkspacePopup.tsx` | `src/test/mentionState.test.ts`、`src/test/workspaceIdentity.test.ts`、`e2e/webview/workspaceMention.spec.ts` | 自动 |
 | FR-008 | `core-rs/src/engine.rs` 的 `parse_mention_identity` / `build_mention_reminder` / `classify_injection`（入队时算处置）；`append_user_message`（轮次边界与中途 flush 共用） | `core-rs/src/engine_tests.rs` 的 `classify_injection_adds_reminder_only_when_capable` / `mention_reminder_names_target_and_agent_tool` / `mention_message_flushed_mid_turn_keeps_its_reminder` / `discarded_mention_message_also_drops_its_reminder` | 自动 |
 | FR-009 | `src/shared/AssistantEventBus.ts` 的 `hostEnvironmentProvided.crossWorkspaceAgent`；三个宿主发送点；`core-rs/src/config.rs` | `core-rs/src/tools_tests.rs`、`src/test/bootstrapWiring.test.ts` | 自动 |
 | FR-010 | `core-rs/src/subagent.rs` 的远程登记与 `release_slot_if_held`；`core-rs/src/engine.rs` 的结束收敛 | `core-rs/src/engine_tests.rs` | 自动 |

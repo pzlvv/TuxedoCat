@@ -49,7 +49,7 @@ last_reviewed: 2026-10-18
 | `electron/ElectronUIHost.ts` | `UIHost` 的 Electron 实现 |
 | `src/VSCodeSpinDesign.ts` / `electron/ElectronSpinDesign.ts` | `SpinDesign` 的两个实现（构造注入 `UIHost`） |
 | `src/VSCodeConversationManager.ts` / `electron/ElectronConversationManager.ts` | `ConversationManager` 的两个实现；空闲会话回收（计时 / 巡检 / 关闭动作）只在 VS Code 侧 |
-| `src/shared/menuSeparators.ts` | 菜单分隔线守护（纯函数，Electron 主进程与 webview 共用同一份口径）。每个菜单装配点渲染前体检「头线 / 尾线 / 重复线」并违例即抛错，不静默补删：`electron/main.ts` 的 `setupMenu` 原生与自绘两路、托盘、标题栏「加号」、标签页右键，以及 webview 输入区功能菜单（`src/webview/InputArea.tsx` 的 `makeDivider` 以 `separator: true` 标记自绘分隔线）；口径由 `src/test/menuSeparators.test.ts` 锁定 |
+| `src/shared/menuSeparators.ts` | 菜单分隔线守护（纯函数，Electron 主进程与 webview 共用同一份口径）。每个菜单装配点渲染前体检「头线 / 尾线 / 重复线」并违例即抛错，不静默补删：`electron/main.ts` 的 `setupMenu` 原生与自绘两路、托盘、标题栏「加号」、标签页右键，以及 webview 输入区功能菜单（`src/webview/components/ToggleMenu.tsx` 的 `makeDivider` 以 `separator: true` 标记自绘分隔线）；口径由 `src/test/menuSeparators.test.ts` 锁定 |
 | `electron/shortcut.ts` | Electron 专属：Electron accelerator 解析与规范化（唤醒快捷键）；core 不读不写 |
 | `electron/diagnostics.ts` | Electron 专属：主进程诊断出口 `diag(level, component, ...args)`——一条诊断同时走 `console`（开发期终端）与 `fileLogger`（落盘 `<configDir>/logs/`）；打包态没有 console，崩溃 / OOM / 未响应 / 加载失败只能靠它事后查（组件名 `launch` / `main` / `chat-view`） |
 | `electron/preferenceDialogHtml.ts` + `electron/preferencePreload.ts` | Electron 专属：偏好设置窗口（菜单「偏好设置...」，见[docs/architecture/contracts.md 第 5 节](contracts.md#5-宿主侧入口动作翻译为-uievent)）。承载主题 / 唤醒快捷键 / 提示音三块宿主本地偏好 |
