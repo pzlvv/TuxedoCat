@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Client } from 'ssh2';
 import { startMockLlm, lastUserText } from '../helpers/mockLlmServer';
-import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText } from '../helpers/electronApp';
+import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText, closeAppAfterTest } from '../helpers/electronApp';
 import type { AppHandle } from '../helpers/electronApp';
 import type { MockLlm, RecordedRequest } from '../helpers/mockLlmServer';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
@@ -162,7 +162,8 @@ test.afterAll(async () => {
 
 test.afterEach(async () => {
   if (app) {
-    await app.close();
+    // 失败先取证再关应用（沙箱 home 随 close 删除，应用日志在里面）
+    await closeAppAfterTest(app, test.info());
     app = null;
   }
   mockLlm?.close();

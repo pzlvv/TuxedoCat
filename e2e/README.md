@@ -219,7 +219,7 @@ JDK 25（2026.2 平台类文件为 Java 25；构建脚本按 PYCHARM_JDK25 / loc
 
 1. **该 project 关掉 trace**（`e2e/playwright.config.ts` 的 `electron-ssh` 用
    `use: { trace: 'off' }`，不继承全局的 `retain-on-failure`）。代价是这条车道没有
-   trace 可看——排查靠 `E2E_DEBUG=1` 透传主进程日志与远端证据。
+   trace 可看——失败现场由下面「[失败现场取证](#失败现场取证)」自动打进 job 日志。
 2. **ssh job 不再上传 `test-results`**（关 trace 后目录是空的，留着入口等于给将来重开
    trace 留后门）。其它车道照旧上传，它们的 trace 里没有凭证。
 3. **上传前扫描兜底**：`scripts/scan-e2e-artifacts-for-secrets.mjs` 在 job 里扫
@@ -230,6 +230,29 @@ JDK 25（2026.2 平台类文件为 Java 25；构建脚本按 PYCHARM_JDK25 / loc
 新增任何「测试里会用到凭证」的车道时，按同样三条处理；`src/test/e2eCiLane.test.ts`
 对「ssh project 关 trace / job 有扫描步骤 / job 不传 test-results」做了断言，
 `src/test/e2eArtifactSecretScan.test.ts` 覆盖扫描器本身（含 zip 与不泄露输出）。
+
+### 失败现场取证
+
+没有 trace 的车道（`electron-ssh`）失败时，`afterEach` 走
+`closeAppAfterTest(app, test.info())`（`e2e/helpers/electronApp.ts`）：用例状态不是
+预期值就先取证、再关应用——顺序不能反，应用日志写在沙箱 home 里，`app.close()` 会把
+整个 home 删掉。取证内容（`e2e/helpers/appDiagnostics.ts`）：
+
+| 段 | 来源 | 回答什么 |
+| --- | --- | --- |
+| 页面时间线 | 测试进程侧监听 page 的创建 / 关闭 / 崩溃与 CDP 断开 | 关掉的是聊天视图还是占位页 / 侧栏；活了多久；关掉前后有没有新建（被替换）或紧接着 CDP 断开（整个 app 没了） |
+| 应用日志 | 沙箱 home 下的 `fileLogger` 文件（`<home>/<configDir>/logs/<logFile>`） | `[chat-view] render-process-gone` / `[workspace-tab] markUnavailable` / `connection lost` 这类只落盘的行 |
+| 应用输出 | 子进程 stdout/stderr 的环形缓冲（最近 `APP_OUTPUT_BUFFER_LINES` 行） | `[main] workspace unavailable` 这类只打 console 的行（不需要 `E2E_DEBUG=1`） |
+
+口径与代价：
+
+- **只留生命周期行**（`appDiagnostics.ts` 的 `LIFECYCLE_LINE` 白名单），行数与字符数有上限
+  ——消息流与工具输出占 app 日志的绝大多数，全量打印会把证据挤出上限、把 job 日志淹掉。
+- **按凭证脱敏**：打印前用 `collectEnvironmentSecrets()`（`testEnvironment.ts`，字段名命中
+  `password` / `passphrase` / `secret` / `token`）把口令替换成 `***`，含 URI 编码形态。
+  证据走 stdout，而 job 日志同样公开——脱敏与「凭证不进 artifact」是同一条纪律。
+- **同时落一份** `test-results/<用例>/app-diagnostics.log`：本地排查与其它车道（会上传
+  artifact）用；`electron-ssh` 车道不上传，证据只从 job 日志看。
 
 
 
@@ -278,7 +301,8 @@ e2e/
 │   │                           #   写入文件 <名> → Write 工具轮；执行命令 <cmd> → Bash 工具轮；
 │   │                           #   慢速回答 → 慢速流（中止场景）；无响应 → 不回响应头（静默挂住）；
 │   │                           #   其余 → 文本终轮
-│   └── electronApp.ts          # Electron 启动器：沙箱隔离 + CDP 直连 + 活动视图解析
+│   ├── electronApp.ts          # Electron 启动器：沙箱隔离 + CDP 直连 + 活动视图解析
+│   └── appDiagnostics.ts       # 失败现场取证：页面时间线 + 应用日志摘录（脱敏、有上限）
 ├── webview/                    # webview UI 级场景用例（覆盖的 US 见 user-stories 附录）
 ├── electron/                   # Electron 整应用场景用例（同上）；remoteSshExecution /
 │                               #   remoteTaskSurvival / remoteChangeList /

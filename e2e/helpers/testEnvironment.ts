@@ -245,3 +245,41 @@ export function assertEnvironmentFileIfPresent(): void {
   loadEnvironmentFile();
 }
 
+/** 凭证类字段名（按名字判定，不按值猜：值形态无法区分口令与普通字符串） */
+const SECRET_FIELD = /password|passphrase|secret|token/i;
+
+/**
+ * 环境文件里全部凭证类字符串值（`ssh.password` / `ssh.sudoPasswordRequired.password`
+ * / `pycharm.*` 等，凡字段名命中 {@link SECRET_FIELD} 且长度 ≥ 4）。
+ *
+ * 用途：失败取证要把 app 侧日志打进 CI 日志（`e2e/README.md`「凭证不进 artifact」），
+ * 而 stdout 同样是公开的——打印前按这份名单脱敏。文件缺失 / 非法时返回空数组：
+ * 取证本身不能再抛错（失败用例的现场比取证器的报错重要）。
+ */
+export function collectEnvironmentSecrets(): string[] {
+  if (!fs.existsSync(environmentFilePath())) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(environmentFilePath(), 'utf8'));
+  } catch {
+    return [];
+  }
+  const secrets = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof child === 'string') {
+        if (SECRET_FIELD.test(key) && child.length >= 4) secrets.add(child);
+        continue;
+      }
+      walk(child);
+    }
+  };
+  walk(parsed);
+  return [...secrets];
+}
+
