@@ -122,7 +122,8 @@ runCases('e2e 失败取证', [
           pages: ['about:blank', 'webview', 'titlebar'],
           homeDir: '/tmp/home',
           timeline: ['+1ms open webview', '+2ms close webview ws=ssh://h/p', '+3ms crash webview'],
-          logFile: '/tmp/home/.tuxedo-cat/logs/tuxedo-cat.log',
+          // 品牌字面量只在 src/config/project.json 与 package.json 里出现，路径由常量拼
+          logFile: path.join('/tmp/home', CONFIG_DIR_NAME, 'logs', LOG_FILE_NAME),
           logTotalLines: 400,
           // 现场看的是尾部：真证据（崩溃原因）在最后，前面的噪音要被上限吃掉
           logLines: [
