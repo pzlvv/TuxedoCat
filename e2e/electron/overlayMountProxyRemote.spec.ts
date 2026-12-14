@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Client } from 'ssh2';
 import { startMockLlm } from '../helpers/mockLlmServer';
-import { launchApp, makeWorkspace } from '../helpers/electronApp';
+import { launchApp, makeWorkspace, closeAppAfterTest } from '../helpers/electronApp';
 import type { AppHandle } from '../helpers/electronApp';
 import type { MockLlm, RecordedRequest } from '../helpers/mockLlmServer';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
@@ -241,7 +241,8 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   if (app) {
-    await app.close();
+    // 失败先取证再关应用（沙箱 home 随 close 删除，应用日志在里面）
+    await closeAppAfterTest(app, test.info());
     app = null;
   }
   mockLlm?.close();

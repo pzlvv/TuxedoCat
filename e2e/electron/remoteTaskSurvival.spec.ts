@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { Client } from 'ssh2';
 import { startMockLlm } from '../helpers/mockLlmServer';
-import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText } from '../helpers/electronApp';
+import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText, closeAppAfterTest } from '../helpers/electronApp';
 import type { AppHandle } from '../helpers/electronApp';
 import type { MockLlm } from '../helpers/mockLlmServer';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
@@ -216,7 +216,9 @@ async function closeApp(): Promise<void> {
 }
 
 test.afterEach(async () => {
-  await closeApp();
+  // 用例收尾走取证入口；用例**中途**的重启（跨实例场景）仍走 closeApp()，那里不取证
+  await closeAppAfterTest(app, test.info());
+  app = null;
 });
 
 /** 启动应用并打开远程工作区（mock LLM 由调用方持有，便于跨实例复用） */

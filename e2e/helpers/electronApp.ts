@@ -3,13 +3,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { chromium, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
 import { workspaceRefKey } from '../../src/host/workspaceRef';
 import { CONFIG_DIR_NAME, EXTENSION_NAME } from '../../src/config/project';
 import { TRAY_SOUND_DISABLE_ENV } from '../../electron/trayAttentionSound';
 import type { MockLlm } from './mockLlmServer';
 import { killSpawnedApp as killSpawnedAppProcess } from './processTeardown';
+import {
+  APP_OUTPUT_BUFFER_LINES,
+  PageTimeline,
+  describePageUrl,
+  readAppLogExcerpt,
+  redactSecrets,
+  selectLifecycleLines,
+  tailLines,
+} from './appDiagnostics';
 
 /**
  * Electron 整应用启动器。
@@ -77,6 +86,14 @@ export interface AppHandle {
   waitForPage(urlIncludes: string, timeout?: number): Promise<Page>;
   /** 结束应用并断开连接 */
   close(): Promise<void>;
+  /**
+   * 失败现场取证：页面时间线 + 应用日志摘录（只留生命周期行、有上限、按
+   * `environments.json` 的凭证脱敏）。打 stdout（CI 日志），同时写 `outputFile` 一份。
+   *
+   * **必须早于 `close()`**：沙箱 home 随 close 删除，应用日志就在里面。`afterEach`
+   * 一律走 `closeAppAfterTest`，不要自己调 close。
+   */
+  dumpDiagnostics(label: string, outputFile?: string): Promise<void>;
   /** 在主进程执行表达式（Node inspector 直连；注入测试钩子用） */
   evaluateInMain(expression: string): Promise<unknown>;
   /** 临时目录（USERPROFILE 沙箱），用例可直接检查会话落盘 */
@@ -123,6 +140,8 @@ interface SpawnedApp {
   stateFile: string;
   /** home 是否由 close 清理（`keepHomeOnClose` / `reuseHomeDir` 时归用例所有） */
   ownsHomeDir: boolean;
+  /** 子进程 stdout/stderr 的环形缓冲（失败取证用，见 appDiagnostics.ts） */
+  outputBuffer: string[];
 }
 
 /**
@@ -261,11 +280,28 @@ async function spawnApp(options: {
     // Windows 上该选项会新开控制台窗口，必须排除。
     detached: process.platform !== 'win32',
   });
-  // E2E_DEBUG=1 时把应用主进程日志透传到测试输出（排查 core / 权限链路）
-  if (process.env.E2E_DEBUG) {
-    child.stdout.on('data', (d: Buffer) => process.stderr.write(`[app] ${d}`));
-    child.stderr.on('data', (d: Buffer) => process.stderr.write(`[app-err] ${d}`));
-  }
+  // 应用输出始终进环形缓冲：失败取证要能看到只打 console 的落定行
+  // （`[main] workspace unavailable` 这类），而 E2E_DEBUG 只在本地手动排查时开——
+  // CI 上默认什么都不留，失败日志里只剩 Playwright 的一行报错。
+  const outputBuffer: string[] = [];
+  const record = (chunk: Buffer, prefix: string): void => {
+    for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      outputBuffer.push(`${prefix}${line}`);
+    }
+    if (outputBuffer.length > APP_OUTPUT_BUFFER_LINES) {
+      outputBuffer.splice(0, outputBuffer.length - APP_OUTPUT_BUFFER_LINES);
+    }
+  };
+  child.stdout.on('data', (d: Buffer) => {
+    record(d, '');
+    // E2E_DEBUG=1 时把应用主进程日志透传到测试输出（排查 core / 权限链路）
+    if (process.env.E2E_DEBUG) process.stderr.write(`[app] ${d}`);
+  });
+  child.stderr.on('data', (d: Buffer) => {
+    record(d, '[stderr] ');
+    if (process.env.E2E_DEBUG) process.stderr.write(`[app-err] ${d}`);
+  });
   child.stderr.resume();
   child.stdout.resume();
 
@@ -277,6 +313,7 @@ async function spawnApp(options: {
     devtoolsWs,
     homeDir,
     stateFile,
+    outputBuffer,
     ownsHomeDir: !options.reuseHomeDir && !options.keepHomeOnClose,
   };
 }
@@ -373,6 +410,10 @@ export async function launchApp(options: {
     throw error;
   }
   const context = browser!.contexts()[0];
+  // 失败取证的页面时间线：`page closed` 只说明目标没了，时间线才说明关的是哪个视图、
+  // 活了多久、关掉前后有没有新建（被替换）或紧接着 CDP 断开（整个 app 没了）
+  const timeline = new PageTimeline(context, browser!);
+  timeline.attach();
 
   const waitForPage = (urlIncludes: string, timeout = 45_000): Promise<Page> =>
     new Promise<Page>((resolve, reject) => {
@@ -531,6 +572,44 @@ export async function launchApp(options: {
     }
   };
 
+  /**
+   * 失败现场取证（口径见 `appDiagnostics.ts`）。
+   *
+   * 走 stdout 而不是只落文件：`electron-ssh` 车道不上传 test-results，只有 job 日志
+   * 能把证据带出来；`outputFile` 是给本地排查与其它车道留的一份副本。
+   */
+  const dumpDiagnostics = async (label: string, outputFile?: string): Promise<void> => {
+    const excerpt = readAppLogExcerpt(spawned.homeDir);
+    const consoleLines = selectLifecycleLines(spawned.outputBuffer);
+    // 取证本身绝不能抛：最常见的现场恰恰是 app 已经没了（CDP 断开、context 失效），
+    // 这时候 context.pages() 会抛「Target page, context or browser has been closed」
+    const connected = browser.isConnected();
+    let pages: string[] = [];
+    if (connected) {
+      try {
+        pages = context.pages().map((page) => describePageUrl(page.url()));
+      } catch {
+        pages = ['<读取页面列表失败>'];
+      }
+    }
+    const lines = [
+      `[e2e-diag] ========== ${label} ==========`,
+      `[e2e-diag] browser.connected=${connected} pages=${pages.length} ${JSON.stringify(pages)}`,
+      `[e2e-diag] home=${spawned.homeDir}`,
+      `[e2e-diag] 页面时间线（相对取证起点）:`,
+      ...timeline.format().map((line) => `[e2e-diag] ${line}`),
+      `[e2e-diag] 应用日志（${excerpt.file}，共 ${excerpt.totalLines} 行，命中生命周期行 ${excerpt.lines.length} 行）:`,
+      ...tailLines(excerpt.lines).map((line) => `[e2e-diag] ${line}`),
+      `[e2e-diag] 应用输出（缓冲 ${spawned.outputBuffer.length} 行，命中生命周期行 ${consoleLines.length} 行）:`,
+      ...tailLines(consoleLines).map((line) => `[e2e-diag] ${line}`),
+    ].map(redactSecrets);
+    console.log(lines.join('\n'));
+    if (outputFile) {
+      await fs.promises.mkdir(path.dirname(outputFile), { recursive: true }).catch(() => undefined);
+      await fs.promises.writeFile(outputFile, `${lines.join('\n')}\n`, 'utf8').catch(() => undefined);
+    }
+  };
+
   return {
     browser,
     context,
@@ -545,11 +624,34 @@ export async function launchApp(options: {
     sidebarPage: () => waitForPage('dist/sidebar/index.html'),
     waitForPage,
     close,
+    dumpDiagnostics,
     evaluateInMain: (expression: string) => evaluateInMain(spawned.nodeWs, expression),
     homeDir: spawned.homeDir,
     workspaceDir: options.workspaceDir,
     stateFile: spawned.stateFile,
   };
+}
+
+/**
+ * 用例收尾：失败时先取证再关应用。
+ *
+ * 为什么不能直接 `app.close()`：沙箱 home 随 close 删除，而应用日志就在里面——
+ * 关掉之后再想取现场就只剩 Playwright 的一行 `Target page ... has been closed`。
+ * 所有 `afterEach` 走这个入口，失败才有证据（`e2e/README.md`「失败现场取证」）。
+ */
+export async function closeAppAfterTest(app: AppHandle | null, testInfo: TestInfo): Promise<void> {
+  if (!app) return;
+  // 跳过（环境缺项等）不算失败：没有现场可取，只有真失败 / 超时才取证
+  const failed = testInfo.status !== testInfo.expectedStatus && testInfo.status !== 'skipped';
+  if (failed) {
+    await app
+      .dumpDiagnostics(
+        `${testInfo.titlePath.join(' › ')}（${testInfo.status}）`,
+        testInfo.outputPath('app-diagnostics.log'),
+      )
+      .catch((error) => console.log(`[e2e-diag] 取证失败：${String(error)}`));
+  }
+  await app.close();
 }
 
 /** 主进程求值并取回返回值（`evaluateInMain` 回的是 CDP 原始消息） */
