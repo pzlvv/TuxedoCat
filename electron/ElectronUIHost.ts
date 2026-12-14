@@ -15,8 +15,8 @@ import type { ChatViewManager } from './ChatViewManager.js';
 import type { UIHost, WorkspaceChange } from '../src/host/UIHost.js';
 import type { CoreEvent } from '../src/shared/AssistantEventBus.js';
 import { WebviewViewHandle } from '../src/host/UIHost.js';
-import { findWorkspaceRefByKey, workspaceRefKey, type WorkspaceRef } from '../src/host/workspaceRef.js';
-import { resolveRemoteFileWorkspace } from '../src/host/remoteFileResolve.js';
+import { findWorkspaceRefByKey, workspaceRefKey, type WorkspaceEndpoint, type WorkspaceRef } from '../src/host/workspaceRef.js';
+import { posixRelWithinRoot, resolveRemoteFileWorkspace } from '../src/host/remoteFileResolve.js';
 import type { MountProxyTarget } from '../src/host/mountProxyInstall.js';
 import { ConversationSwitchLock } from '../src/host/conversationSwitchLock.js';
 import {
@@ -47,7 +47,7 @@ import { imageMimeFor, classifyFileForOpen } from './fileTypes.js';
 import { remoteFileReaderFor, sharedClientFor } from './sidebarFilesRemote.js';
 import { connectionReadyFileInvalidation } from './connectionReadySidebar.js';
 import { localGitRunner } from './sidebarDocView.js';
-import { fileContentRunner } from './gitFileContent.js';
+import { fileContentRunner, localFileContentRunner, readGitFileFacts } from './gitFileContent.js';
 import { createRemoteGitRunner } from './remoteGitRunner.js';
 import { buildDiffResult } from './monacoDiff.js';
 import {
@@ -365,14 +365,40 @@ export class ElectronUIHost implements UIHost {
     });
     if (!ref) return null;
     const rel = path.relative(ref.path, abs).split(path.sep).join('/');
-    const runner = localGitRunner(ref.path);
     try {
-      const probe = await runner.run(['rev-parse', '--is-inside-work-tree']);
-      if (probe.code !== 0 || probe.stdout.trim() !== 'true') return null;
-      const content = fileContentRunner(runner);
-      return { root: ref.path, rel, hasHead: await content.hasHeadVersion(rel) };
+      const facts = await readGitFileFacts(localGitRunner(ref.path), rel);
+      return facts.inGit ? { root: ref.path, rel, hasHead: facts.hasHeadVersion } : null;
     } catch (err) {
       this.log(`git file context failed (${abs}):`, err);
+      return null;
+    }
+  }
+
+  /**
+   * 远端绝对路径 → 变更视图的取数上下文（specs/040 FR-003 / FR-004）。
+   *
+   * 与 `localGitFile` 同一套判定，只是 git 走 SSH exec（与变更清单、侧栏双击同一份
+   * `createRemoteGitRunner`）。`rel` 由 `posixRelWithinRoot` 换算：卡片链接给的绝对路径
+   * 可能落在工作区外（`resolveRemoteFileWorkspace` 的来源视图兜底），那种情况没有 git
+   * 上下文，返回 `null` 让调用方置灰。
+   *
+   * 非 git 工作区 / 工作区外路径返回 `null`；探不动（断链 / 超时）同样返回 `null`——
+   * 链接仍要能打开，内容侧另有一次 SFTP 读会如实报错。
+   */
+  private async remoteGitFile(
+    endpoint: WorkspaceEndpoint,
+    workspacePath: string,
+    abs: string,
+  ): Promise<{ root: string; rel: string; hasHead: boolean } | null> {
+    const root = workspacePath.replace(/\/+$/, '');
+    const rel = posixRelWithinRoot(root, abs);
+    if (rel === null) return null;
+    try {
+      const client = await sharedClientFor(endpoint, (...args) => this.writeLog(...args));
+      const facts = await readGitFileFacts(createRemoteGitRunner(client, root, null), rel);
+      return facts.inGit ? { root, rel, hasHead: facts.hasHeadVersion } : null;
+    } catch (err) {
+      this.writeLog(`remote git file context failed (${abs}):`, err);
       return null;
     }
   }
@@ -585,6 +611,17 @@ export class ElectronUIHost implements UIHost {
       workspacePath,
       absPath: abs,
     };
+    // 卡片链接的来源是 toolLink（specs/040 FR-003）：非新增文件落变更档。判定与本地同一份
+    // （`readGitFileFacts`），只是 git 走远端 SSH 口径（`remoteGitFile`）；工作区外路径 /
+    // 非 git 工作区得到 null → 变更按钮置灰、初始落全文（AC-9）。
+    const gitFile = await this.remoteGitFile(endpoint, workspacePath, abs);
+    const initialView: InitialView = gitFile
+      ? resolveInitialView('toolLink', !gitFile.hasHead)
+      : 'full';
+    const diffSource: DiffSource | null = gitFile
+      ? { kind: 'remote', endpoint, root: gitFile.root, rel: gitFile.rel }
+      : null;
+    const canDiff = gitFile !== null;
     try {
       if (isImageFile(name)) {
         const bytes = await reader.readBytes(abs);
@@ -603,9 +640,9 @@ export class ElectronUIHost implements UIHost {
           content: await reader.readText(abs),
           watchTarget,
           selectedLines: target ?? undefined,
-          initialView: 'full',
-          diffSource: null,
-          canDiff: false,
+          initialView,
+          diffSource,
+          canDiff,
         });
         return;
       }
@@ -618,9 +655,9 @@ export class ElectronUIHost implements UIHost {
         title: name,
         filePath: name,
         watchTarget,
-        initialView: 'full',
-        diffSource: null,
-        canDiff: false,
+        initialView,
+        diffSource,
+        canDiff,
       });
     } catch (err) {
       // 读不到（断链 / 权限 / 已删除）也保持「点击有响应」：与本地 ENOENT 开空窗口
@@ -1251,7 +1288,7 @@ export class ElectronUIHost implements UIHost {
             ]);
             return buildDiffResult(head, current);
           }
-          const runner = fileContentRunner(localGitRunner(source.root));
+          const runner = localFileContentRunner(localGitRunner(source.root));
           const [head, current] = await Promise.all([
             runner.showAtHead(source.rel),
             fs.promises.readFile(path.join(source.root, source.rel), 'utf-8'),

@@ -122,7 +122,7 @@ import {
   type GitCommandRunner,
 } from './sidebarDocView.js';
 import { createRemoteGitRunner, type RemoteGitOpCounts } from './remoteGitRunner.js';
-import { localFileContentRunner } from './gitFileContent.js';
+import { readGitFileFacts } from './gitFileContent.js';
 // 非 git 工作区里「全部变更」视图的判别值（specs/041 FR-003 / AC-7）：渲染层据此显示
 // 提示而不是空列表。常量放在 sidebarFilesMode 之外——它是 IPC 回包的取值，不是模式逻辑
 import { NOT_A_GIT_WORKSPACE, shouldWatchGitSentinel } from './sidebarFilesMode.js';
@@ -6002,13 +6002,8 @@ function setupIpc(): void {
           ref.path,
           p.path,
           source,
-          (rel) => (async () => {
-            const runner = remoteGitRunner(client, ref.path);
-            const content = localFileContentRunner(runner);
-            const probe = await runner.run(['rev-parse', '--is-inside-work-tree']);
-            const inGit = probe.code === 0 && probe.stdout.trim() === 'true';
-            return { inGit, hasHeadVersion: inGit ? await content.hasHeadVersion(rel) : false };
-          })(),
+          // 打开前的 git 上下文：判定只有一份（`readGitFileFacts`），这里只选执行器
+          (rel) => readGitFileFacts(remoteGitRunner(client, ref.path), rel),
         );
       } else {
         await openLocalWorkspaceFile(
@@ -6016,13 +6011,7 @@ function setupIpc(): void {
           ref.path,
           p.path,
           source,
-          (rel) => (async () => {
-            const runner = localGitRunner(ref.path);
-            const content = localFileContentRunner(runner);
-            const probe = await runner.run(['rev-parse', '--is-inside-work-tree']);
-            const inGit = probe.code === 0 && probe.stdout.trim() === 'true';
-            return { inGit, hasHeadVersion: inGit ? await content.hasHeadVersion(rel) : false };
-          })(),
+          (rel) => readGitFileFacts(localGitRunner(ref.path), rel),
         );
       }
       return { ok: true };

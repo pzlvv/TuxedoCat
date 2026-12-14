@@ -317,6 +317,50 @@ test('Read 读远端文件：内容来自目标机器', async () => {
   expect(result).toContain('remote grep target line');
 });
 
+/**
+ * specs/defects/remote-card-link-no-diff.md（RT-1）。
+ *
+ * 远程工作区里点 Read / Edit 卡片的文件链接，与非新增的本地链接同一语义
+ * （US-38 FR-003：工具卡片链接在非新增文件上落变更档）。现状是 `openRemoteFile`
+ * 恒给 `initialView: 'full'` + `diffSource: null` + `canDiff: false`——于是远程链接
+ * 永远没有变更档（按钮 disabled），本地同一张卡片却能直接看左右对比。
+ *
+ * 判据：卡片链接点开后直接是 `.monaco-diff-editor`，「变更」档处于选中态且可点。
+ */
+test('US-38 specs/040 FR-003 远程工作区：Read 卡片链接在非新增文件上落变更档', async () => {
+  // 远端建仓 + 建链 + 开窗：与本轮其他 SSH 用例同一档预算
+  test.setTimeout(180_000);
+  const repo = `${remoteWs}/cardrepo`;
+  await sshExec(
+    `rm -rf ${repo} && mkdir -p ${repo} && cd ${repo}`
+      + ' && git init -q && git config user.email e2e@example.com && git config user.name e2e'
+      + " && printf 'l1\\nl2\\n' > linked.txt && git add -A && git commit -qm base"
+      + " && printf 'l1\\nl2\\nl3\\n' > linked.txt",
+  );
+  const chatPage = await launchWithRemoteWorkspace(repo);
+  mockLlm!.setHandler((req) => {
+    if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
+      return { kind: 'text', text: 'CARD-LINK-DONE' };
+    }
+    return { kind: 'tool', name: 'Read', args: { file_path: `${repo}/linked.txt` } };
+  });
+  await chatPage.fill('textarea.input-textarea', '读一下改动过的文件');
+  await chatPage.press('textarea.input-textarea', 'Enter');
+  await expect(chatPage.getByText('CARD-LINK-DONE').first()).toBeVisible({ timeout: 60_000 });
+
+  // 卡片路径链接按 title 精确定位（聊天页里 `.hover:underline` 有多处）
+  const pathLink = chatPage.locator('button[title*="linked.txt"]').first();
+  await expect(pathLink).toBeVisible({ timeout: 30_000 });
+  await pathLink.click();
+
+  const page = await app!.waitForPage('monaco/index.html', 60_000);
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  // 非新增 + 工具卡片来源 → 打开即落变更档（FR-003），两侧原文经 SSH 取回
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 60_000 });
+  await expect(changes).toHaveAttribute('aria-pressed', 'true');
+  await expect(changes).toBeEnabled();
+});
+
 // ==================== 冷启动 / 生命周期 ====================
 
 /**

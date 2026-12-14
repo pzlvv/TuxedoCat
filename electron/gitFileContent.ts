@@ -67,3 +67,29 @@ export function localFileContentRunner(
 ): FileContentRunner {
   return fileContentRunner(runner);
 }
+
+/** 打开前的 git 上下文（specs/040 FR-003 / AC-9）：是否在仓库内 + 文件是否有 HEAD 版本 */
+export interface GitFileFacts {
+  inGit: boolean;
+  hasHeadVersion: boolean;
+}
+
+/**
+ * 探一次「能否显示变更 / 是不是新增」这两件事实。
+ *
+ * 本地与远端共用同一实现（远端由 `createRemoteGitRunner` 提供 `GitCommandRunner`）：
+ * 判定口径只有一份——`rev-parse --is-inside-work-tree` 定「在不在仓库内」，
+ * `cat-file -e HEAD:<rel>`（`hasHeadVersion`）定「是不是新增」。非仓库时不再发第二条
+ * 命令（没有 HEAD 这个概念，`hasHeadVersion` 无意义）。
+ *
+ * 失败（超时 / 断链）向上抛，由调用方决定是置灰还是如实报错——不静默当成「不在仓库内」。
+ */
+export async function readGitFileFacts(
+  runner: GitCommandRunner,
+  rel: string,
+): Promise<GitFileFacts> {
+  const probe = await runner.run([...GIT_COMMON_ARGS, 'rev-parse', '--is-inside-work-tree']);
+  const inGit = probe.code === 0 && probe.stdout.trim() === 'true';
+  if (!inGit) return { inGit: false, hasHeadVersion: false };
+  return { inGit: true, hasHeadVersion: await fileContentRunner(runner).hasHeadVersion(rel) };
+}

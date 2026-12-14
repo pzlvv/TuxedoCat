@@ -1,5 +1,5 @@
-import { fileContentRunner } from '../../electron/gitFileContent';
-import { gitTail, type GitCommandRunner } from '../../electron/sidebarDocView';
+import { fileContentRunner, readGitFileFacts } from '../../electron/gitFileContent';
+import { GIT_COMMON_ARGS, gitTail, type GitCommandRunner } from '../../electron/sidebarDocView';
 import { createChecker, runTests } from './helpers/harness';
 
 /**
@@ -139,6 +139,40 @@ runTests('gitFileContent', async () => {
       thrown = err instanceof Error ? err.message : String(err);
     }
     check('diff 其它退出码是真失败（不当作「有改动」）', thrown.includes('git diff 失败'));
+  }
+
+  // ---------- readGitFileFacts（打开前的 git 上下文，specs/defects/remote-card-link-no-diff.md 的 RT-3） ----------
+  {
+    // 非仓库：只发探测那一条，不碰 `cat-file`（没有 HEAD 这个概念）
+    const calls: string[][] = [];
+    const facts = await readGitFileFacts(fakeRunner([
+      { match: ['rev-parse', '--is-inside-work-tree'], stdout: 'false\n' },
+    ], calls), 'a.ts');
+    check('非 git 工作区 → inGit=false、hasHeadVersion=false',
+      facts.inGit === false && facts.hasHeadVersion === false);
+    check('非仓库不发 cat-file', calls.filter((args) => args.includes('cat-file')).length === 0);
+    check('探测命令带 GIT_COMMON_ARGS（只读锁参数，不新写一套 git 口径）',
+      JSON.stringify(calls[0]?.slice(0, GIT_COMMON_ARGS.length)) === JSON.stringify([...GIT_COMMON_ARGS]));
+  }
+  {
+    // 仓库 + 文件有 HEAD 版本（非新增）
+    const facts = await readGitFileFacts(fakeRunner([
+      { match: ['rev-parse', '--is-inside-work-tree'], stdout: 'true\n' },
+      { match: ['rev-parse', '--verify', '-q', 'HEAD'], stdout: 'abc\n' },
+      { match: ['cat-file'], code: 0 },
+    ]), 'src/a.ts');
+    check('仓库内且文件有 HEAD 版本 → hasHeadVersion=true',
+      facts.inGit === true && facts.hasHeadVersion === true);
+  }
+  {
+    // 仓库 + 新增文件（cat-file 说 HEAD 里没有）
+    const facts = await readGitFileFacts(fakeRunner([
+      { match: ['rev-parse', '--is-inside-work-tree'], stdout: 'true\n' },
+      { match: ['rev-parse', '--verify', '-q', 'HEAD'], stdout: 'abc\n' },
+      { match: ['cat-file'], code: 128, stderr: 'fatal: Not a valid object name' },
+    ]), 'fresh.ts');
+    check('仓库内但文件无 HEAD 版本（新增）→ hasHeadVersion=false',
+      facts.inGit === true && facts.hasHeadVersion === false);
   }
 
   finish();
