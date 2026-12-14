@@ -25,6 +25,23 @@ export interface RemoteFileResolution {
 }
 
 /**
+ * 远程绝对路径 → 工作区相对路径（'/' 分隔）；根自身与根外返回 `null`。
+ *
+ * 变更视图的取数只认工作区相对路径（`DiffSource` 的 `rel`），而卡片链接给的是那台机器
+ * 上的绝对路径——换算与 `resolveRemoteFileWorkspace` 的前缀命中同一套语义（根尾斜杠先剥掉）。
+ * 根外的路径（来源视图兜底命中的 `/etc/hosts` 之类）没有 git 上下文，返回 `null` 让调用方
+ * 按「不给变更来源」处理。
+ */
+export function posixRelWithinRoot(root: string, abs: string): string | null {
+  const base = root.replace(/\/+$/, '');
+  if (base.length === 0 || abs === base) return null;
+  const prefix = `${base}/`;
+  if (!abs.startsWith(prefix)) return null;
+  const rel = abs.slice(prefix.length);
+  return rel.length > 0 ? rel : null;
+}
+
+/**
  * 把文件路径解析到一台远程机器上；解析不出（本地语义）返回 `null`。
  *
  * `refs`：打开集合，已按「活动项优先」排序；`viewRef`：来源视图所属工作区引用，

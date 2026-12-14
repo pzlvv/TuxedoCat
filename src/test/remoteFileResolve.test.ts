@@ -12,7 +12,7 @@
 
 import { createChecker, runTests } from './helpers/harness';
 import { localWorkspaceRef, remoteWorkspaceRef, type WorkspaceRef } from '../host/workspaceRef';
-import { resolveRemoteFileWorkspace } from '../host/remoteFileResolve';
+import { posixRelWithinRoot, resolveRemoteFileWorkspace } from '../host/remoteFileResolve';
 
 function endpointOf(ref: WorkspaceRef): string {
   return ref.endpoint ? `${ref.endpoint.user}@${ref.endpoint.host}` : 'local';
@@ -67,6 +67,13 @@ async function run(): Promise<void> {
     return hit !== null && endpointOf(hit.ref) === 'pz@lab-a';
   })());
   check('同名前缀目录不算命中（root 边界）', resolveRemoteFileWorkspace('/home/pz/proj-x/a.ts', [remoteA], undefined) === null);
+
+  // 绝对路径 → 工作区相对路径（卡片链接的 diff 取数只认 rel，specs/defects/remote-card-link-no-diff.md 的 RT-2）
+  check('根内文件给「/」分隔的相对路径', posixRelWithinRoot('/home/pz/proj', '/home/pz/proj/src/main.ts') === 'src/main.ts');
+  check('根尾斜杠不影响换算', posixRelWithinRoot('/home/pz/proj/', '/home/pz/proj/a.ts') === 'a.ts');
+  check('根自身不给相对路径', posixRelWithinRoot('/home/pz/proj', '/home/pz/proj') === null);
+  check('根外路径不给相对路径', posixRelWithinRoot('/home/pz/proj', '/etc/hosts') === null);
+  check('同名前缀目录不算根内', posixRelWithinRoot('/home/pz/proj', '/home/pz/proj-x/a.ts') === null);
 
   finish();
 }
