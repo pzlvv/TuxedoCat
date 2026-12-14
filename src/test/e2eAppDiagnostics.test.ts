@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import { CONFIG_DIR_NAME, LOG_FILE_NAME } from '../config/project';
 import {
   describePageUrl,
+  formatDiagnosticsReport,
   readAppLogExcerpt,
   redactSecrets,
   selectLifecycleLines,
@@ -108,6 +109,39 @@ runCases('e2e 失败取证', [
       } finally {
         fs.rmSync(homeDir, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: 'formatDiagnosticsReport：各段齐全、上限生效、脱敏生效',
+    run: () => {
+      const secret = 'sudo-p@ss';
+      const lines = formatDiagnosticsReport(
+        {
+          label: 'remoteSshExecution › 断连重连（failed）',
+          connected: true,
+          pages: ['about:blank', 'webview', 'titlebar'],
+          homeDir: '/tmp/home',
+          timeline: ['+1ms open webview', '+2ms close webview ws=ssh://h/p', '+3ms crash webview'],
+          logFile: '/tmp/home/.tuxedo-cat/logs/tuxedo-cat.log',
+          logTotalLines: 400,
+          // 现场看的是尾部：真证据（崩溃原因）在最后，前面的噪音要被上限吃掉
+          logLines: [
+            ...Array.from({ length: 300 }, (_, i) => `[workspace-tab] line-${i}`),
+            `[chat-view] render-process-gone: reason=crashed exitCode=139 password=${secret}`,
+          ],
+          outputTotalLines: 900,
+          outputLines: ['[main] workspace unavailable: ssh://h/p (boom)'],
+        },
+        [secret],
+      );
+      const text = lines.join('\n');
+      assert.ok(!text.includes(secret), '口令不得出现在取证输出里');
+      assert.ok(text.includes('[e2e-diag] browser.connected=true pages=3'));
+      assert.ok(text.includes('+3ms crash webview'), '时间线必须打出来');
+      assert.ok(text.includes('render-process-gone'), '应用日志必须打出来');
+      assert.ok(text.includes('workspace unavailable'), '应用输出必须打出来');
+      // 300 行日志被截到上限：报告行数应远小于「全量 + 其它段」
+      assert.ok(lines.length < 200, `报告行数应受上限约束，实际 ${lines.length}`);
     },
   },
 ]);

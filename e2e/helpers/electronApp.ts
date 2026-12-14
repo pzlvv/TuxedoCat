@@ -14,10 +14,9 @@ import {
   APP_OUTPUT_BUFFER_LINES,
   PageTimeline,
   describePageUrl,
+  formatDiagnosticsReport,
   readAppLogExcerpt,
-  redactSecrets,
   selectLifecycleLines,
-  tailLines,
 } from './appDiagnostics';
 
 /**
@@ -579,30 +578,30 @@ export async function launchApp(options: {
    * 能把证据带出来；`outputFile` 是给本地排查与其它车道留的一份副本。
    */
   const dumpDiagnostics = async (label: string, outputFile?: string): Promise<void> => {
+    // 取证本身绝不能抛：最常见的现场恰恰是 app 已经没了（CDP 断开、context 失效），
+    // 各段独立兜底，缺一段也把其余段打出来
+    let connected = false;
+    let pages: string[] = [];
+    try {
+      connected = browser.isConnected();
+      if (connected) pages = context.pages().map((page) => describePageUrl(page.url()));
+    } catch {
+      pages = ['<读取页面列表失败>'];
+    }
     const excerpt = readAppLogExcerpt(spawned.homeDir);
     const consoleLines = selectLifecycleLines(spawned.outputBuffer);
-    // 取证本身绝不能抛：最常见的现场恰恰是 app 已经没了（CDP 断开、context 失效），
-    // 这时候 context.pages() 会抛「Target page, context or browser has been closed」
-    const connected = browser.isConnected();
-    let pages: string[] = [];
-    if (connected) {
-      try {
-        pages = context.pages().map((page) => describePageUrl(page.url()));
-      } catch {
-        pages = ['<读取页面列表失败>'];
-      }
-    }
-    const lines = [
-      `[e2e-diag] ========== ${label} ==========`,
-      `[e2e-diag] browser.connected=${connected} pages=${pages.length} ${JSON.stringify(pages)}`,
-      `[e2e-diag] home=${spawned.homeDir}`,
-      `[e2e-diag] 页面时间线（相对取证起点）:`,
-      ...timeline.format().map((line) => `[e2e-diag] ${line}`),
-      `[e2e-diag] 应用日志（${excerpt.file}，共 ${excerpt.totalLines} 行，命中生命周期行 ${excerpt.lines.length} 行）:`,
-      ...tailLines(excerpt.lines).map((line) => `[e2e-diag] ${line}`),
-      `[e2e-diag] 应用输出（缓冲 ${spawned.outputBuffer.length} 行，命中生命周期行 ${consoleLines.length} 行）:`,
-      ...tailLines(consoleLines).map((line) => `[e2e-diag] ${line}`),
-    ].map(redactSecrets);
+    const lines = formatDiagnosticsReport({
+      label,
+      connected,
+      pages,
+      homeDir: spawned.homeDir,
+      timeline: timeline.format(),
+      logFile: excerpt.file,
+      logTotalLines: excerpt.totalLines,
+      logLines: excerpt.lines,
+      outputTotalLines: spawned.outputBuffer.length,
+      outputLines: consoleLines,
+    });
     console.log(lines.join('\n'));
     if (outputFile) {
       await fs.promises.mkdir(path.dirname(outputFile), { recursive: true }).catch(() => undefined);

@@ -193,6 +193,10 @@ let cachedSecrets: string[] | null = null;
  * 同时替换 URI 编码形态——远端命令与 URL 里口令常以编码形态出现。
  *
  * `secrets` 可显式传入：单测据此锁定脱敏行为，不必依赖本机是否存在环境文件。
+ *
+ * **调用方一律写成 `(line) => redactSecrets(line)`**：`lines.map(redactSecrets)` 会把
+ * 下标当 `secrets` 传进来（`number is not iterable`），CI #292 上就是这么把整份取证
+ * 丢掉的。
  */
 export function redactSecrets(text: string, secrets?: readonly string[]): string {
   cachedSecrets ??= collectEnvironmentSecrets();
@@ -204,4 +208,49 @@ export function redactSecrets(text: string, secrets?: readonly string[]): string
     if (encoded !== secret) out = out.split(encoded).join('***');
   }
   return out;
+}
+
+/** 取证报告的原始素材（各段由调用方分别兜底，缺一段不影响其余段） */
+export interface DiagnosticsReport {
+  /** 标题：用例标题 + 结果（失败 / 超时） */
+  label: string;
+  /** CDP 是否还连着（false = 整个 app 没了） */
+  connected: boolean;
+  /** 当前页面种类清单 */
+  pages: readonly string[];
+  homeDir: string;
+  /** {@link PageTimeline.format} 的输出 */
+  timeline: readonly string[];
+  logFile: string;
+  logTotalLines: number;
+  /** 应用日志里命中生命周期行的原始行（未截断） */
+  logLines: readonly string[];
+  outputTotalLines: number;
+  /** 子进程输出里命中生命周期行的原始行（未截断） */
+  outputLines: readonly string[];
+}
+
+/**
+ * 组装取证报告（纯函数）。
+ *
+ * 上限与脱敏只在这里发生：把它们从采集里分出来，才能在没有浏览器 / 没有应用的情况下
+ * 单测锁住（`src/test/e2eAppDiagnostics.test.ts`）——取证只在失败时才跑，写错了没人会
+ * 发现，而它承担的两件事（脱敏、有上限）都不允许出错。
+ */
+export function formatDiagnosticsReport(
+  report: DiagnosticsReport,
+  secrets?: readonly string[],
+): string[] {
+  const lines = [
+    `[e2e-diag] ========== ${report.label} ==========`,
+    `[e2e-diag] browser.connected=${report.connected} pages=${report.pages.length} ${JSON.stringify(report.pages)}`,
+    `[e2e-diag] home=${report.homeDir}`,
+    '[e2e-diag] 页面时间线（相对取证起点）:',
+    ...report.timeline.map((line) => `[e2e-diag] ${line}`),
+    `[e2e-diag] 应用日志（${report.logFile}，共 ${report.logTotalLines} 行，命中生命周期行 ${report.logLines.length} 行）:`,
+    ...tailLines(report.logLines).map((line) => `[e2e-diag] ${line}`),
+    `[e2e-diag] 应用输出（缓冲 ${report.outputTotalLines} 行，命中生命周期行 ${report.outputLines.length} 行）:`,
+    ...tailLines(report.outputLines).map((line) => `[e2e-diag] ${line}`),
+  ];
+  return lines.map((line) => redactSecrets(line, secrets));
 }
