@@ -114,17 +114,14 @@ import {
 } from './sidebarFilesRemote.js';
 import {
   buildDocRows,
-  buildRemoteGitBatchScript,
-  buildRemoteGitCommand,
-  buildRemoteLineCountsCommand,
   collectGitEntries,
   collectRecordEntries,
   localGitRunner,
-  parseGitBatchOutput,
   probeGitWorkspace,
   type ChangeScope,
   type GitCommandRunner,
 } from './sidebarDocView.js';
+import { createRemoteGitRunner, type RemoteGitOpCounts } from './remoteGitRunner.js';
 import { localFileContentRunner } from './gitFileContent.js';
 // 非 git 工作区里「全部变更」视图的判别值（specs/041 FR-003 / AC-7）：渲染层据此显示
 // 提示而不是空列表。常量放在 sidebarFilesMode 之外——它是 IPC 回包的取值，不是模式逻辑
@@ -226,15 +223,7 @@ const E2E_REMOTE_GIT_OPS_ENV = `${ENV_PREFIX}_E2E_REMOTE_GIT_OPS`;
  */
 const E2E_SLOW_LOADED_ENV = `${ENV_PREFIX}_E2E_SLOW_LOADED_MS`;
 
-/** 远端取数计数的落点（只在 `E2E_REMOTE_GIT_OPS_ENV` 打开时存在） */
-interface RemoteGitOpCounts {
-  run: number;
-  runBatch: number;
-  lineCounts: number;
-  readFile: number;
-  exists: number;
-}
-
+/** 远端取数计数的落点（只在 `E2E_REMOTE_GIT_OPS_ENV` 打开时存在；形状归执行器模块） */
 /**
  * e2e 计数落点；开关未打开时是 null（产品路径上只有一个 null 判断）。
  *
@@ -5704,68 +5693,11 @@ function setupIpc(): void {
       return { ok: false, error: message };
     }
   });
-  const remoteGitRunner = (client: SshClient, root: string): GitCommandRunner => {
-    const posixJoin = (a: string, b: string): string => `${a.replace(/\/+$/, '')}/${b}`;
-    // e2e 计数钩子（`E2E_REMOTE_GIT_OPS_ENV` 未设置时是 null，产品路径上只多一次判断）
-    const counts = e2eRemoteGitOps;
-    return {
-      run: async (args) => {
-        if (counts) counts.run += 1;
-        const out = await client.exec(buildRemoteGitCommand(root, args));
-        if (out.code === null) throw new Error('远端 git 命令超时或未给出退出码');
-        return { code: out.code, stdout: out.stdout, stderr: out.stderr };
-      },
-      // 多条命令一次 exec：每条之间往返一次就是几百毫秒固定开销，而变更清单一次就要
-      // 三条事实（specs/defects/remote-change-list-n-plus-one-round-trips.md）。
-      // 脚本由纯函数生成（`buildRemoteGitBatchScript`），输出按标记还原，单条命令非零
-      // 退出不影响其它段；每条命令都带 `-C <root>`（与逐条 `run` 同一份拼接，
-      // specs/defects/remote-git-batch-drops-worktree-cwd.md）。
-      runBatch: async (commands) => {
-        if (commands.length === 0) return [];
-        if (counts) counts.runBatch += 1;
-        const out = await client.exec(buildRemoteGitBatchScript(root, commands));
-        if (out.code === null) throw new Error('远端 git 批处理超时或未给出退出码');
-        return parseGitBatchOutput(out.stdout, commands.length);
-      },
-      readFile: async (rel) => {
-        if (counts) counts.readFile += 1;
-        try {
-          return (await client.readFileBuffer(posixJoin(root, rel))).toString('utf8');
-        } catch {
-          return null;
-        }
-      },
-      // 行数留在远端数：逐文件 readFile 会把整份文件经 SFTP 拉回宿主只为数行数。
-      // 脚本与 `sh -c` 的 `$0` 占位由 `buildRemoteLineCountsCommand` 唯一一份给出
-      //（`specs/defects/remote-line-counts-shifts-cwd-into-first-path.md`）。
-      lineCounts: async (rels) => {
-        const lineCounts = new Map<string, number>();
-        if (rels.length === 0) return lineCounts;
-        if (counts) counts.lineCounts += 1;
-        const out = await client.exec(buildRemoteLineCountsCommand(root, rels));
-        if (out.code !== 0) {
-          throw new Error(`远端计行失败: ${out.stderr.trim() || `退出码 ${out.code}`}`);
-        }
-        for (const line of out.stdout.split('\n')) {
-          if (line.length === 0) continue;
-          const tab = line.indexOf('\t');
-          if (tab <= 0) continue;
-          const value = Number.parseInt(line.slice(0, tab), 10);
-          if (!Number.isFinite(value)) continue;
-          lineCounts.set(line.slice(tab + 1), value);
-        }
-        return lineCounts;
-      },
-      exists: async (rel) => {
-        if (counts) counts.exists += 1;
-        try {
-          return (await client.stat(posixJoin(root, rel))).exists;
-        } catch {
-          return false;
-        }
-      },
-    };
-  };
+  // 远端 git 执行器的实现只有一份（`electron/remoteGitRunner.ts`）：查看器的变更档
+  // 也走同一个执行器（`ElectronUIHost.registerDiffResponder` 的 remote 分支），
+  // 这里只把 e2e 计数落点接上。
+  const remoteGitRunner = (client: SshClient, root: string): GitCommandRunner =>
+    createRemoteGitRunner(client, root, e2eRemoteGitOps);
 
   const remoteMetaAccess = (client: SshClient): RemoteMetaAccess => ({
     homeDir: () => client.homeDir(),

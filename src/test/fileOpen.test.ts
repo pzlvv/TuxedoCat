@@ -127,9 +127,9 @@ runTests('fileOpen + markdown 预览', async () => {
   check('changes 来源 + 有 HEAD 版本 → 初始落变更视图',
     diffCalls.length === 1
       && (diffCalls[0].init as { initialView: string }).initialView === 'changes');
-  check('磁盘来源带 kind 判别值（与 overlay 来源互斥）',
+  check('磁盘来源带 kind 判别值（与 overlay / remote 来源互斥）',
     JSON.stringify((diffCalls[0]?.init as { diffSource: unknown }).diffSource)
-      === JSON.stringify({ kind: 'disk', root: tmp, rel: 'doc.md' }));
+      === JSON.stringify({ kind: 'local', root: tmp, rel: 'doc.md' }));
   diffCalls.length = 0;
   await openLocalWorkspaceFile(
     recordingBridge(diffCalls), tmp, 'doc.md', 'changes',
@@ -277,6 +277,19 @@ runTests('fileOpen + markdown 预览', async () => {
   remoteCalls.length = 0;
   await openRemoteWorkspaceFile(bridge, reader, endpoint, '/srv/remote', 'note.txt', 'tree', async () => ({ inGit: false, hasHeadVersion: false }));
   check('远程 txt 仍走文本查看器出口', remoteCalls.length === 1 && remoteCalls[0].method === 'text');
+
+  // 远程变更档的来源必须带 endpoint：宿主据此选远端 git（SSH exec）与 SFTP 读当前侧，
+  // 只给 root + rel 时宿主分不出「远端路径」与「本地路径」
+  //（specs/defects/remote-monaco-diff-reads-local-disk.md 的 RT-2）
+  remoteCalls.length = 0;
+  await openRemoteWorkspaceFile(bridge, reader, endpoint, '/srv/remote', 'note.txt', 'changes', async () => ({ inGit: true, hasHeadVersion: true }));
+  check('远程 txt 非新增 + changes 来源 → 初始落变更视图',
+    remoteCalls.length === 1
+      && remoteCalls[0].method === 'text'
+      && (remoteCalls[0].init as { initialView: string }).initialView === 'changes');
+  check('远程变更来源是带 endpoint 的判别值（与本地来源互斥）',
+    JSON.stringify((remoteCalls[0]?.init as { diffSource: unknown }).diffSource)
+      === JSON.stringify({ kind: 'remote', endpoint, root: '/srv/remote', rel: 'note.txt' }));
 
   remoteCalls.length = 0;
   await openRemoteWorkspaceFile(bridge, reader, endpoint, '/srv/remote', 'logo.png', 'tree', async () => ({ inGit: false, hasHeadVersion: false }));

@@ -47,7 +47,8 @@ import { imageMimeFor, classifyFileForOpen } from './fileTypes.js';
 import { remoteFileReaderFor, sharedClientFor } from './sidebarFilesRemote.js';
 import { connectionReadyFileInvalidation } from './connectionReadySidebar.js';
 import { localGitRunner } from './sidebarDocView.js';
-import { localFileContentRunner } from './gitFileContent.js';
+import { fileContentRunner } from './gitFileContent.js';
+import { createRemoteGitRunner } from './remoteGitRunner.js';
 import { buildDiffResult } from './monacoDiff.js';
 import {
   openOverlayWorkspaceFile,
@@ -368,7 +369,7 @@ export class ElectronUIHost implements UIHost {
     try {
       const probe = await runner.run(['rev-parse', '--is-inside-work-tree']);
       if (probe.code !== 0 || probe.stdout.trim() !== 'true') return null;
-      const content = localFileContentRunner(runner);
+      const content = fileContentRunner(runner);
       return { root: ref.path, rel, hasHead: await content.hasHeadVersion(rel) };
     } catch (err) {
       this.log(`git file context failed (${abs}):`, err);
@@ -439,7 +440,7 @@ export class ElectronUIHost implements UIHost {
         watchTarget: { kind: 'local', filePath },
         selectedLines: target ?? undefined,
         initialView: gitFile ? resolveInitialView('toolLink', !gitFile.hasHead) : 'full',
-        diffSource: gitFile ? { kind: 'disk', root: gitFile.root, rel: gitFile.rel } : null,
+        diffSource: gitFile ? { kind: 'local', root: gitFile.root, rel: gitFile.rel } : null,
         canDiff: gitFile !== null,
       });
       return;
@@ -453,7 +454,7 @@ export class ElectronUIHost implements UIHost {
       title: path.basename(filePath),
       watchTarget: { kind: 'local', filePath },
       initialView: gitFile ? resolveInitialView('toolLink', !gitFile.hasHead) : 'full',
-      diffSource: gitFile ? { kind: 'disk', root: gitFile.root, rel: gitFile.rel } : null,
+      diffSource: gitFile ? { kind: 'local', root: gitFile.root, rel: gitFile.rel } : null,
       canDiff: gitFile !== null,
     });
   }
@@ -1215,7 +1216,7 @@ export class ElectronUIHost implements UIHost {
   /**
    * 变更视图的按需应答（specs/040 FR-001 / 边界第 1 条）。
    *
-   * 页面经 `monaco-request-diff` 索取两侧原文；主进程跑 `git show HEAD:<rel>` 与读盘。
+   * 页面经 `monaco-request-diff` 索取两侧原文；主进程按来源判别值取 `HEAD` 版本与当前内容。
    * 发送方必须是本查看器窗口（`event.sender === webContents`），失败回 error 而不是
    * 静默空态。窗口关闭时注销监听，避免短命窗口堆积 handler。
    */
@@ -1225,8 +1226,9 @@ export class ElectronUIHost implements UIHost {
       const requestId = (payload as { requestId?: unknown } | null)?.requestId;
       const result = await (async () => {
         try {
-          // 两条来源是不同的事实（specs/047 FR-004）：磁盘侧由主进程跑 git + 读盘；
-          // Overlay 对话两侧原文都由 Core 在视图里取（宿主读不到视图里的 `.git`）。
+          // 三条来源是不同的事实（specs/047 FR-004）：本地磁盘跑本地 git + 读盘；
+          // 远端工作区两侧原文都只在远端机器上（SSH exec + SFTP）；Overlay 对话
+          // 两侧原文都由 Core 在视图里取（宿主读不到视图里的 `.git`）。
           if (source.kind === 'overlay') {
             const diff = await requestWorkViewFileDiff(source.sessionId, source.rel);
             if (!diff.ok) return { kind: 'error' as const, message: diff.error };
@@ -1236,7 +1238,20 @@ export class ElectronUIHost implements UIHost {
             }
             return buildDiffResult(diff.before, diff.after);
           }
-          const runner = localFileContentRunner(localGitRunner(source.root));
+          if (source.kind === 'remote') {
+            // 与变更清单同一份远端执行器（`createRemoteGitRunner`）+ 与双击打开同一份
+            // SFTP 读原语（`remoteFileReaderFor`）：远端路径不能交给宿主 `git` / `fs`
+            // （specs/defects/remote-monaco-diff-reads-local-disk.md）
+            const remoteLog = (...args: unknown[]): void => this.writeLog(...args);
+            const client = await sharedClientFor(source.endpoint, remoteLog);
+            const runner = fileContentRunner(createRemoteGitRunner(client, source.root, null));
+            const [head, current] = await Promise.all([
+              runner.showAtHead(source.rel),
+              remoteFileReaderFor(source.endpoint, remoteLog).readText(path.posix.join(source.root, source.rel)),
+            ]);
+            return buildDiffResult(head, current);
+          }
+          const runner = fileContentRunner(localGitRunner(source.root));
           const [head, current] = await Promise.all([
             runner.showAtHead(source.rel),
             fs.promises.readFile(path.join(source.root, source.rel), 'utf-8'),
