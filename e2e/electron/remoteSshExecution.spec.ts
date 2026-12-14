@@ -546,6 +546,48 @@ test('US-42 远程（SSH）文件浏览：树来自远端、悬停显示修改�
 });
 
 /**
+ * specs/defects/remote-monaco-diff-reads-local-disk.md（RT-1）。
+ *
+ * 远程（SSH）工作区里双击一个相对 HEAD 有改动的文本文件 → 点「变更」必须出现左右对比。
+ * 现状是错误态「无法读取变更，请重试」：变更档的两侧原文由查看器窗口向主进程索取，
+ * 主进程那条应答（`ElectronUIHost.registerDiffResponder`）固定按本地磁盘取数——
+ * `git -C <远端路径>` 与 `fs.readFile(<远端路径>)` 在宿主上都不可能成功，于是应答
+ * 恒为 error。两侧原文只存在于远端机器上，这是本条用例能在真机上先红的原因。
+ */
+test('US-38 specs/040 FR-004 远程文本窗口：双击改动文件后点「变更」显示左右对比', async () => {
+  // 远端建仓 + 一处已跟踪改动。用例体放宽到 180s：本项目档是 60s，而这一条除了
+  // 「建链 → 开窗」还要算上远端冷部署（首次连接上传 Core / ripgrep，远超 60s 档）
+  test.setTimeout(180_000);
+  const repo = `${remoteWs}/diffrepo`;
+  await sshExec(
+    `rm -rf ${repo} && mkdir -p ${repo} && cd ${repo}`
+      + ' && git init -q && git config user.email e2e@example.com && git config user.name e2e'
+      + " && printf 'l1\\nl2\\n' > changed.txt && git add -A && git commit -qm base"
+      + " && printf 'l1\\nl2\\nl3\\n' > changed.txt",
+  );
+  await launchWithRemoteWorkspace(repo);
+  const sb = await app!.sidebarPage();
+  await sb.locator('#filesHeader').click();
+
+  // 文件树双击 → 文本查看器（来源 `tree` 恒落全文）
+  const row = sb.locator('#filesTree .file-row[data-path="changed.txt"]');
+  await expect(row).toBeVisible({ timeout: 60_000 });
+  await row.dblclick();
+
+  const page = await app!.waitForPage('monaco/index.html', 60_000);
+  const changes = page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]');
+  // 变更按钮可点：非 git 远程工作区在这里是置灰的，本用例的仓在 git 里
+  await expect(changes).toBeEnabled({ timeout: 30_000 });
+  await changes.click();
+
+  // 判定：落到左右对比（`.monaco-diff-editor`），而不是错误态。
+  // 错误态与空态共用 `#empty-state`，文案是「无法读取变更，请重试」（specs/040 AC-2）
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('#empty-state')).toBeHidden();
+  await expect(changes).toHaveAttribute('aria-pressed', 'true');
+});
+
+/**
  * specs/defects/sidebar-file-tree-stale-after-ssh-reconnect.md（RT-3）。
  *
  * 侧栏文件池与 Core 传输层是**两条独立的 SSH 连接**：远端不可用时两条都失败，Core 那侧

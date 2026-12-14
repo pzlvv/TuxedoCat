@@ -118,15 +118,19 @@ export interface FileOpenBridge {
 /**
  * 变更视图的取数来源（specs/040 FR-001 / specs/047 FR-004）。
  *
- * 两条来源是不同的事实，因此做成判别联合而不是「带 sessionId 的可选字段」
+ * 三条来源是不同的事实，因此做成判别联合而不是「带 endpoint 的可选字段」
  * （[docs/architecture/principles.md 第 2 节](../../docs/architecture/principles.md#2-不让接口--参数可选)）：
- * - `disk`：磁盘工作区，主进程跑 `git show HEAD:<rel>` + 读盘（本地 / 远程都走这一支）；
+ * - `local`：本地磁盘工作区，主进程 spawn `git -C <root>` + 读本地盘；
+ * - `remote`：SSH 工作区，`root` 是**远端**的 POSIX 路径，主进程按 `endpoint` 走
+ *   SSH exec 的同一个 `GitCommandRunner` + SFTP 读当前侧（两侧原文都只在远端机器上，
+ *   宿主按本地路径取数必然失败，见 `specs/defects/remote-monaco-diff-reads-local-disk.md`）；
  * - `overlay`：Overlay 对话，两侧原文都由 Core 在视图里取（宿主读不到视图里的 `.git`）。
  *
  * `null` = 没有 git 上下文（虚拟文档 / 非 git 工作区）。
  */
 export type DiffSource =
-  | { kind: 'disk'; root: string; rel: string }
+  | { kind: 'local'; root: string; rel: string }
+  | { kind: 'remote'; endpoint: WorkspaceEndpoint; root: string; rel: string }
   | { kind: 'overlay'; sessionId: string; rel: string };
 
 /** 远端文件读取原语（`electron/sidebarFilesRemote.ts` 提供，SFTP 实现） */
@@ -176,7 +180,7 @@ export async function openLocalWorkspaceFile(
   const git = textual ? await gitContext(rel) : { inGit: false, hasHeadVersion: false };
   const initialView = resolveInitialView(source, textual ? !git.hasHeadVersion : false);
   // 非 git 工作区没有可对比的 HEAD（AC-9）：不传 diffSource，按钮在页面里置灰
-  const diffSource: DiffSource | null = git.inGit ? { kind: 'disk', root, rel } : null;
+  const diffSource: DiffSource | null = git.inGit ? { kind: 'local', root, rel } : null;
   if (kind === 'image') {
     const bytes = await fs.promises.readFile(abs);
     await bridge.openImageViewer({
@@ -247,12 +251,12 @@ export async function openRemoteWorkspaceFile(
   if (kind === 'binary') {
     throw new Error(REMOTE_BINARY_UNSUPPORTED);
   }
-  // 变更视图同样支持远程（specs/040 FR-004 最后一句）：diffSource 只带 root + rel，
-  // 主进程按 endpoint 选 SSH exec 的 runner，页面拿到的仍是两侧原文
+  // 变更视图同样支持远程（specs/040 FR-004 最后一句）：判别值带 endpoint，查看器窗口
+  // 据此走 SSH exec 的同一个 `GitCommandRunner` + SFTP 读当前侧；页面拿到的仍是两侧原文
   const textual = kind === 'text' || kind === 'markdown' || kind === 'sniff';
   const git = textual ? await gitContext(rel) : { inGit: false, hasHeadVersion: false };
   const initialView = resolveInitialView(source, textual ? !git.hasHeadVersion : false);
-  const diffSource: DiffSource | null = git.inGit ? { kind: 'disk', root, rel } : null;
+  const diffSource: DiffSource | null = git.inGit ? { kind: 'remote', endpoint, root, rel } : null;
   if (kind === 'image') {
     const bytes = await reader.readBytes(abs);
     await bridge.openImageViewer({
