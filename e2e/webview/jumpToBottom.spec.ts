@@ -518,3 +518,60 @@ test('US-47 滚离后发送消息回底（末位是 role=user 的后台任务通
   await expect(page.getByText('这一轮的回复正文。').first()).toBeVisible({ timeout: 10_000 });
   await expectAtBottom(page);
 });
+
+/**
+ * 「重试回底」（docs/hosts/webview-ui.md 第 11 节）：LLM 失败通知上的「重试」（以及用户
+ * 中断通知上的「继续」）是用户动作，与发送消息、选择框应答同权——复位滚离抑制并强制
+ * 回底，重试后的流式回复继续自动跟随。重试不追加用户消息节点，「真正的用户消息到达」
+ * 复位入口不覆盖这里，必须由点击入口显式触发（`handleRetryQuery` 经 `forceScrollKey`）；
+ * 少了这一步，上一轮留下的滚离状态会把重试后的回复挡在视口外——用户点了重试却看不到新内容。
+ */
+test('US-73 点击重试复位滚离抑制并回底，重试后的回复恢复自动跟随', async () => {
+  const { page, host } = handle;
+  await setupTallConversation(page);
+  const sent = await host.waitForSent('sendMessage');
+  const sessionId = sent.sessionId as string;
+  await page.waitForTimeout(300);
+
+  // 注入 once 失败通知（core 的 `message` 事件 → 宿主 addMessage，specs/036）
+  await host.send({
+    type: 'addMessage', sessionId, role: 'system',
+    content: '❌ **LLM API Error**\n\n请求失败，请稍后再试。', once: true, noticeKind: 'llmError',
+  });
+  const retry = page.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible({ timeout: 10_000 });
+
+  // 用户向上翻阅（真实滚轮）→ 滚离抑制置位；随后把视口停到距底 20px 处，让重试按钮
+  // 仍在容器可视区内。这一步是向下滚，不越过「回底」2px 判定带，所以滚离抑制保持置位
+  // ——与「用户翻了一段又滚回来看见按钮但还没贴底」同构。
+  await expect(async () => {
+    await page.mouse.move(640, 200);
+    await page.mouse.wheel(0, -800);
+    await expectAwayFromBottom(page, 300);
+  }).toPass({ timeout: 20_000 });
+  await page.evaluate(() => {
+    const el = document.querySelector('.messages-container');
+    if (!el) throw new Error('messages-container missing');
+    el.scrollTop = el.scrollHeight - el.clientHeight - 20;
+  });
+  await waitForScrollDispatch(page);
+  expect(await distanceFromBottom(page)).toBeGreaterThan(10);
+
+  // 用真实指针点按钮（不靠 Playwright 的元素自动滚入视口——那会顺带把滚离状态复位掉，
+  // 测到的就不是重试入口的复位语义了）：按钮中心必须落在滚动容器可视区内
+  const containerBox = await page.locator('.messages-container').boundingBox();
+  const retryBox = await retry.boundingBox();
+  expect(containerBox).not.toBeNull();
+  expect(retryBox).not.toBeNull();
+  const retryCenterY = retryBox!.y + retryBox!.height / 2;
+  expect(retryCenterY).toBeGreaterThan(containerBox!.y);
+  expect(retryCenterY).toBeLessThan(containerBox!.y + containerBox!.height - 1);
+
+  // 点击重试：复位滚离抑制并强制回底，重试后的流式回复继续跟随到底
+  await host.setTurn({ text: '重试后的回复正文。\n\n' + '回复内容，用于撑高消息列表。'.repeat(400), chunkDelayMs: 5 });
+  const turnsBefore = await page.evaluate(() => (window as any).__fakeHost.turnsDone as number);
+  await page.mouse.click(retryBox!.x + retryBox!.width / 2, retryBox!.y + retryBox!.height / 2);
+  await expect(page.getByText('重试后的回复正文。').first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForFunction((n) => (window as any).__fakeHost.turnsDone >= n + 1, turnsBefore, { timeout: 20_000 });
+  await expectAtBottom(page);
+});

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, memo, forwardRef, useImperativeHandle, useRef, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, memo, forwardRef, useImperativeHandle, useRef, useMemo, useEffect, useLayoutEffect } from 'react';
 import { Icon } from './Icon';
 import TextareaAutosize from 'react-textarea-autosize';
 import { ConfigProvider, Dropdown } from 'antd';
@@ -7,7 +7,7 @@ import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes';
 import type { ModelRef } from '../shared/llm/modelRef';
 import { postMessage, getWindowSessionId } from './webviewEnv';
 import { abortHoverTipEnabled, type AbortButtonState } from '../host/abortButtonState';
-import type { TodoProgress } from '../host/todoProgress';
+import { currentTodoIndex, type TodoProgress } from '../host/todoProgress';
 import { TODO_STATUS_COLOR } from './tools/TodoWrite';
 import { resolveInputDisabledReason, resolveInputPlaceholderText } from './inputAreaState';
 import { isAgentCreator, type SessionCreator } from '../shared/sessionCreator';
@@ -71,6 +71,89 @@ const ABORT_TIP_DELAY_MS = 1000;
 
 /** 任务进度浮层的悬停显示延迟（docs/features/todo-list.md FR-003） */
 const TODO_TIP_DELAY_MS = 100;
+
+/**
+ * 悬停浮层的移出宽限（docs/features/todo-list.md FR-003 / docs/features/abort-button.md FR-004）：
+ * 指针离开按钮后等这么久才隐藏——期间移回按钮或移入浮层即保持不关，既挡住指针抖动的闪烁，
+ * 也给「从按钮挪到浮层上继续看」留出时间（两个悬停浮层同一口径）。
+ */
+const TIP_HIDE_DELAY_MS = 500;
+
+/**
+ * 悬停浮层的显隐状态机：两个悬停浮层（abort 运行明细、任务进度清单）共用这一份实现。
+ *
+ * - 指针进入触发元素满 `showDelayMs` 才显示，不足即移出则取消；
+ * - 指针离开触发元素或浮层后等 `TIP_HIDE_DELAY_MS` 再隐藏，期间移回任一方即取消隐藏；
+ * - `enabled` 转假即立刻隐藏并清掉计时（判定口径由调用方给定，不在这里另写 `if`）。
+ *
+ * 返回的 `hoverHandlers` 同时挂在触发元素与浮层上——浮层接收指针事件，指针停在浮层上时
+ * 不会因为它离开了按钮而关闭。
+ */
+function useHoverTip(enabled: boolean, showDelayMs: number) {
+  const [visible, setVisible] = useState(false);
+  const visibleRef = useRef(false);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (showTimerRef.current !== null) {
+      clearTimeout(showTimerRef.current);
+      showTimerRef.current = null;
+    }
+    if (hideTimerRef.current !== null) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+  }, []);
+
+  const hideNow = useCallback(() => {
+    clearTimers();
+    visibleRef.current = false;
+    setVisible(false);
+  }, [clearTimers]);
+
+  const onMouseEnter = useCallback(() => {
+    if (!enabledRef.current) return;
+    // 移回触发元素 / 移入浮层：取消待执行的隐藏
+    if (hideTimerRef.current !== null) {
+      clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    // 已显示（从浮层移回按钮）或显示计时已在跑：不重新计时
+    if (visibleRef.current || showTimerRef.current !== null) return;
+    showTimerRef.current = setTimeout(() => {
+      showTimerRef.current = null;
+      if (!enabledRef.current) return;
+      visibleRef.current = true;
+      setVisible(true);
+    }, showDelayMs);
+  }, [showDelayMs]);
+
+  const onMouseLeave = useCallback(() => {
+    // 还没显示就移出：取消显示计时，浮层不出现
+    if (showTimerRef.current !== null) {
+      clearTimeout(showTimerRef.current);
+      showTimerRef.current = null;
+    }
+    if (!visibleRef.current || hideTimerRef.current !== null) return;
+    hideTimerRef.current = setTimeout(() => {
+      hideTimerRef.current = null;
+      visibleRef.current = false;
+      setVisible(false);
+    }, TIP_HIDE_DELAY_MS);
+  }, []);
+
+  // 不再可用（按钮转灰 / 明细清空 / 没有清单）即立刻隐藏，不等宽限
+  useEffect(() => {
+    if (!enabled) hideNow();
+  }, [enabled, hideNow]);
+
+  useEffect(() => clearTimers, [clearTimers]);
+
+  return { visible, hideNow, hoverHandlers: { onMouseEnter, onMouseLeave } };
+}
 
 interface InputAreaProps {
   inputFocused: boolean;
@@ -373,31 +456,20 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
 
   // ==================== abort 悬停明细浮层（specs/019 FR-002；specs/054 FR-004 / FR-005） ====================
 
-  // 红 / 黄两态都可点，只要有明细就起 1s 计时；移出取消 / 立即隐藏；内容随快照刷新。
-  // 浮层 pointer-events-none：只读投影，指针事件穿透（点击不产生任何上行），也避免
-  // 移入浮层误触按钮 mouseleave。启用判定走 `abortHoverTipEnabled` 这一份实现
-  // （docs/features/abort-button.md FR-004），不在组件里另写 `if`。
+  // 红 / 黄两态都可点，只要有明细就起 1s 显示计时；移出后等 0.5s 宽限再隐藏，期间移回
+  // 按钮或移入浮层即保持不关（显隐状态机在 useHoverTip 一份实现里）；内容随快照刷新。
+  // 浮层接收指针事件（指针停在浮层上不关闭），但它是只读投影：点击不产生任何上行。
+  // 启用判定走 `abortHoverTipEnabled` 这一份实现（docs/features/abort-button.md FR-004），
+  // 不在组件里另写 `if`。
   const abortTipHasDetail = abortHoverDetail.tasks.length > 0 || abortHoverDetail.subAgents.length > 0;
   const abortTipEnabled = abortHoverTipEnabled(abortButtonState, abortTipHasDetail);
-  const [abortTipVisible, setAbortTipVisible] = useState(false);
-  const abortTipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const closeAbortTip = useCallback(() => {
-    if (abortTipTimerRef.current !== null) {
-      clearTimeout(abortTipTimerRef.current);
-      abortTipTimerRef.current = null;
-    }
-    setAbortTipVisible(false);
-  }, []);
+  const { visible: abortTipVisible, hideNow: hideAbortTip, hoverHandlers: abortTipHover } =
+    useHoverTip(abortTipEnabled, ABORT_TIP_DELAY_MS);
   useEffect(() => {
-    // 浮层不再可用（转灰 / 明细清空）或切换会话：取消计时并立即隐藏（specs/019 FR-003）
-    if (!abortTipEnabled) closeAbortTip();
-  }, [abortTipEnabled, closeAbortTip]);
-  useEffect(() => {
-    closeAbortTip();
-  }, [sessionId, closeAbortTip]);
-  useEffect(() => () => {
-    if (abortTipTimerRef.current !== null) clearTimeout(abortTipTimerRef.current);
-  }, []);
+    // 切换会话：取消计时并立即隐藏（specs/019 FR-003）；转灰 / 明细清空由 useHoverTip 的
+    // `enabled` 分支处理
+    hideAbortTip();
+  }, [sessionId, hideAbortTip]);
 
   // 已执行时间的读数来源（specs/054 FR-005）：浮层可见时每秒推进一次「当前时刻」，
   // 隐藏后停止——不在不可见时维护常驻定时器。开始时刻来自快照（事实），时长在这里
@@ -426,35 +498,44 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
 
   // ==================== 任务进度按钮与浮层（docs/features/todo-list.md FR-003） ====================
 
-  // 悬停 100ms 出浮层；点击固定（指针移出不隐藏）、再点恢复悬停规则；切换会话复位。
-  // 浮层是只读投影（点击不产生任何上行，也不改变固定状态），但接收指针事件的口径分两态：
-  // 悬停态穿透（`pointer-events: none`——否则指针移进浮层即触发按钮 mouseleave，
-  // FR-003 的「未固定移出立即隐藏」失效）；固定态接收指针事件，好让长清单能在浮层内
-  // 滚动、条目文字能选中复制（见 docs/features/todo-list.md FR-003 与「边界与错误路径」
-  // 的「清单很长」条目）。
-  const [todoTipVisible, setTodoTipVisible] = useState(false);
-  const [todoTipPinned, setTodoTipPinned] = useState(false);
-  const todoHoveredRef = useRef(false);
-  const todoTipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearTodoTipTimer = useCallback(() => {
-    if (todoTipTimerRef.current !== null) {
-      clearTimeout(todoTipTimerRef.current);
-      todoTipTimerRef.current = null;
-    }
-  }, []);
-  const hideTodoTip = useCallback(() => {
-    clearTodoTipTimer();
-    setTodoTipVisible(false);
-  }, [clearTodoTipTimer]);
-  // 切换会话：取消计时、复位固定态与可见态（新对话按悬停规则）
+  // 悬停 100ms 出浮层；移出后等 0.5s 宽限再隐藏，期间移回按钮或移入浮层即保持不关；
+  // 切换会话复位。浮层是只读投影（点击不产生任何上行），但接收指针事件——长清单能在浮层
+  // 内滚动、条目文字能选中复制，因此不再需要「点击固定」那一层状态。
+  const { visible: todoTipVisible, hideNow: hideTodoTip, hoverHandlers: todoTipHover } =
+    useHoverTip(todoProgress !== null, TODO_TIP_DELAY_MS);
+  // 切换会话：取消计时并隐藏（新对话的清单是另一份事实）
   useEffect(() => {
-    todoHoveredRef.current = false;
-    setTodoTipPinned(false);
     hideTodoTip();
   }, [sessionId, hideTodoTip]);
-  useEffect(() => () => {
-    if (todoTipTimerRef.current !== null) clearTimeout(todoTipTimerRef.current);
-  }, []);
+
+  // 每次浮层显示时把「当前任务」滚到浮层可视区中央（docs/features/todo-list.md FR-003）：
+  // 清单超出浮层高度才有滚动条，此时停在校准后的位置；短清单回到顶部。
+  const todoListRef = useRef<HTMLDivElement | null>(null);
+  const todoItemRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const prevTodoTipVisibleRef = useRef(false);
+  useLayoutEffect(() => {
+    const wasVisible = prevTodoTipVisibleRef.current;
+    prevTodoTipVisibleRef.current = todoTipVisible;
+    // 只在「由隐到显」的那一次定位：显示期间清单更新不把用户正在看的条目顶走
+    if (!todoTipVisible || wasVisible) return;
+    const list = todoListRef.current;
+    if (!list) return;
+    if (list.scrollHeight <= list.clientHeight) {
+      list.scrollTop = 0;
+      return;
+    }
+    const index = currentTodoIndex(todoProgress?.items ?? []);
+    const item = index >= 0 ? todoItemRefs.current[index] : null;
+    if (!item) {
+      list.scrollTop = 0;
+      return;
+    }
+    const listRect = list.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    const itemTop = itemRect.top - listRect.top + list.scrollTop;
+    const centered = itemTop - (list.clientHeight - itemRect.height) / 2;
+    list.scrollTop = Math.max(0, Math.min(centered, list.scrollHeight - list.clientHeight));
+  }, [todoTipVisible, todoProgress]);
 
   // Command history navigation state
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -1103,29 +1184,9 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
             <div className="relative flex-shrink-0">
               <button
                 data-todo-progress={`${todoProgress.done}/${todoProgress.total}`}
-                data-todo-progress-pinned={todoTipPinned ? 'true' : 'false'}
                 className="px-1.5 h-7 rounded-lg ui-fs-11 whitespace-nowrap transition-all"
-                style={{
-                  color: todoTipPinned ? colors.textPrimary : colors.textSystem,
-                  backgroundColor: todoTipPinned ? colors.bgSecondary : 'transparent',
-                }}
-                onMouseEnter={() => {
-                  todoHoveredRef.current = true;
-                  clearTodoTipTimer();
-                  todoTipTimerRef.current = setTimeout(() => setTodoTipVisible(true), TODO_TIP_DELAY_MS);
-                }}
-                onMouseLeave={() => {
-                  todoHoveredRef.current = false;
-                  clearTodoTipTimer();
-                  // 未固定：移出立即隐藏（固定的浮层要留着让人读完）
-                  if (!todoTipPinned) setTodoTipVisible(false);
-                }}
-                onClick={() => {
-                  const next = !todoTipPinned;
-                  setTodoTipPinned(next);
-                  if (next) setTodoTipVisible(true);
-                  else if (!todoHoveredRef.current) setTodoTipVisible(false);
-                }}
+                style={{ color: colors.textSystem, backgroundColor: 'transparent' }}
+                {...todoTipHover}
               >
                 {t('inputArea.todoProgress', { done: todoProgress.done, total: todoProgress.total })}
               </button>
@@ -1167,12 +1228,8 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
                       : colors.border,
                 opacity: abortButtonState === 'none' ? 0.5 : 1,
               }}
-              onMouseEnter={() => {
-                // 红 / 黄两态都可点，有明细才起 1s 计时；灰态与无明细不出浮层（specs/019 FR-002）
-                if (!abortTipEnabled) return;
-                abortTipTimerRef.current = setTimeout(() => setAbortTipVisible(true), ABORT_TIP_DELAY_MS);
-              }}
-              onMouseLeave={closeAbortTip}
+              // 红 / 黄两态都可点，有明细才起 1s 显示计时；灰态与无明细不出浮层（specs/019 FR-002）
+              {...abortTipHover}
               // 浮层与 native title 不并存：有明细时交给悬停浮层，没有明细时保留「终止」文案
               title={abortTipEnabled ? undefined : t('inputArea.abort')}
             >
@@ -1252,25 +1309,25 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
           </div>
         </div>
         {/* 任务进度浮层（docs/features/todo-list.md FR-003）：锚在底栏右边缘，宽度随内容自适应，
-          上限为输入区宽度。悬停态穿透（pointer-events-none）保住「移出按钮即隐藏」；固定态
-          接收指针事件，长清单在浮层内滚动、条目文字可选中复制。两态都不产生上行消息。 */}
+          上限为输入区宽度。浮层接收指针事件（指针停在浮层上不关闭，长清单在浮层内滚动、
+          条目文字可选中复制），只读：点击不产生任何上行消息。每次显示都把「当前任务」
+          滚到可视区中央（todoListRef 的 useLayoutEffect）。 */}
         {todoTipVisible && todoProgress && (
           <div
             data-todo-progress-tip="true"
-            data-todo-progress-tip-pinned={todoTipPinned ? 'true' : 'false'}
-            className={`absolute bottom-full right-0 mb-2 rounded-lg border shadow-lg px-3 py-2 z-50 ${
-              todoTipPinned ? 'select-text' : 'pointer-events-none'
-            }`}
+            className="absolute bottom-full right-0 mb-2 rounded-lg border shadow-lg px-3 py-2 z-50 select-text"
             style={{
               backgroundColor: colors.bgSecondary,
               borderColor: colors.border,
               maxWidth: '100%',
             }}
+            {...todoTipHover}
           >
-            <div className="flex flex-col gap-1" style={{ maxHeight: 240, overflowY: 'auto' }}>
+            <div ref={todoListRef} className="flex flex-col gap-1" style={{ maxHeight: 240, overflowY: 'auto' }}>
               {todoProgress.items.map((todo, index) => (
                 <div
                   key={index}
+                  ref={(el) => { todoItemRefs.current[index] = el; }}
                   className="flex items-start gap-2 ui-fs-12"
                   style={{ opacity: todo.status === 'completed' ? 0.6 : 1 }}
                 >
@@ -1312,14 +1369,14 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
         )}
         {/* abort 悬停明细浮层（specs/019 FR-004）：锚在输入区根节点右下、宽度随内容
           自适应，上限为输入区宽度（与任务进度浮层同一套布局）；行样式参考任务进度
-          列表（图标 + 文本，docs/features/todo-list.md FR-003）。pointer-events-none：
-          只读投影，点击不产生任何上行（FR-004）。放在任务进度浮层之后，两组浮层
-          同时可见（进度已固定 + 悬停 abort）时 abort 浮层盖在上层。 */}
+          列表（图标 + 文本，docs/features/todo-list.md FR-003）。浮层接收指针事件
+          （指针停在浮层上不关闭），但它是只读投影：点击不产生任何上行（FR-004）。 */}
         {abortTipVisible && abortTipEnabled && (
           <div
             data-abort-tip
-            className="absolute bottom-full right-0 mb-2 rounded-lg border shadow-lg px-3 py-2 pointer-events-none z-50"
+            className="absolute bottom-full right-0 mb-2 rounded-lg border shadow-lg px-3 py-2 select-text z-50"
             style={{ backgroundColor: colors.bgSecondary, borderColor: colors.border, maxWidth: '100%' }}
+            {...abortTipHover}
           >
             <div className="flex flex-col gap-1" style={{ maxHeight: 240, overflowY: 'auto' }}>
               {abortHoverDetail.tasks.length > 0 && (

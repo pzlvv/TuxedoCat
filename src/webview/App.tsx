@@ -1086,6 +1086,11 @@ const App = () => {
     const sid = currentSessionIdRef.current;
     if (!sid) return;
     setMessages((prev) => stripOnce(prev));
+    // 重试 / 继续是用户动作，与发送消息、选择框应答同权：复位滚离抑制并强制回底，后续
+    // 流式回复恢复自动跟随（docs/hosts/webview-ui.md 第 11 节「重试回底」）。重试不产生
+    // 用户消息节点，「真正的用户消息到达」复位入口不覆盖这里，须在这里显式触发——否则
+    // 上一轮留下的滚离状态会把重试后的回复挡在视口外（用户点了重试却看不到新内容）。
+    setForceScrollKey((prev) => prev + 1);
     postMessage({ type: 'retryQuery', sessionId: sid });
   }, []);
 

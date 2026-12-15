@@ -224,15 +224,21 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
   let streamSeq = 0;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-  /** 播放一轮脚本化助手回复（流式 chunk 逐帧推送） */
-  async function playTurn(sessionId, content) {
+  /**
+   * 播放一轮脚本化助手回复（流式 chunk 逐帧推送）。
+   * echoUser=false 时跳过用户消息回显——重试轮（retryQuery）以既有上下文重跑，
+   * 不追加、不落盘任何输入消息（specs/036 FR-003）。
+   */
+  async function playTurn(sessionId, content, echoUser = true) {
     const cfg = { ...state.turn };
     streamSeq += 1;
     const streamId = 'fake-stream-' + streamSeq;
     active.add(sessionId);
 
     // 用户消息回显（真实链路：core messageAdded → 宿主 addMessage）
-    send({ type: 'addMessage', sessionId, role: 'user', content, messageUuid: 'fake-uuid-' + streamSeq });
+    if (echoUser) {
+      send({ type: 'addMessage', sessionId, role: 'user', content, messageUuid: 'fake-uuid-' + streamSeq });
+    }
     send({ type: 'queryBegin', sessionId });
     send({ type: 'sessionRuntimeStates', states: [runningState(sessionId)] });
 
@@ -757,6 +763,11 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         } else {
           void playTurn(msg.sessionId, msg.content);
         }
+        break;
+      case 'retryQuery':
+        // 重试（specs/036 FR-003）：宿主把 retryQuery 翻译成 UiEvent.queryRetryRequested，
+        // core 以既有上下文重跑一轮，不追加用户消息节点；忙碌时幂等丢弃
+        if (!active.has(msg.sessionId)) void playTurn(msg.sessionId, '', false);
         break;
       case 'abort': {
         if (msg.sessionId) {
