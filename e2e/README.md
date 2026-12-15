@@ -514,6 +514,17 @@ e2e/
     强杀时 `finally` 跑不到）。`src/test/artifactCache.test.ts` 的 RT-4 钉住「跨文件系统
     仍成功」，RT-5 钉住「修复不是靠不落缓存绕过去」，RT-6 / RT-7 钉住「暂存目录不留
     残渣」与「过期暂存目录被清掉、正在用的不被误删」。
+
+    **槽位按 mtime 过期回收**：槽位键含 run id，每轮 run 都落一份新槽位、旧槽位再也不会
+    被命中，而缓存目录是 runner 上的持久路径——不清就是每小时多压约 76MB（run
+    `49439147711`：125 个槽位 9.3G 写满 39G 根盘，盘满后 Worker 在 setup 阶段崩在
+    `No space left on device`、从未上报完成，Listener 带着 Busy 会话轮询 broker，ssh 四个
+    矩阵 job 无限排队）。脚本开场（命中路径与下载路径都执行）删掉 mtime 早于两小时的
+    `run-*` 槽位：当前 run 的槽位不看 mtime 一律保留，保留时限内的槽位不删（同 run 后三个
+    job、相邻 run 在用），`.staging/` 归它自己的清理管，清理失败不阻断下载。
+    `src/test/artifactCache.test.ts` 的 RT-8 钉住「过期槽位被回收、区间内槽位与暂存目录
+    不动」，RT-9 钉住「当前 run 的过期槽位仍命中且不被回收」，RT-10 钉住「下载路径同样
+    回收过期槽位」。
 22. **`@electron/get` 读不到 `.npmrc` 的镜像、也不认 `https_proxy`**：两者叠加会让
     `warm-electron.cjs` 回落到 GitHub Releases 拉 100MB。症状是步骤日志停在
     `Downloading Electron binary...` 十几分钟不动（job 撞 18 分钟上限），或直接
