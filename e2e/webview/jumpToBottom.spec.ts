@@ -541,21 +541,31 @@ test('US-73 点击重试复位滚离抑制并回底，重试后的回复恢复�
   const retry = page.getByRole('button', { name: '重试' });
   await expect(retry).toBeVisible({ timeout: 10_000 });
 
-  // 用户向上翻阅（真实滚轮）→ 滚离抑制置位；随后把视口停到距底 20px 处，让重试按钮
-  // 仍在容器可视区内。这一步是向下滚，不越过「回底」2px 判定带，所以滚离抑制保持置位
-  // ——与「用户翻了一段又滚回来看见按钮但还没贴底」同构。
+  // 用户向上翻阅（真实滚轮）→ 滚离抑制置位；随后把视口停在「重试按钮中心仍在容器可视区内」
+  // 的位置：这一步是向下滚，不越过「回底」2px 判定带，所以滚离抑制保持置位——与「用户翻
+  // 了一段又滚回来看见按钮但还没贴底」同构。上滚量按实测几何算：不同平台字体下按钮距
+  // 容器底缘的距离不同，写死像素会在某一端把按钮顶出容器。
   await expect(async () => {
     await page.mouse.move(640, 200);
     await page.mouse.wheel(0, -800);
     await expectAwayFromBottom(page, 300);
   }).toPass({ timeout: 20_000 });
-  await page.evaluate(() => {
+  const scrollPlan = await page.evaluate(() => {
     const el = document.querySelector('.messages-container');
-    if (!el) throw new Error('messages-container missing');
-    el.scrollTop = el.scrollHeight - el.clientHeight - 20;
+    const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === '重试');
+    if (!el || !btn) throw new Error('messages-container 或重试按钮不在 DOM 内');
+    // 先贴底，量按钮中心距容器底缘的距离；再上滚 shift 让按钮中心落到距底 8px
+    el.scrollTop = el.scrollHeight;
+    const elRect = el.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const gap = elRect.bottom - (btnRect.top + btnRect.height / 2);
+    const shift = Math.max(3, Math.min(20, gap - 8));
+    el.scrollTop = el.scrollHeight - el.clientHeight - shift;
+    return { gap, shift };
   });
   await waitForScrollDispatch(page);
-  expect(await distanceFromBottom(page)).toBeGreaterThan(10);
+  expect(scrollPlan.shift).toBeGreaterThan(2);
+  expect(await distanceFromBottom(page)).toBeGreaterThan(2);
 
   // 用真实指针点按钮（不靠 Playwright 的元素自动滚入视口——那会顺带把滚离状态复位掉，
   // 测到的就不是重试入口的复位语义了）：按钮中心必须落在滚动容器可视区内
