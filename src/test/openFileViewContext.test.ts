@@ -49,23 +49,29 @@ async function run(): Promise<void> {
   });
 
   await handler.handleWebviewMessage(
-    { type: 'openFile', filePath: '/etc/hosts' },
+    { type: 'openFile', filePath: '/etc/hosts', linkSource: 'read' },
     { sender },
   );
 
   check('openFile 只转发一次', calls.length === 1);
   check('openFile 第一参是文件路径', calls[0]?.[0] === '/etc/hosts');
   check('openFile 第三参携带来源视图句柄', calls[0]?.[2] === sender);
+  check('openFile 第四参透传链接来源', calls[0]?.[3] === 'read');
 
   // 无来源视图（单视图宿主 / 宿主主动调用）：第三参必须是 null 而不是 undefined
   calls.length = 0;
-  await handler.handleWebviewMessage({ type: 'openFile', filePath: '/etc/hosts' });
+  await handler.handleWebviewMessage({ type: 'openFile', filePath: '/etc/hosts', linkSource: 'other' });
   check('无来源视图时第三参为 null', calls[0]?.[2] === null);
 
-  // selectedLines 仍按第二参透传
+  // selectedLines 仍按第二参透传；Edit 来源同样原样透传（specs/066 FR-004）
   calls.length = 0;
   await handler.handleWebviewMessage(
-    { type: 'openFile', filePath: '/home/pz/proj/src/main.ts', selectedLines: { start: 3, end: 5 } },
+    {
+      type: 'openFile',
+      filePath: '/home/pz/proj/src/main.ts',
+      selectedLines: { start: 3, end: 5 },
+      linkSource: 'edit',
+    },
     { sender },
   );
   check(
@@ -73,6 +79,7 @@ async function run(): Promise<void> {
     (calls[0]?.[1] as { start: number; end: number } | null | undefined)?.start === 3
       && (calls[0]?.[1] as { start: number; end: number } | null | undefined)?.end === 5,
   );
+  check('Edit 链接来源经第四参透传', calls[0]?.[3] === 'edit');
 
   finish();
 }

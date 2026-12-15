@@ -10,6 +10,7 @@ import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
 import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
 import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
+import { clampLineTarget, type LineTarget } from './lineTarget';
 
 // ── Monaco worker 配置 ──
 (self as any).MonacoEnvironment = {
@@ -79,11 +80,33 @@ export function followSystemEditorTheme(onChange?: () => void): void {
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply);
 }
 
-/** 定位到选中行并划选（openFile 链接带的行号定位） */
-export function revealLines(e: monaco.editor.IStandaloneCodeEditor, lines?: { start: number; end: number }): void {
-  if (!lines) return;
-  const startLine = Math.max(1, lines.start);
-  const endLine = Math.max(startLine, lines.end);
-  e.revealLineInCenter(startLine);
-  e.setSelection(new monaco.Range(startLine, 1, endLine, 1));
+/**
+ * Monaco `ScrollType.Immediate` 的数值：`editor.main` 运行时不导出该枚举本身（只存在于
+ * 类型声明），直接传字面量避免访问 undefined 的属性。
+ */
+const SCROLL_IMMEDIATE = 1 as unknown as monaco.editor.ScrollType;
+
+/**
+ * 定位到行目标（specs/066 FR-002 / FR-003）：
+ *
+ * - `select` 为真（Read 链接）：滚动到起始行，并选中从起始行行首到结束行行尾的完整
+ *   区间（含端点行；旧的 `Range(start, 1, end, 1)` 在单行时是空选区，选不上文本）；
+ * - `select` 为假（Edit 链接）：只滚动定位，不创建选区。
+ * 行号先按模型总行数夹紧，越界不抛错。
+ */
+export function revealLineTarget(e: monaco.editor.IStandaloneCodeEditor, target: LineTarget): void {
+  const model = e.getModel();
+  const clamped = clampLineTarget(target, model?.getLineCount() ?? 1);
+  e.revealLineInCenter(clamped.start, SCROLL_IMMEDIATE);
+  if (clamped.select && model) {
+    e.setSelection(new monaco.Range(clamped.start, 1, clamped.end, model.getLineMaxColumn(clamped.end)));
+  }
+}
+
+/** 变更视图定位：滚到修改侧的目标行，只定位不选中（specs/066 FR-003） */
+export function revealDiffLineTarget(e: monaco.editor.IStandaloneDiffEditor, target: LineTarget): void {
+  const modified = e.getModifiedEditor();
+  const model = modified.getModel();
+  const clamped = clampLineTarget({ ...target, select: false }, model?.getLineCount() ?? 1);
+  modified.revealLineInCenter(clamped.start, SCROLL_IMMEDIATE);
 }

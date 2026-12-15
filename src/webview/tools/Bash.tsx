@@ -197,6 +197,7 @@ export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId
       postMessage({
         type: 'openFile',
         filePath: persistedInfo.filePath,
+        linkSource: 'other',
       });
     }
   };

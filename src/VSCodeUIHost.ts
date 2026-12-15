@@ -168,6 +168,9 @@ export class VSCodeUIHost implements UIHost {
     // 来源视图只服务远程工作区的机器归属解析；VS Code 宿主工作区引用恒为本地
     // （endpoint 为 null），打开逻辑本就不经工作区解析，接受契约参数但不使用
     _view: import('./host/UIHost.js').WebviewViewHandle | null,
+    // 链接来源只服务 Electron 的初始视图 / 选中口径（specs/066）；VS Code 维持
+    // 「打开并选中行区间」的既有行为，接受契约参数但不使用
+    _linkSource: import('./host/webviewMessages.js').OpenFileLinkSource,
   ): Promise<void> {
     const selectedLines = target;
     const uri = vscode.Uri.file(filePath);

@@ -19,7 +19,7 @@
  */
 
 import type { CoreEvent } from '../shared/AssistantEventBus.js';
-import type { HostToWebviewMessage } from './webviewMessages.js';
+import type { HostToWebviewMessage, OpenFileLinkSource } from './webviewMessages.js';
 import type { CoreChannelCloseMode } from './Client.js';
 import type { WorkspaceRef } from './workspaceRef.js';
 import type { MountProxyTarget } from './mountProxyInstall.js';
@@ -182,8 +182,17 @@ export interface UIHost extends WorkspaceProvider {
    * 可能引用工作区外的文件，宿主按视图所属工作区把路径解析到那台机器
    * （specs/defects/remote-open-file-outside-workspace.md）；无来源视图（宿主主动调用 /
    * 单视图宿主）传 `null`，宿主只按打开集合解析、维持本地语义。
+   *
+   * `linkSource` 是工具卡片链接的来源（specs/066 FR-004）：Electron 据此决定初始视图
+   * （Read 优先全文，Edit 优先变更）与定位是否选中（Edit 不选中）；其它宿主忽略它，
+   * 维持既有打开并选中行的行为。宿主内部调用按 `'other'` 传入。
    */
-  openFile(filePath: string, target: LineSelection | null, view: WebviewViewHandle | null): Promise<void>;
+  openFile(
+    filePath: string,
+    target: LineSelection | null,
+    view: WebviewViewHandle | null,
+    linkSource: OpenFileLinkSource,
+  ): Promise<void>;
 
   /** 显示虚拟文档（内容预览） */
   showVirtualDocument(content: string, title: string): Promise<void>;

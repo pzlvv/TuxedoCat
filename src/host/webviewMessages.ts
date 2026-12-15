@@ -37,6 +37,18 @@ interface WebviewSelectedLines {
   end: number;
 }
 
+/**
+ * `openFile` 的链接来源（specs/066 FR-004）：宿主据此决定初始视图与行定位方式。
+ *
+ * - `read`：Read 卡片链接——优先全文，带行区间时定位并选中；
+ * - `edit`：Edit 卡片链接——git 非新增优先变更并定位编辑段（不选中），非 git / 新增落全文
+ *   并定位；
+ * - `other`：其它链接（Write 卡片 / Bash 持久化输出 / 消息文件链接）——沿用既有工具卡片口径。
+ *
+ * 必填：宿主不从路径 / 行号有无反推来源（AGENTS.md 第 4 节「不让接口 / 参数可选」）。
+ */
+export type OpenFileLinkSource = 'read' | 'edit' | 'other';
+
 /** LLM 流式用量的 wire 形状（core `streamEnd` 事件透传） */
 interface WebviewStreamUsage {
   input_tokens: number;
@@ -1020,6 +1032,8 @@ export type WebviewToHostMessage = (
   type: 'openFile';
   filePath: string;
   selectedLines?: WebviewSelectedLines;
+  /** 链接来源（specs/066 FR-004）：决定初始视图与定位是否选中，必填 */
+  linkSource: OpenFileLinkSource;
 } | {
   type: 'showVirtualDocument';
   content: string;

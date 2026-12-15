@@ -79,12 +79,55 @@ async function readViaLlm(fileName: string, args: Record<string, unknown> = {}):
   await pathLink.click();
 }
 
+/** mock LLM 脚本化「Read → Edit」两步工具调用并放行 manual 模式的 Edit 权限确认 */
+async function editViaLlm(fileName: string, oldString: string, newString: string): Promise<void> {
+  mockLlm.setHandler((req) => {
+    const last = req.body.messages[req.body.messages.length - 1];
+    if (last?.role === 'tool') {
+      const toolCount = req.body.messages.filter((m) => m.role === 'tool').length;
+      if (toolCount === 1) {
+        // 读后守卫要求先 Read 过才能 Edit（specs/038）；第一轮 Read 已满足
+        return {
+          kind: 'tool', name: 'Edit',
+          args: { file_path: path.join(workspaceDir, fileName), old_string: oldString, new_string: newString },
+        };
+      }
+      return { kind: 'text', text: '编辑完成。' };
+    }
+    return {
+      kind: 'tool', name: 'Read',
+      args: { file_path: path.join(workspaceDir, fileName) },
+      preamble: '先读一下。',
+    };
+  });
+
+  const chatPage = await app.chatPage();
+  await chatPage.fill('textarea.input-textarea', `编辑文件 ${fileName}`);
+  await chatPage.press('textarea.input-textarea', 'Enter');
+
+  // manual 模式：Edit 先弹权限确认，放行后才写盘
+  const overlay = chatPage.locator('.user-choice-overlay');
+  await expect(overlay).toBeVisible({ timeout: 30_000 });
+  await overlay.getByRole('button', { name: /允许/ }).first().click();
+  await expect(chatPage.getByText('编辑完成。').first()).toBeVisible({ timeout: 30_000 });
+}
+
+/** 生成带行号的内容：每行 `line-NNN`，可把某一行替换成带后缀的标记（供定位断言） */
+function numberedLines(lineCount: number, editedLine?: number, suffix = ''): string {
+  return Array.from({ length: lineCount }, (_, index) => {
+    const n = String(index + 1).padStart(3, '0');
+    return editedLine === index + 1 ? `line-${n}${suffix}` : `line-${n}`;
+  }).join('\n') + '\n';
+}
+
 test('US-38 Read 卡片路径点击打开 Monaco 预览窗口', async () => {
   await readViaLlm('notes.py');
 
   // 代码文件 → Monaco 预览窗口打开（US-38 验收 1）
   const monacoPage = await app.waitForPage('monaco/index.html', 20_000);
   await expect(monacoPage.locator('.monaco-editor')).toBeVisible({ timeout: 20_000 });
+  // 不带行区间的 Read 链接不创建选区（specs/066 AC-8）
+  await expect(monacoPage.locator('.monaco-editor .selected-text')).toHaveCount(0);
 
   // specs/018 FR-001：本地文件被外部修改后自动刷新（不重开窗口）。
   // 滚动 / 光标保持由 monaco/main.ts 的 saveViewState / restoreViewState 负责；
@@ -132,6 +175,150 @@ test('US-38 md 链接带行号定位默认全文档', async () => {
   const sourceView = previewPage.locator('#markdown-source-view');
   await expect(sourceView).toBeVisible();
   await expect(sourceView.locator('.view-lines')).toContainText('# 工作区', { timeout: 20_000 });
+});
+
+test('US-38 specs/066 Read 卡片链接：git 非新增文件落全文并选中读取的行区间', async () => {
+  // 非新增（已入库且有改动）：旧口径会落变更档；specs/066 FR-001 要求 Read 优先全文
+  const file = path.join(workspaceDir, 'long-read.py');
+  await fs.promises.writeFile(file, numberedLines(120), 'utf-8');
+  await initGitRepoForPreview();
+  await fs.promises.writeFile(file, numberedLines(120, 85, '-changed'), 'utf-8');
+
+  // 部分读取 85-86 行（1-based 含端点）
+  await readViaLlm('long-read.py', { offset: 85, limit: 2 });
+
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  await expect(page.locator('.monaco-editor')).toBeVisible({ timeout: 20_000 });
+  // 初始全文：不出现 diff 编辑器，「全文」按钮高亮
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="full"]'))
+    .toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+
+  // 视口跳到第 85 行附近（虚拟渲染只保留可见行）
+  await expect(page.locator('.view-lines')).toContainText('line-085-changed', { timeout: 15_000 });
+  await expect(page.locator('.view-lines')).not.toContainText('line-001');
+
+  // 选中读到的 85-86 行（含端点行；单行选区为空的问题已修）。
+  // Monaco 的选区是空的 `.selected-text` 覆盖层（没有文本内容），按几何与目标行求交断言。
+  await expect.poll(
+    () => page.evaluate(() => {
+      const lines = [...document.querySelectorAll('.monaco-editor .view-line')]
+        .filter((el) => /line-085-changed|line-086/.test(el.textContent ?? ''));
+      const overlays = [...document.querySelectorAll('.monaco-editor .selected-text')];
+      if (lines.length < 2 || overlays.length === 0) return false;
+      return lines.every((line) => {
+        const lineRect = line.getBoundingClientRect();
+        return overlays.some((overlay) => {
+          const rect = overlay.getBoundingClientRect();
+          return rect.width > 0 && rect.top < lineRect.bottom && rect.bottom > lineRect.top;
+        });
+      });
+    }),
+    { timeout: 15_000 },
+  ).toBe(true);
+});
+
+test('US-38 specs/066 Edit 卡片链接：git 非新增落变更档并定位编辑行（不选中）', async () => {
+  const file = path.join(workspaceDir, 'long-edit.py');
+  await fs.promises.writeFile(file, numberedLines(120), 'utf-8');
+  await initGitRepoForPreview();
+
+  // Read → Edit 第 95 行：Edit 卡片的 startLine / endLine = 95
+  await editViaLlm('long-edit.py', 'line-095', 'line-095-edited');
+  const chatPage = await app.chatPage();
+  const pathLinks = chatPage.locator('button[title*="long-edit.py"]');
+  await expect(pathLinks).toHaveCount(2, { timeout: 15_000 });
+  await pathLinks.last().click();
+
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]'))
+    .toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+
+  // 变更档视口滚到编辑段（修改侧可见第 95 行标记），顶部第 1 行已不可见
+  const modified = page.locator('.monaco-diff-editor .editor.modified .view-lines');
+  await expect(modified).toContainText('line-095-edited', { timeout: 15_000 });
+  await expect(modified).not.toContainText('line-001');
+  // Edit 只定位不选中
+  await expect(page.locator('.monaco-diff-editor .selected-text')).toHaveCount(0);
+
+  // 切回全文再切回变更：定位只消费一次，不重复把视口拉回第 95 行（specs/066 AC-12）
+  await page.locator('#editor-titlebar .mode-toggle[data-mode="full"]').click();
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0, { timeout: 15_000 });
+  await page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]').click();
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.monaco-diff-editor .editor.modified .view-lines'))
+    .not.toContainText('line-095-edited', { timeout: 10_000 });
+});
+
+test('US-38 specs/066 Edit 卡片链接：git 仓库内新增文件落全文并定位编辑段', async () => {
+  // 仓库存在但文件未入库（无 HEAD 版本）：Edit 落全文并定位，不落变更档（specs/066 AC-5）
+  await fs.promises.writeFile(path.join(workspaceDir, 'seed.txt'), 'seed\n', 'utf-8');
+  await initGitRepoForPreview();
+  const file = path.join(workspaceDir, 'long-new.py');
+  await fs.promises.writeFile(file, numberedLines(120), 'utf-8');
+
+  await editViaLlm('long-new.py', 'line-095', 'line-095-edited');
+  const chatPage = await app.chatPage();
+  const pathLinks = chatPage.locator('button[title*="long-new.py"]');
+  await expect(pathLinks).toHaveCount(2, { timeout: 15_000 });
+  await pathLinks.last().click();
+
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  await expect(page.locator('.monaco-editor')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="full"]'))
+    .toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+  await expect(page.locator('.view-lines')).toContainText('line-095-edited', { timeout: 15_000 });
+  await expect(page.locator('.view-lines')).not.toContainText('line-001');
+  await expect(page.locator('.monaco-editor .selected-text')).toHaveCount(0);
+});
+
+test('US-38 specs/066 Edit 卡片链接：非 git 工作区落全文并定位编辑段（不选中）', async () => {
+  // beforeEach 的工作区不是 git 仓：Edit 按「非 git」口径回落全文 + 定位（specs/066 FR-001 / FR-003）
+  const file = path.join(workspaceDir, 'long-nongit.py');
+  await fs.promises.writeFile(file, numberedLines(120), 'utf-8');
+
+  await editViaLlm('long-nongit.py', 'line-095', 'line-095-edited');
+  const chatPage = await app.chatPage();
+  const pathLinks = chatPage.locator('button[title*="long-nongit.py"]');
+  await expect(pathLinks).toHaveCount(2, { timeout: 15_000 });
+  await pathLinks.last().click();
+
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  await expect(page.locator('.monaco-editor')).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="full"]'))
+    .toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+  await expect(page.locator('#editor-titlebar .mode-toggle[data-mode="changes"]')).toBeDisabled();
+
+  // 全文视图定位到编辑段，且不创建选区
+  await expect(page.locator('.view-lines')).toContainText('line-095-edited', { timeout: 15_000 });
+  await expect(page.locator('.view-lines')).not.toContainText('line-001');
+  await expect(page.locator('.monaco-editor .selected-text')).toHaveCount(0);
+});
+
+test('US-38 specs/066 Markdown Edit 链接：git 非新增落变更档并定位编辑行', async () => {
+  const file = path.join(workspaceDir, 'long-edit.md');
+  await fs.promises.writeFile(file, numberedLines(120), 'utf-8');
+  await initGitRepoForPreview();
+
+  await editViaLlm('long-edit.md', 'line-095', 'line-095-edited');
+  const chatPage = await app.chatPage();
+  const pathLinks = chatPage.locator('button[title*="long-edit.md"]');
+  await expect(pathLinks).toHaveCount(2, { timeout: 15_000 });
+  await pathLinks.last().click();
+
+  const page = await app.waitForPage('monaco/markdown.html', 20_000);
+  // 带编辑行号也必须先落变更档（旧实现 selectedLines 会强制落全文档）
+  const diff = page.locator('#markdown-source-view .monaco-diff-editor');
+  await expect(diff).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('#markdown-titlebar .view-toggle[data-mode="changes"]'))
+    .toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 });
+  const modified = diff.locator('.editor.modified .view-lines');
+  await expect(modified).toContainText('line-095-edited', { timeout: 15_000 });
+  await expect(modified).not.toContainText('line-001');
+  await expect(diff.locator('.selected-text')).toHaveCount(0);
 });
 
 test('US-38 本地 Markdown 刷新保持滚动并显示删除标记', async () => {

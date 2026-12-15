@@ -167,6 +167,8 @@ export const WriteFile: React.FC<ToolCallProps> = ({ args, colors, status, isDar
     postMessage({
       type: 'openFile',
       filePath,
+      // 其它链接沿用既有工具卡片口径（specs/066 FR-001）
+      linkSource: 'other',
     });
   };
 

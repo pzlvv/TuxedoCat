@@ -249,6 +249,8 @@ export const EditFile: React.FC<ToolCallProps> = ({ args, colors, status, isDark
       type: 'openFile',
       filePath,
       selectedLines,
+      // Edit 卡片链接：Electron 下优先变更并在 diff 中定位编辑段（不选中，specs/066）
+      linkSource: 'edit',
     });
   };
 
