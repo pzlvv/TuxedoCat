@@ -289,6 +289,114 @@ runTests('artifactCache', () => {
   check('过期暂存目录被清掉', !fs.existsSync(staleDir));
   check('正在区间内的暂存目录不被误删', fs.existsSync(freshDir));
 
+  // RT-8：缓存目录是 runner 上的持久路径，`run-*` 槽位必须按 mtime 过期回收——否则整点
+  // 定时每小时多压一份 76MB 产物，最终把根盘写满（run 49439147711：盘满后 Worker 崩在
+  // setup、Listener 卡在 status=Busy，ssh 四个矩阵 job 无限排队）。回收的边界同样要钉住：
+  // 保留时限内的别的 run 槽位（同 run 后三个 job / 相邻 run 在用）、当前 run 的槽位、
+  // `.staging/` 下的暂存目录都不能被这次清理带走。
+  const retainRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-cache-'));
+  const retainRunId = '990020';
+  const retainSlot = path.join(retainRoot, `run-${retainRunId}-${attempt}-e2e-artifacts`);
+  const staleSlot = path.join(retainRoot, `run-980001-${attempt}-e2e-artifacts`);
+  const freshOtherSlot = path.join(retainRoot, `run-980002-${attempt}-e2e-artifacts`);
+  makeArtifacts(retainSlot, 'current-build');
+  makeArtifacts(staleSlot, 'stale-build');
+  makeArtifacts(freshOtherSlot, 'fresh-other-build');
+  const twoDaysAgo2 = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const halfHourAgo = new Date(Date.now() - 30 * 60 * 1000);
+  fs.utimesSync(staleSlot, twoDaysAgo2, twoDaysAgo2);
+  fs.utimesSync(freshOtherSlot, halfHourAgo, halfHourAgo);
+  const retainStaging = path.join(retainRoot, '.staging', 'job-fresh');
+  fs.mkdirSync(path.join(retainStaging, 'unpacked'), { recursive: true });
+  const retainDest = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-dest-'));
+  const retain = spawnSync(process.execPath, [SCRIPT], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_TOKEN: 'cache-hit-should-not-download',
+      GITHUB_REPOSITORY: 'invalid/invalid',
+      GITHUB_RUN_ID: retainRunId,
+      GITHUB_RUN_ATTEMPT: attempt,
+      ARTIFACT_DEST: retainDest,
+      ARTIFACT_CACHE_DIR: retainRoot,
+      https_proxy: '',
+      http_proxy: '',
+    },
+  });
+  check('有过期槽位时脚本仍成功', retain.status === 0);
+  if (retain.status !== 0) console.error(`     stderr: ${retain.stderr.trim().split('\n').slice(-6).join('\n     ')}`);
+  check('过期 run 槽位被回收', !fs.existsSync(staleSlot));
+  check('保留时限内的别的 run 槽位不被误删', fs.existsSync(freshOtherSlot));
+  check('当前 run 的槽位不被回收', fs.existsSync(retainSlot));
+  check('暂存目录不受槽位回收影响', fs.existsSync(path.join(retainStaging, 'unpacked')));
+
+  // RT-9：当前 run 的槽位即使 mtime 已过期也仍要复用——回收不能误伤本次 job 正要读的那份
+  // （槽位可能落盘很久才等到同 run 的后一个 job，比如矩阵 job 被长队列拖住）。
+  const oldCurrentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-cache-'));
+  const oldCurrentRunId = '990021';
+  const oldCurrentSlot = path.join(oldCurrentRoot, `run-${oldCurrentRunId}-${attempt}-e2e-artifacts`);
+  makeArtifacts(oldCurrentSlot, 'old-current-build');
+  fs.utimesSync(oldCurrentSlot, twoDaysAgo2, twoDaysAgo2);
+  const oldCurrentDest = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-dest-'));
+  const oldCurrent = spawnSync(process.execPath, [SCRIPT], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GITHUB_TOKEN: 'cache-hit-should-not-download',
+      GITHUB_REPOSITORY: 'invalid/invalid',
+      GITHUB_RUN_ID: oldCurrentRunId,
+      GITHUB_RUN_ATTEMPT: attempt,
+      ARTIFACT_DEST: oldCurrentDest,
+      ARTIFACT_CACHE_DIR: oldCurrentRoot,
+      https_proxy: '',
+      http_proxy: '',
+    },
+  });
+  check('当前 run 的过期槽位仍命中复用', oldCurrent.status === 0 && /复用本地缓存/.test(oldCurrent.stdout));
+  check('当前 run 的过期槽位不被回收', fs.existsSync(oldCurrentSlot));
+  const oldCurrentMarkers = fs.existsSync(path.join(oldCurrentDest, 'dist', 'webview', 'index.html'))
+    ? readMarkers(oldCurrentDest)
+    : [];
+  check(
+    '当前 run 的过期槽位内容仍被搬到 ARTIFACT_DEST',
+    oldCurrentMarkers.length === 3 && oldCurrentMarkers.every((marker) => marker === 'old-current-build'),
+  );
+
+  // RT-10：下载路径（没有可用槽位、要落一份新槽位）同样要回收过期槽位——每小时那轮 `all`
+  // 的**第一个** ssh job 走的就是这条路径，只在命中路径清理等于每个 run 都白攒一份。
+  const dlCache = path.join(cacheDevice, 'cache-dl');
+  const dlRunId = '990022';
+  const dlStale = path.join(dlCache, 'run-980003-1-e2e-artifacts');
+  makeArtifacts(dlStale, 'stale-download-build');
+  fs.utimesSync(dlStale, twoDaysAgo2, twoDaysAgo2);
+  const dlDest = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-dest-'));
+  const dlRun = spawnSync(process.execPath, ['--import', CROSS_DEVICE_FIXTURE, SCRIPT], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: {
+      ...process.env,
+      GITHUB_TOKEN: 'fixture-token',
+      GITHUB_REPOSITORY: 'invalid/invalid',
+      GITHUB_RUN_ID: dlRunId,
+      GITHUB_RUN_ATTEMPT: attempt,
+      ARTIFACT_DEST: dlDest,
+      ARTIFACT_CACHE_DIR: dlCache,
+      EXDEV_TEST_OTHER_DEVICE_ROOT: cacheDevice,
+      https_proxy: '',
+      http_proxy: '',
+    },
+  });
+  check('下载路径在有过期槽位时仍成功', dlRun.status === 0);
+  if (dlRun.status !== 0) console.error(`     stderr: ${dlRun.stderr.trim().split('\n').slice(-6).join('\n     ')}`);
+  check('下载路径同样回收过期槽位', !fs.existsSync(dlStale));
+  check(
+    '下载路径把本次产物落成新槽位',
+    fs.existsSync(path.join(dlCache, `run-${dlRunId}-${attempt}-e2e-artifacts`, 'dist', 'webview', 'index.html')),
+  );
+
   for (const dir of [
     cacheRoot,
     dest,
@@ -300,6 +408,11 @@ runTests('artifactCache', () => {
     xdevReuseDest,
     shapeFailDest,
     pruneDest,
+    retainRoot,
+    retainDest,
+    oldCurrentRoot,
+    oldCurrentDest,
+    dlDest,
   ]) {
     fs.rmSync(dir, { recursive: true, force: true });
   }

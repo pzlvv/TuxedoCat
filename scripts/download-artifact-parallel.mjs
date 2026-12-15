@@ -32,6 +32,15 @@
  * 文件系统内成立，而 runner 的 `/tmp` 与工作区是两个挂载点——从 `/tmp` 往缓存目录搬
  * 会被内核拒为 `EXDEV: cross-device link not permitted`（run `45292363880`：四个 ssh
  * job 全红在取产物这一步，用例一条都没跑）。
+ *
+ * ## 回收（缓存目录是持久路径，必须自己清）
+ *
+ * 槽位键含 run id，所以每轮 run 都落一份新槽位、旧槽位再也不会被命中；不清就是每小时多压
+ * 约 76MB，直到把 runner 的根盘写满（run `49439147711`：125 个槽位 9.3G 写满 39G 根盘，
+ * 盘满后 Worker 在 setup 阶段崩在 `No space left on device`、从未上报完成，Listener 带着
+ * Busy 会话轮询 broker，ssh 四个矩阵 job 无限排队）。因此开场（命中路径与下载路径都执行）
+ * 按 mtime 清掉过期的 `run-*` 槽位（保留时限 `SLOT_TTL_MS`，当前 run 的槽位不看 mtime 一律
+ * 保留），`.staging/` 里的残骸另按 `STAGING_TTL_MS` 清。
  */
 
 import { spawnSync } from 'node:child_process';
@@ -177,6 +186,53 @@ function pruneStale(stagingRoot) {
   }
 }
 
+/**
+ * 槽位的保留时限（毫秒）。
+ *
+ * 槽位的用途只有一个：让同 run 的四个矩阵 job 复用同一份产物——每个 job 上限 18 分钟，
+ * 四个串行也在一小时上下。两小时留出余量（含排队），同时把驻留量钉死：按整点每小时一轮
+ * 估算，盘上最多留两三个槽位（数百 MB 量级），不再随历史轮数线性增长。
+ */
+const SLOT_TTL_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * 清掉缓存目录里过期的 `run-*` 槽位。
+ *
+ * 为什么要清：缓存目录是 runner 上的**持久**路径，而槽位键含 run id——**每一轮 run 都会
+ * 落一份新槽位**，旧槽位再也不会被命中。不清就是每小时多压约 76MB，直到把根盘写满（run
+ * `49439147711`：125 个槽位 9.3G 写满 39G 根盘，Worker 在 setup 阶段崩在
+ * `No space left on device`、从未上报完成，Listener 带着 Busy 会话一直轮询 broker，ssh
+ * 四个矩阵 job 无限排队）。
+ *
+ * 三条边界：
+ * - 当前 run 的槽位（`currentName`）不看 mtime，一律保留——本次 job 正要读它或刚写它；
+ * - mtime 在保留时限内的不删——同 run 的后三个 job、并发或相邻 run 正在用的槽位；
+ * - 只认 `run-*` 前缀：`.staging/` 归 `pruneStale` 管，其它条目一律不碰。
+ *
+ * 与 `pruneStale` 同口径：拿不到 mtime / 删不掉就跳过，清理是尽力而为的收尾，绝不能因为
+ * 它让正常下载失败。
+ */
+function pruneSlots(cacheRoot, currentName) {
+  let entries;
+  try {
+    entries = readdirSync(cacheRoot);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  for (const entry of entries) {
+    if (!entry.startsWith('run-') || entry === currentName) continue;
+    const target = join(cacheRoot, entry);
+    try {
+      if (now - statSync(target).mtimeMs < SLOT_TTL_MS) continue;
+      rmSync(target, { recursive: true, force: true });
+      console.log(`[download] 回收过期槽位 ${entry}`);
+    } catch {
+      // 并发中的槽位正在被别的 job 改名 / 删除，下次再清
+    }
+  }
+}
+
 /** 目录里是否三个必备路径都在 */
 function hasAllRequired(dest) {
   return REQUIRED_DIRS.every((required) => spawnSync('test', ['-e', join(dest, required)]).status === 0);
@@ -207,9 +263,23 @@ async function main() {
   // 缓存目录是自托管机器上的本地路径（不是 actions/cache）：同 run 的四个 job 串行
   // 排队在同一台机器上，第一个 job 落盘、后三个直接复用。
   const cacheRoot = process.env.ARTIFACT_CACHE_DIR;
+  const cacheKey = `run-${runId}-${attempt}-${name}`;
+  const cacheEnabled = cacheRoot !== undefined && cacheRoot !== '';
+  const stagingRoot = cacheEnabled ? join(cacheRoot, '.staging') : undefined;
 
-  if (cacheRoot !== undefined && cacheRoot !== '') {
-    const slot = join(cacheRoot, `run-${runId}-${attempt}-${name}`);
+  // 开场先回收：槽位按 mtime 过期清（`run-*` 只增不删会把自托管 runner 的盘写满，见
+  // `pruneSlots`），暂存目录按 TTL 清。**命中路径也要走**——同 run 的后三个 job 走的是
+  // 缓存命中，它们同样得参与回收，否则每小时那轮只要第一个 job 没清到（比如它自己就是
+  // 被强杀的那次）就再没人清。
+  if (cacheEnabled) {
+    mkdirSync(cacheRoot, { recursive: true });
+    pruneSlots(cacheRoot, cacheKey);
+    mkdirSync(stagingRoot, { recursive: true });
+    pruneStale(stagingRoot);
+  }
+
+  if (cacheEnabled) {
+    const slot = join(cacheRoot, cacheKey);
     if (hasAllRequired(slot)) {
       const startedAt = Date.now();
       promote(slot, dest);
@@ -256,15 +326,9 @@ async function main() {
   // rename、另一个刚把 `rmSync(workDir)` 打下去。
   //
   // 唯一名换来的代价是「被打断的那一轮留着不走」，而缓存目录在 runner 上是**持久**
-  // 路径（`/tmp` 至少会被系统清）。所以开场先按 mtime 清掉过期的暂存目录：一小时远超
-  // 单次下载解压（实测 30MB 用 165s），既不会误删正在用的那份，也不会让盘被慢慢吃满。
-  const cacheKey = `run-${runId}-${attempt}-${name}`;
-  const cacheEnabled = cacheRoot !== undefined && cacheRoot !== '';
-  const stagingRoot = cacheEnabled ? join(cacheRoot, '.staging') : undefined;
-  if (cacheEnabled) {
-    mkdirSync(stagingRoot, { recursive: true });
-    pruneStale(stagingRoot);
-  }
+  // 路径（`/tmp` 至少会被系统清）。`main()` 开场那步回收已按 mtime 清过过期的暂存目录：
+  // 一小时远超单次下载解压（实测 30MB 用 165s），既不会误删正在用的那份，也不会让盘被
+  // 慢慢吃满。
   const workDir = cacheEnabled
     ? mkdtempSync(join(stagingRoot, 'job-'))
     : mkdtempSync(join(tmpdir(), 'artifact-'));
