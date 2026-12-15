@@ -531,7 +531,10 @@ test('US-73 点击重试复位滚离抑制并回底，重试后的回复恢复�
   await setupTallConversation(page);
   const sent = await host.waitForSent('sendMessage');
   const sessionId = sent.sessionId as string;
-  await page.waitForTimeout(300);
+  // 等这一轮真的播完：`终止` 按钮在快照到达前就是灰的（`setupTallConversation` 的判据），
+  // 不能当轮次边界；轮次没跑完时内容还在长高，后面量到的滚动几何会随流式推进漂移
+  await page.waitForFunction(() => (window as any).__fakeHost.turnsDone >= 1, undefined, { timeout: 20_000 });
+  await expectAtBottom(page);
 
   // 注入 once 失败通知（core 的 `message` 事件 → 宿主 addMessage，specs/036）
   await host.send({
@@ -540,6 +543,7 @@ test('US-73 点击重试复位滚离抑制并回底，重试后的回复恢复�
   });
   const retry = page.getByRole('button', { name: '重试' });
   await expect(retry).toBeVisible({ timeout: 10_000 });
+  await expectAtBottom(page);
 
   // 用户向上翻阅（真实滚轮）→ 滚离抑制置位；随后把视口停在「重试按钮中心仍在容器可视区内」
   // 的位置：这一步是向下滚，不越过「回底」2px 判定带，所以滚离抑制保持置位——与「用户翻
