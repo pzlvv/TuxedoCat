@@ -261,6 +261,11 @@ async function spawnApp(options: {
     '--inspect=0',
     '--remote-debugging-port=0',
     '--remote-allow-origins=*',
+    // 不依赖 /dev/shm：自托管 runner 的宿主 /dev/shm 只有 1.9G 且被非 e2e 进程占到
+    // 81% 时，Chromium 共享内存分配失败会直接 CHECK 崩（实测主进程 trap invalid opcode、
+    // 渲染/线程池进程 trap int3，Playwright 报 Target crashed / Target page closed，见
+    // run 49477192061）。放到 /tmp 后不再受 /dev/shm 剩余空间影响（Linux 才需要）。
+    ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
     path.join(options.repoRoot, 'dist-electron', 'main.cjs'),
     '--no-sandbox',
     `--multi-instance=${instanceId}`,

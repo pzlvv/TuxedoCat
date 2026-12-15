@@ -584,3 +584,16 @@ e2e/
     通知轮给终答收尾。产品行为不变，变的只是脚本不再无限起长任务。AC-4 的超时信息也因此摊开
     模型请求形态与 daemon 日志末段（`describeOrphanStall`），不再只报进程列表。
 
+26. **自托管 runner 的 `/dev/shm` 被外部进程占满时 Electron 直接崩，且临时目录跨 job 累积**：
+    run `49477192061` 的 `remoteSshExecution` 在「SSH 断连标红重连」上连续失败，Playwright
+    报 `Target crashed` / `Target page closed`，应用日志是
+    `[chat-view] render-process-gone: reason=crashed exitCode=133`，宿主内核日志同时给出
+    Electron 主进程 `trap invalid opcode`（`ud2`）与 Compositor / ThreadPool 进程
+    `trap int3`；同一时间段宿主 `/dev/shm` 被非 e2e 进程占到 1.5G / 1.9G（81%）。
+    占用释放后同一条用例连跑 2 次全绿，Windows 本机也直通——不是用例或产品逻辑问题，
+    是宿主共享内存耗尽把 Chromium 的共享内存分配打成了 `CHECK` 崩溃。修法两层：
+    - `e2e/helpers/electronApp.ts` 在 Linux 给 Electron 加 `--disable-dev-shm-usage`，
+      共享内存改用 `/tmp`，不再依赖宿主的 `/dev/shm` 剩余空间；
+    - `all.yml` 的 ssh 车道开跑前清掉残留沙箱 / 本地临时工作区 / Chromium shm 文件与
+      旧 Xvfb / openbox（长期在线的自托管宿主上实测积了 25 天的 `Xvfb :100` 与 14 个
+      `/tmp/tuxedo-e2e-home-*` 目录）。
