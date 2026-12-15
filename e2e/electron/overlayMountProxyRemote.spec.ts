@@ -190,6 +190,16 @@ let remoteRef: SerializedWorkspaceRef;
 let mockLlm: MockLlm | null = null;
 let app: AppHandle | null = null;
 
+/**
+ * 启动（拉起整应用 + 等聊天视图）的总预算。
+ *
+ * `electron-ssh` 的单用例上限是 60s（`e2e/playwright.config.ts` 的
+ * `SSH_TEST_TIMEOUT_MS`）：启动占 45s、剩下 15s 留给用例自己的 ssh 断言与收尾。
+ * 一次启动的实际耗时在共享远端上是 5–25s，给两次尝试留余地，但绝不允许越过用例上限
+ * ——越过就是 `Test timeout`，失败现场什么也拿不到。
+ */
+const LAUNCH_BUDGET_MS = 45_000;
+
 test.beforeAll(async () => {
   const home = await sshExec('pwd');
   if (home.code !== 0) throw new Error(`远端 pwd 失败: ${home.stderr}`);
@@ -540,11 +550,17 @@ async function pollRemote(
 /** 启动应用并恢复预置的远程工作区；返回绑定该工作区的聊天视图 */
 async function launchWithRemoteWorkspace(): Promise<Awaited<ReturnType<AppHandle['chatPage']>>> {
   // 本文件在一个 job 里串行拉起近 20 次整应用；自托管宿主长期在线的压力下，启动瞬间
-  // 偶发渲染器崩溃（Playwright 报 Target crashed / CDP 握手三次都 ECONNREFUSED，
-  // 见 e2e/README.md 已知坑 20）。这类抖动换一个进程重来一次就正常；确定性启动失败
-  // 两次都会炸 → 仍然红，不掩盖产品问题。
+  // 偶发崩溃（Playwright 报 Target crashed / CDP 握手 ECONNREFUSED，见 e2e/README.md
+  // 已知坑 20）。这类抖动换一个进程重来一次就正常；确定性启动失败两次都会炸 → 仍然红。
+  //
+  // 重试与等待都要装进单用例 60s 上限（`SSH_TEST_TIMEOUT_MS`）：整段启动封顶
+  // `LAUNCH_BUDGET_MS`，预算不够就不再起第二个进程——否则会像 run 49519682896 的
+  // AC-27 那样两个半成品一起烧到 `Test timeout`，连错误都看不到。
+  const deadline = Date.now() + LAUNCH_BUDGET_MS;
+  const remaining = (): number => Math.max(1_000, deadline - Date.now());
   let lastError: unknown;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
+    if (deadline - Date.now() < 10_000) break;
     mockLlm = await startMockLlm({
       workspaceDir: remoteWs,
       listenHost: '0.0.0.0',
@@ -557,12 +573,12 @@ async function launchWithRemoteWorkspace(): Promise<Awaited<ReturnType<AppHandle
         workspaceDir: remoteWs,
         openWorkspaces: [remoteRef],
         agentMode: 'auto',
-        // 与下面 chatPage 的 180s 预算对齐（`specs/defects/
-        // e2e-launchapp-inner-chatpage-wait-ignores-caller-timeout.md`）
-        startupChatWaitMs: 180_000,
+        // 启动等待预算随剩余时间收缩（`specs/defects/
+        // e2e-launchapp-inner-chatpage-wait-ignores-caller-timeout.md` 要求透传显式预算）
+        startupChatWaitMs: remaining(),
       });
-      const chatPage = await app.chatPage({ workspaceIncludes: 'tuxedo-e2e-mount-proxy' }, 180_000);
-      await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+      const chatPage = await app.chatPage({ workspaceIncludes: 'tuxedo-e2e-mount-proxy' }, remaining());
+      await chatPage.waitForSelector('textarea.input-textarea', { timeout: Math.min(20_000, remaining()) });
       return chatPage;
     } catch (error) {
       lastError = error;
@@ -573,10 +589,10 @@ async function launchWithRemoteWorkspace(): Promise<Awaited<ReturnType<AppHandle
       }
       mockLlm?.close();
       mockLlm = null;
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2_000));
+      if (deadline - Date.now() > 10_000) await new Promise((resolve) => setTimeout(resolve, 1_000));
     }
   }
-  throw lastError;
+  throw lastError ?? new Error(`启动预算 ${LAUNCH_BUDGET_MS}ms 用尽，未完成任何一次拉起`);
 }
 
 /** 取第二轮（工具结果回传后）请求里最后一条 tool 消息的内容 */

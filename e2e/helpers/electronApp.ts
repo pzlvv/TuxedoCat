@@ -20,6 +20,16 @@ import {
 } from './appDiagnostics';
 
 /**
+ * CDP 握手（连上 DevTools 端点并建立协议层）的总预算。
+ *
+ * 所有车道的单用例上限是 60s（`e2e/playwright.config.ts` 的
+ * `ELECTRON_APP_TEST_TIMEOUT_MS` / `SSH_TEST_TIMEOUT_MS`）：握手 + 后续等待都得装进
+ * 这个窗口，否则挂住时用例以 `Test timeout` 收场、拿不到这条报错（run 49519682896
+ * 的 AC-27 就是这样烧完 60s）。
+ */
+const CDP_HANDSHAKE_BUDGET_MS = 35_000;
+
+/**
  * Electron 整应用启动器。
  *
  * 驱动方式：`chromium.connectOverCDP` 直连 Electron 的 DevTools 端点。
@@ -390,8 +400,13 @@ export async function launchApp(options: {
   await new Promise((r) => setTimeout(r, 800));
 
   // CDP 握手在负载下可能远超 30s（ws 已连上但 DevTools 协议层响应慢，实测超时）：
-  // 连接建立是纯环境环节，超时后重连重试（3 次 × 60s）不掩盖任何产品缺陷，
-  // 只把「慢」与「挂死」区分开。
+  // 连接建立是纯环境环节，超时后重连重试不掩盖任何产品缺陷，只把「慢」与「挂死」区分开。
+  //
+  // **重试总预算必须落在单用例上限之内**：所有车道的单用例上限是 60s
+  // （`e2e/playwright.config.ts` 的 ELECTRON_APP_TEST_TIMEOUT_MS / SSH_TEST_TIMEOUT_MS），
+  // 原先 `3 次 × 60s` 的组合根本跑不完第二轮——挂住时用例以 `Test timeout` 收场，
+  // 连这条报错都看不到（run 49519682896 的 AC-27 就是 60s 整到点）。现在整段握手封顶
+  // `CDP_HANDSHAKE_BUDGET_MS`，单次尝试取剩余预算内的上限，超时如实抛出。
   //
   // **失败必须杀掉子进程树并清沙箱**：`close` 只在拿到 AppHandle 之后才存在，握手
   // 阶段抛出时没有任何人负责收尸——实测留下过完整的 Electron 进程树（主进程 + GPU +
@@ -399,14 +414,18 @@ export async function launchApp(options: {
   // 进程与下一个实例争 CPU 会让时序敏感的断言偶发超时」：泄漏会自我放大，后续用例
   // 的 CDP 握手继续超时。这里用与 `close` 同一套 taskkill / 轮询等待。
   let browser: import('@playwright/test').Browser | undefined;
+  const handshakeStartedAt = Date.now();
   try {
     for (let attempt = 1; ; attempt++) {
+      const remaining = CDP_HANDSHAKE_BUDGET_MS - (Date.now() - handshakeStartedAt);
       try {
-        browser = await chromium.connectOverCDP(spawned.devtoolsWs, { timeout: 60_000 });
+        browser = await chromium.connectOverCDP(spawned.devtoolsWs, {
+          timeout: Math.max(5_000, Math.min(20_000, remaining)),
+        });
         break;
       } catch (error) {
-        if (attempt >= 3) throw error;
-        await new Promise((r) => setTimeout(r, 5_000));
+        if (attempt >= 3 || CDP_HANDSHAKE_BUDGET_MS - (Date.now() - handshakeStartedAt) < 8_000) throw error;
+        await new Promise((r) => setTimeout(r, 2_000));
       }
     }
   } catch (error) {
@@ -414,7 +433,7 @@ export async function launchApp(options: {
     // 把应用自己的最后输出贴进报错：自托管宿主上的启动即死（e2e/README.md 已知坑 20）
     // 光看 Playwright 的 `ECONNREFUSED` 分不出是进程自杀、崩在 GPU 还是被 OOM 带走。
     throw new Error(
-      `应用启动失败（CDP 握手三次都没连上）：${(error as Error).message}\n`
+      `应用启动失败（CDP 握手没连上）：${(error as Error).message}\n`
       + `--- 应用最后输出（缓冲 ${spawned.outputBuffer.length} 行，取末 20 行）---\n`
       + (spawned.outputBuffer.slice(-20).join('\n') || '（无输出）'),
     );
