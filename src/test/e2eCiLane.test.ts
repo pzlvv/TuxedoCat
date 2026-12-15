@@ -3,7 +3,7 @@
  *
  * 为什么要有这条守卫：`electron-ssh` 车道的环境文件由 secrets 现写，链路是
  * `all.yml 的 env 块` → `scripts/write-e2e-environments.mjs` → `e2e/environments.json`。
- * 三处任一处改名而另两处没跟上时，失败只发生在**整点定时的全量车道**上，而且长得像
+ * 三处任一处改名而另两处没跟上时，失败只发生在**定时跑的全量车道**上，而且长得像
  * 「远端环境坏了」：脚本读不到变量 → 写文件报错，或写入的字段名对不上
  * `requireSshEnvironment()` 的类型 → 用例收集期报错。MR 的冒烟闸门跑不到这条车道
  * （`all.yml` 不挂 pull_request），没人会在合入前发现。
@@ -176,7 +176,7 @@ runTests('e2eCiLane', () => {
   const required = requiredSecrets(script);
   const passed = passedSecrets(job);
 
-  // RT-1：脚本要的 secret 一个都不能漏传（漏传 = 整点车道必红）
+  // RT-1：脚本要的 secret 一个都不能漏传（漏传 = 定时车道必红）
   check(
     `all.yml 的 ssh job 传齐了脚本要求的 ${required.length} 个 secret`,
     required.length > 0 && required.every((name) => passed.includes(name)),

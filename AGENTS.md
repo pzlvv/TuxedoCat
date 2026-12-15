@@ -163,7 +163,8 @@ npm run electron      # 启动 Electron（调试用 --inspect 走 npm run electr
   `.github/actions/npm-ci`（缓存 `node_modules` 而不只是 `~/.npm`），Rust 编译走
   `Swatinem/rust-cache`（依赖产物跨 checkout 复用，release 构建实测 136s → 75s）。
   MR 必须冒烟全绿才可合入：分支保护里把 docs-lint / tests 设为必填 check。
-- **全量回归进 CI**（`.github/workflows/all.yml`）：main 整点定时（每小时）+ 手动
+- **全量回归进 CI**（`.github/workflows/all.yml`）：main 每天定时一次（北京时间
+  06:00）+ 手动
   dispatch，复用 smoke.yml 的两个 job，另跑 e2e 四车道：`prepare` 构建产物，之后
   `ui` / `electron` / `tui` / `ssh` 并行（electron 与 ssh 车道跑在 `xvfb-run` 里）。
   `electron-ssh`（真实 SSH 远端）挂在 GitHub 托管 runner 上：runner 只当宿主，SSH 远端是

@@ -1,5 +1,6 @@
-# 全量回归车道：冒烟（复用 smoke.yml）+ e2e 四车道，合入 main 后整点定时执行，
-# 是 PR 冒烟闸门之外的全量回归网；workflow_dispatch 供手动补跑。
+# 全量回归车道：冒烟（复用 smoke.yml）+ e2e 四车道，合入 main 后每天定时执行一次
+# （cron 只认 UTC：22:00Z = 北京时间次日 06:00），是 PR 冒烟闸门之外的全量回归网；
+# workflow_dispatch 供手动补跑。
 #
 # 不挂 pull_request：MR 的合入闸门是 smoke.yml（分钟级出结果），全量要构建全部产物
 # 并在 xvfb 里跑真实 Electron 链路，放不进 PR 关键路径——合入后的回归由定时车道兜底。
@@ -36,7 +37,8 @@ name: all
 
 on:
   schedule:
-    - cron: '0 * * * *' # 每小时整点
+    # 每天一次：22:00Z = 北京时间 06:00（GitHub 的 cron 只认 UTC）
+    - cron: '0 22 * * *'
   workflow_dispatch:
 
 concurrency:

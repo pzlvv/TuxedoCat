@@ -118,7 +118,8 @@ CI 上稳定多花约 30s（`fileExplorer.spec.ts` 的五条、`sessions.spec.ts
 
 ## CI 车道（`.github/workflows/all.yml`）
 
-e2e 在全量回归工作流 `all.yml` 里跑：合入 main 后整点定时（每小时）+ 手动 dispatch。
+e2e 在全量回归工作流 `all.yml` 里跑：合入 main 后每天定时一次（北京时间 06:00，
+即 cron 的 `0 22 * * *`）+ 手动 dispatch。
 MR 的合入闸门是冒烟工作流 `smoke.yml`（文档守卫 + 编译类检查 + 单测 + Rust 测试 +
 `check-types:e2e`，不含 e2e 用例；`all.yml` 直接复用它的两个 job）。`prepare` job 构建
 一次产物（7 个前端产物 + 宿主平台 Core + Electron 主进程），四个车道并行下载产物后
