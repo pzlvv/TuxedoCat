@@ -3,9 +3,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { classifyFileForOpen } from '../../electron/fileTypes';
 import {
+  lineTargetForLink,
   openLocalWorkspaceFile,
   openOverlayWorkspaceFile,
   openRemoteWorkspaceFile,
+  openSourceForLink,
   OVERLAY_BINARY_UNSUPPORTED,
   resolveInitialView,
   REMOTE_BINARY_UNSUPPORTED,
@@ -213,6 +215,19 @@ runTests('fileOpen + markdown 预览', async () => {
     check('Overlay 非 git 工作区不给 diffSource',
       (nonGitCalls[0]?.init as { diffSource: unknown }).diffSource === null);
 
+    // 行目标透传（specs/066）：Read 的 select=true / Edit 的 select=false 都原样给到窗口层
+    const targetCalls: { method: string; init: unknown }[] = [];
+    await openOverlayWorkspaceFile(
+      recordingBridge(targetCalls),
+      overlayReader({ ok: true, kind: 'git', before: 'a\nb\n', after: 'a\nB\n' }),
+      overlayRoot, 'note.txt', 'readLink', { start: 2, end: 2, select: true },
+    );
+    check(
+      'Overlay 行目标原样透传（select 在目标里）',
+      JSON.stringify((targetCalls[0]?.init as { lineTarget: unknown }).lineTarget)
+        === JSON.stringify({ start: 2, end: 2, select: true }),
+    );
+
     // 取数失败：错误如实上抛，不打开空窗口
     let failed = '';
     try {
@@ -309,13 +324,35 @@ runTests('fileOpen + markdown 预览', async () => {
   }
   check('远程已知二进制仍拒绝', remoteBinaryRejected);
 
-  // ── 打开时的初始视图（specs/040 FR-003 的映射表） ──
+  // ── 打开时的初始视图（specs/040 FR-003 / specs/066 FR-001 的映射表） ──
   check('tree + 新增 → full', resolveInitialView('tree', true) === 'full');
   check('tree + 非新增 → full（AC-7）', resolveInitialView('tree', false) === 'full');
   check('changes + 新增 → full（AC-5）', resolveInitialView('changes', true) === 'full');
   check('changes + 非新增 → changes（AC-6）', resolveInitialView('changes', false) === 'changes');
   check('toolLink + 新增 → full', resolveInitialView('toolLink', true) === 'full');
   check('toolLink + 非新增 → changes', resolveInitialView('toolLink', false) === 'changes');
+  // specs/066：Read 链接恒全文；Edit 链接与其它工具链接同一口径（非新增落变更）
+  check('readLink + 新增 → full', resolveInitialView('readLink', true) === 'full');
+  check('readLink + 非新增 → full（specs/066 AC-1）', resolveInitialView('readLink', false) === 'full');
+  check('editLink + 新增 → full', resolveInitialView('editLink', true) === 'full');
+  check('editLink + 非新增 → changes（specs/066 AC-2）', resolveInitialView('editLink', false) === 'changes');
+
+  // 链接来源映射（specs/066 FR-001 / FR-004）：显式映射，不从行号有无反推
+  check('read → readLink', openSourceForLink('read') === 'readLink');
+  check('edit → editLink', openSourceForLink('edit') === 'editLink');
+  check('other → toolLink', openSourceForLink('other') === 'toolLink');
+  // 行目标 + 是否选中（specs/066 FR-002 / FR-003）：Edit 不选中，Read / 其它保留选中
+  const readTarget = lineTargetForLink('read', { start: 3, end: 5 });
+  check(
+    'Read 行目标选中',
+    readTarget?.start === 3 && readTarget.end === 5 && readTarget.select === true,
+  );
+  const editTarget = lineTargetForLink('edit', { start: 3, end: 5 });
+  check(
+    'Edit 行目标不选中（只定位）',
+    editTarget?.start === 3 && editTarget.end === 5 && editTarget.select === false,
+  );
+  check('没有行区间 → 行目标为 null', lineTargetForLink('read', null) === null);
 
   // ── Markdown 预览正文 ──
   const html = await getMarkdownPreviewBodyHtml(

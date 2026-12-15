@@ -14,8 +14,9 @@
  * 自绘标题栏由本页绘制（非 macOS 去系统边框）：全文 / 变更 / 渲染三个状态按钮与
  * 最小化-最大化-关闭按钮，当前状态高亮；窗口控制经 window message → preload →
  * `markdown-window-control` 回主进程执行（发送方校验在主进程）；macOS 保留系统
- * 红绿灯，只注入状态按钮。初始状态：带 selectedLines（聊天链接定位行号）落全文档
- * 并定位——渲染视图对应不了源行号；变更入口（非新增文件）落变更档；其余落渲染。
+ * 红绿灯，只注入状态按钮。初始状态：变更入口（非新增文件）落变更档（带行目标时在
+ * diff 中定位）；否则带 lineTarget（聊天链接行目标）落全文档并定位——渲染视图对应不了
+ * 源行号；其余落渲染。
  */
 
 import * as monaco from 'monaco-editor';
@@ -24,8 +25,10 @@ import {
   UNICODE_HIGHLIGHT_OFF,
   currentTheme,
   followSystemEditorTheme,
-  revealLines,
+  revealDiffLineTarget,
+  revealLineTarget,
 } from './monacoSetup';
+import { parseLineTarget, type LineTarget } from './lineTarget';
 
 /**
  * 预览窗口的视图状态（specs/040 FR-002 的三态单选）。
@@ -57,7 +60,8 @@ interface MarkdownInitData {
   title?: unknown;
   bodyHtml?: unknown;
   text?: unknown;
-  selectedLines?: unknown;
+  /** 行定位目标（specs/066）：`select` 决定全文档是否划选（Read 选中、Edit 只定位） */
+  lineTarget?: unknown;
   windowControls?: unknown;
   labels?: Partial<Record<keyof LabelSet, unknown>>;
   /** 初始视图（specs/040 FR-003 / AC-8）：`changes` 且可切换时先落变更档 */
@@ -84,7 +88,11 @@ const state = {
   canDiff: false,
   sourceText: '',
   bodyHtml: '',
-  selectedLines: null as { start: number; end: number } | null,
+  /**
+   * 打开后首次呈现对应视图时消费的行目标（specs/066 FR-003）：首次建全文档编辑器或
+   * 首次建 DiffEditor 时消费一次；之后切档不重复定位。
+   */
+  pendingLineTarget: null as LineTarget | null,
   windowControls: false,
   labels: DEFAULT_LABELS,
   /** 最近一次 diff 应答（切回变更档不必重新请求） */
@@ -179,6 +187,15 @@ function renderDiffReply(reply: { kind: string; payload?: { before: string; afte
     original: monaco.editor.createModel(payload.before, 'markdown'),
     modified: monaco.editor.createModel(payload.after, 'markdown'),
   });
+  // 初始落变更档时在这里消费一次行目标（specs/066 FR-003）：Edit 只滚动定位、不选中
+  if (state.pendingLineTarget) {
+    const target = state.pendingLineTarget;
+    state.pendingLineTarget = null;
+    const diff = diffEditor;
+    requestAnimationFrame(() => {
+      if (diffEditor === diff) revealDiffLineTarget(diff, target);
+    });
+  }
 }
 
 /** 释放源文侧编辑器（全文 / diff 两档共用这一处清理）。
@@ -237,10 +254,14 @@ function ensureEditor(): void {
     wordWrap: 'on',
     unicodeHighlight: UNICODE_HIGHLIGHT_OFF,
   });
-  // 聊天链接带行号定位（US-38 验收 1）：初始即全文档时定位到选中行
-  const lines = state.selectedLines;
-  if (lines) {
-    requestAnimationFrame(() => revealLines(editor as monaco.editor.IStandaloneCodeEditor, lines));
+  // 聊天链接带行目标（specs/066）：初始即全文档时定位一次（Read 选中、Edit 只定位）
+  if (state.pendingLineTarget) {
+    const target = state.pendingLineTarget;
+    state.pendingLineTarget = null;
+    const codeEditor = editor;
+    requestAnimationFrame(() => {
+      if (editor === codeEditor) revealLineTarget(codeEditor, target);
+    });
   }
 }
 
@@ -339,13 +360,6 @@ function asString(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.length > 0 ? value : fallback;
 }
 
-function parseSelectedLines(value: unknown): { start: number; end: number } | null {
-  if (!value || typeof value !== 'object') return null;
-  const v = value as { start?: unknown; end?: unknown };
-  if (typeof v.start !== 'number' || typeof v.end !== 'number') return null;
-  return { start: v.start, end: v.end };
-}
-
 function onInit(data: MarkdownInitData): void {
   state.windowControls = data.windowControls === true;
   state.labels = {
@@ -358,13 +372,14 @@ function onInit(data: MarkdownInitData): void {
   };
   state.sourceText = typeof data.text === 'string' ? data.text : '';
   state.bodyHtml = typeof data.bodyHtml === 'string' ? data.bodyHtml : '';
-  state.selectedLines = parseSelectedLines(data.selectedLines);
+  const lineTarget = parseLineTarget(data.lineTarget);
+  state.pendingLineTarget = lineTarget;
   state.canDiff = data.canDiff === true;
-  // 初始状态（specs/040 FR-003 / AC-8）：行号定位优先落全文档（聊天链接想看的是那一行
-  // 的源文，渲染视图对应不了源行号）；变更入口且可切换时直接落变更档；其余落渲染
-  state.mode = state.selectedLines
-    ? 'full'
-    : (data.initialView === 'changes' && state.canDiff ? 'changes' : 'rendered');
+  // 初始状态（specs/040 FR-003 / specs/066 FR-001）：变更入口且可切换时直接落变更档
+  // （Edit 带行号也落变更档，行目标在 diff 渲染后定位）；否则有行目标落全文档
+  // （渲染视图对应不了源行号），无行目标落渲染档
+  const wantsChanges = data.initialView === 'changes' && state.canDiff;
+  state.mode = wantsChanges ? 'changes' : (lineTarget ? 'full' : 'rendered');
   // 窗口标题随打开对象变化：构建期 <title> 只是兜底，文档标题在这里落定
   if (typeof data.title === 'string' && data.title) document.title = data.title;
   buildTitlebar();

@@ -16,13 +16,16 @@ import {
   UNICODE_HIGHLIGHT_OFF,
   currentTheme,
   detectLanguage,
-  revealLines,
+  revealDiffLineTarget,
+  revealLineTarget,
 } from './monacoSetup';
+import { parseLineTarget, type LineTarget } from './lineTarget';
 
 interface MonacoInitData {
   mode: 'view' | 'diff' | 'content';
   filePath?: string;
-  selectedLines?: { start: number; end: number };
+  /** 行定位目标（specs/066）：`select` 决定全文视图是否划选（Read 选中、Edit 只定位） */
+  lineTarget?: unknown;
   content?: string;
   title?: string;
   beforeContent?: string;
@@ -42,6 +45,11 @@ type DiffReply =
 let editor: monaco.editor.IStandaloneCodeEditor | monaco.editor.IStandaloneDiffEditor | null = null;
 /** 当前页面模式：刷新只对 view 模式生效（specs/018 FR-004） */
 let currentMode: MonacoInitData['mode'] = 'view';
+/**
+ * 打开后首次呈现对应视图时消费的行目标（specs/066 FR-003）：初始落全文时由第一次
+ * `initView` 消费，初始落变更档时由第一次 diff 渲染消费；切档重建不再重新定位。
+ */
+let pendingLineTarget: LineTarget | null = null;
 const container = document.getElementById('container')!;
 const titlebar = document.getElementById('editor-titlebar') as HTMLElement;
 const docTitle = titlebar.querySelector('.doc-title') as HTMLElement;
@@ -77,7 +85,7 @@ function applyTheme(): void {
   monaco.editor.setTheme(currentTheme());
 }
 
-function initView(data: MonacoInitData): void {
+function initView(data: MonacoInitData, applyPendingTarget: boolean): void {
   const lang = detectLanguage(data.filePath);
   const model = monaco.editor.createModel(data.content || '', lang);
   editor = monaco.editor.create(container, {
@@ -93,8 +101,14 @@ function initView(data: MonacoInitData): void {
     wordWrap: 'on',
     unicodeHighlight: UNICODE_HIGHLIGHT_OFF,
   });
-  if (data.selectedLines) {
-    requestAnimationFrame(() => revealLines(editor as monaco.editor.IStandaloneCodeEditor, data.selectedLines));
+  // 行目标只在打开时首次呈现全文消费一次（specs/066 FR-003）：切回全文重建编辑器不重定位
+  if (applyPendingTarget && pendingLineTarget) {
+    const target = pendingLineTarget;
+    pendingLineTarget = null;
+    const codeEditor = editor as monaco.editor.IStandaloneCodeEditor;
+    requestAnimationFrame(() => {
+      if (editor === codeEditor) revealLineTarget(codeEditor, target);
+    });
   }
   window.setTimeout(() => editor?.focus(), 100);
 }
@@ -146,6 +160,7 @@ function onInit(data: MonacoInitData): void {
   state.initData = data;
   state.fullText = typeof data.content === 'string' ? data.content : (data.afterContent ?? '');
   state.canDiff = data.canDiff === true && data.mode === 'view';
+  pendingLineTarget = parseLineTarget(data.lineTarget);
   state.viewStates.clear();
   state.lastDiff = null;
   buildTitlebar();
@@ -166,7 +181,7 @@ function onInit(data: MonacoInitData): void {
     initContent(data);
   } else {
     state.sourceView = 'view';
-    initView(data);
+    initView(data, true);
   }
   applySourceView();
 }
@@ -261,7 +276,7 @@ function showFullView(): void {
   if (!data) return;
   state.sourceView = 'view';
   disposeEditor();
-  initView({ ...data, content: state.fullText });
+  initView({ ...data, content: state.fullText }, false);
   applySourceView();
   const viewState = state.viewStates.get('view');
   if (viewState) requestAnimationFrame(() => (editor as monaco.editor.IStandaloneCodeEditor | null)?.restoreViewState(viewState));
@@ -317,6 +332,15 @@ function renderDiff(reply: DiffReply): void {
     afterContent: reply.payload.after,
   });
   applySourceView();
+  // 初始落变更档时在这里消费一次行目标（specs/066 FR-003）：Edit 只滚动定位、不选中
+  if (pendingLineTarget) {
+    const target = pendingLineTarget;
+    pendingLineTarget = null;
+    const diffEditor = editor as monaco.editor.IStandaloneDiffEditor;
+    requestAnimationFrame(() => {
+      if (editor === diffEditor) revealDiffLineTarget(diffEditor, target);
+    });
+  }
   const diffViewState = state.diffViewState;
   if (diffViewState) {
     requestAnimationFrame(() => (editor as monaco.editor.IStandaloneDiffEditor | null)?.restoreViewState(diffViewState));

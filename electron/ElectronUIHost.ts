@@ -51,11 +51,15 @@ import { fileContentRunner, localFileContentRunner, readGitFileFacts } from './g
 import { createRemoteGitRunner } from './remoteGitRunner.js';
 import { buildDiffResult } from './monacoDiff.js';
 import {
+  lineTargetForLink,
   openOverlayWorkspaceFile,
+  openSourceForLink,
   resolveInitialView,
   type DiffSource,
   type InitialView,
+  type OpenSource,
 } from './fileOpen.js';
+import type { LineTarget } from './monaco/lineTarget.js';
 import {
   resolveOverlayOpenTarget,
   type OverlayOpenTarget,
@@ -417,14 +421,19 @@ export class ElectronUIHost implements UIHost {
     filePath: string,
     target: import('../src/host/UIHost.js').LineSelection | null,
     view: import('../src/host/UIHost.js').WebviewViewHandle | null,
+    linkSource: import('../src/host/webviewMessages.js').OpenFileLinkSource,
   ): Promise<void> {
+    // 链接来源 → 打开来源 + 行目标（specs/066 FR-001 ～ FR-004）：来源映射与是否选中
+    // 只在纯函数里判一次，本地 / 远端 / Overlay 三条分支共用。
+    const source = openSourceForLink(linkSource);
+    const lineTarget = lineTargetForLink(linkSource, target);
     // Overlay 对话的文件链接（Read / Write / Edit 卡片）：内容在 Core 私有的挂载
     // 命名空间里，磁盘上没有（对话内新建）或还是旧版（对话内改过）——按该会话的视图取数。
     // 归属从**来源视图**反查（`meta.json` 的 `storage` 是 Core 的事实），契约签名不变
     // （`specs/defects/overlay-edit-and-card-links-read-real-disk.md`）。
     const overlay = this.overlayOpenTarget(filePath, view);
     if (overlay) {
-      await this.openOverlayFile(overlay.sessionId, overlay.root, overlay.rel, target);
+      await this.openOverlayFile(overlay.sessionId, overlay.root, overlay.rel, source, lineTarget);
       return;
     }
     // 远程工作区的文件链接（Read 工具卡片等）：路径是远端机上的 POSIX 绝对路径，
@@ -436,7 +445,7 @@ export class ElectronUIHost implements UIHost {
     const viewRef = view ? this.getWorkspaceRefForView(view) : undefined;
     const remote = resolveRemoteFileWorkspace(filePath, this.openRemoteRefsByActivity(), viewRef);
     if (remote) {
-      await this.openRemoteFile(remote.ref.endpoint, remote.ref.path, remote.abs, target);
+      await this.openRemoteFile(remote.ref.endpoint, remote.ref.path, remote.abs, source, lineTarget);
       return;
     }
     // 图片用内置图片查看器打开，避免 Monaco 按 utf-8 读取显示乱码
@@ -449,37 +458,40 @@ export class ElectronUIHost implements UIHost {
       return;
     }
     // Markdown 链接与侧栏双击同一预览窗口（US-38 验收 1）：全文 / 变更 / 渲染三态；
-    // 带选中行号（部分读取的 Read 卡片）时预览窗口初始落全文档并定位行号
+    // 带行目标（Read 行区间 / Edit 编辑行）时预览窗口初始落全文档并定位
     if (classifyFileForOpen(path.basename(filePath)) === 'markdown') {
       let content = '';
+      let readable = true;
       try {
         content = await fs.promises.readFile(filePath, 'utf-8');
       } catch (err: any) {
         // 读不到也保持「点击有响应」：与 Monaco 的 ENOENT 开空窗口对齐
+        readable = false;
         this.log(`Failed to open markdown file ${filePath}: ${err}`);
       }
-      // 工具卡片链接：来源是 toolLink，非新增文件落变更视图（specs/040 FR-003）
+      // 初始视图按链接来源决定（specs/066 FR-001）：Read 恒全文，Edit / 其它非新增落变更；
+      // 读不到时不做行定位（specs/066 边界：兜底窗口不定位）
       const gitFile = await this.localGitFile(path.dirname(filePath), path.basename(filePath));
       await this.openMarkdownPreviewWindow({
         title: path.basename(filePath),
         content,
         watchTarget: { kind: 'local', filePath },
-        selectedLines: target ?? undefined,
-        initialView: gitFile ? resolveInitialView('toolLink', !gitFile.hasHead) : 'full',
+        lineTarget: readable ? lineTarget : null,
+        initialView: gitFile ? resolveInitialView(source, !gitFile.hasHead) : 'full',
         diffSource: gitFile ? { kind: 'local', root: gitFile.root, rel: gitFile.rel } : null,
         canDiff: gitFile !== null,
       });
       return;
     }
-    // Monaco 编辑器窗口打开文件并定位到行（工具卡片链接 → toolLink，同 md 一侧）
+    // Monaco 编辑器窗口打开文件并定位到行（初始视图同样按来源决定，specs/066 FR-001）
     const gitFile = await this.localGitFile(path.dirname(filePath), path.basename(filePath));
     await this.openMonacoWindow({
       mode: 'view',
       filePath,
-      selectedLines: target ?? undefined,
+      lineTarget,
       title: path.basename(filePath),
       watchTarget: { kind: 'local', filePath },
-      initialView: gitFile ? resolveInitialView('toolLink', !gitFile.hasHead) : 'full',
+      initialView: gitFile ? resolveInitialView(source, !gitFile.hasHead) : 'full',
       diffSource: gitFile ? { kind: 'local', root: gitFile.root, rel: gitFile.rel } : null,
       canDiff: gitFile !== null,
     });
@@ -543,27 +555,28 @@ export class ElectronUIHost implements UIHost {
     sessionId: string,
     root: string,
     rel: string,
-    target: import('../src/host/UIHost.js').LineSelection | null,
+    source: OpenSource,
+    lineTarget: LineTarget | null,
   ): Promise<void> {
     const name = path.posix.basename(rel);
     try {
       await openOverlayWorkspaceFile(
         {
-          openMarkdownViewer: ({ selectedLines, ...init }) =>
+          openMarkdownViewer: ({ lineTarget: target, ...init }) =>
             this.openMarkdownPreviewWindow({
               ...init,
-              selectedLines: selectedLines ?? undefined,
+              lineTarget: target,
               canDiff: init.diffSource !== null,
             }),
           openImageViewer: (init) => this.openImagePreviewWindow(init),
-          openTextViewer: ({ selectedLines, ...init }) =>
+          openTextViewer: ({ lineTarget: target, ...init }) =>
             this.openMonacoWindow({
               mode: 'view',
               ...init,
-              selectedLines: selectedLines ?? undefined,
+              lineTarget: target,
               canDiff: init.diffSource !== null,
             }),
-          openLocalFile: (filePath) => this.openFile(filePath, null, null),
+          openLocalFile: (filePath) => this.openFile(filePath, null, null, 'other'),
           openWithSystemApp: async () => {
             // Overlay 会话里二进制已在 openOverlayWorkspaceFile 里被拒（视图取数只给文本）
             throw new Error('overlay binary open is not supported');
@@ -575,10 +588,8 @@ export class ElectronUIHost implements UIHost {
         },
         root,
         rel,
-        'toolLink',
-        // Read 卡片的部分读取带行号：与本地 / 远程链接同一语义（Markdown 因此初始落
-        // 全文档，其余落 Monaco 并定位）。Edit 卡片链接不带行号。
-        target,
+        source,
+        lineTarget,
       );
     } catch (err) {
       // 视图取不到（视图建不起来 / 代理缺失 / 二进制）也保持「点击有响应」：
@@ -589,6 +600,7 @@ export class ElectronUIHost implements UIHost {
         title: name,
         content: `// 无法读取 Overlay 视图文件: ${err instanceof Error ? err.message : String(err)}`,
         watchTarget: null,
+        lineTarget: null,
         initialView: 'full',
         diffSource: null,
         canDiff: false,
@@ -601,7 +613,8 @@ export class ElectronUIHost implements UIHost {
     endpoint: NonNullable<WorkspaceRef['endpoint']>,
     workspacePath: string,
     abs: string,
-    target: import('../src/host/UIHost.js').LineSelection | null,
+    source: OpenSource,
+    lineTarget: LineTarget | null,
   ): Promise<void> {
     const name = path.posix.basename(abs);
     const reader = remoteFileReaderFor(endpoint, (...args) => this.log(...args));
@@ -611,12 +624,12 @@ export class ElectronUIHost implements UIHost {
       workspacePath,
       absPath: abs,
     };
-    // 卡片链接的来源是 toolLink（specs/040 FR-003）：非新增文件落变更档。判定与本地同一份
-    // （`readGitFileFacts`），只是 git 走远端 SSH 口径（`remoteGitFile`）；工作区外路径 /
-    // 非 git 工作区得到 null → 变更按钮置灰、初始落全文（AC-9）。
+    // 来源判定与本地同一份（specs/066 FR-001 / FR-005）：Read 恒全文、Edit / 其它非新增
+    // 落变更档。git 事实判定走远端 SSH 口径（`remoteGitFile`）；工作区外路径 / 非 git
+    // 工作区得到 null → 变更按钮置灰、初始落全文（AC-9）。
     const gitFile = await this.remoteGitFile(endpoint, workspacePath, abs);
     const initialView: InitialView = gitFile
-      ? resolveInitialView('toolLink', !gitFile.hasHead)
+      ? resolveInitialView(source, !gitFile.hasHead)
       : 'full';
     const diffSource: DiffSource | null = gitFile
       ? { kind: 'remote', endpoint, root: gitFile.root, rel: gitFile.rel }
@@ -639,14 +652,14 @@ export class ElectronUIHost implements UIHost {
           title: name,
           content: await reader.readText(abs),
           watchTarget,
-          selectedLines: target ?? undefined,
+          lineTarget,
           initialView,
           diffSource,
           canDiff,
         });
         return;
       }
-      // Read 链接指向 core 读过的文件（图片在上面分支拦下），按 utf8 文本读
+      // 链接指向 core 读过的文件（图片在上面分支拦下），按 utf8 文本读
       const content = await reader.readText(abs);
       // filePath 只传文件名：Monaco 据此选语法，不读本地盘
       await this.openMonacoWindow({
@@ -655,6 +668,7 @@ export class ElectronUIHost implements UIHost {
         title: name,
         filePath: name,
         watchTarget,
+        lineTarget,
         initialView,
         diffSource,
         canDiff,
@@ -668,6 +682,7 @@ export class ElectronUIHost implements UIHost {
         title: name,
         content: `// 无法读取远程文件: ${err instanceof Error ? err.message : String(err)}`,
         watchTarget: null,
+        lineTarget: null,
         initialView: 'full',
         diffSource: null,
         canDiff: false,
@@ -681,6 +696,7 @@ export class ElectronUIHost implements UIHost {
       content,
       title,
       watchTarget: null,
+      lineTarget: null,
       initialView: 'full',
       diffSource: null,
       canDiff: false,
@@ -1139,8 +1155,9 @@ export class ElectronUIHost implements UIHost {
    * 共享一份 Monaco bundle）：渲染视图的 HTML 由主进程纯函数
    * （`src/host/markdownHtml.ts`）渲染并净化后经 `markdown-init` 下发、随
    * `markdown-refresh` 跟随刷新；全文档 / 变更两档是页内只读 Monaco（markdown 语法
-   * 着色 / 相对 HEAD 的 DiffEditor），旧的 `<pre>` 源文视图废弃。带 `selectedLines`
-   * （聊天链接定位行号）打开时渲染视图对应不了源行号，初始即全文档并定位选中行。
+   * 着色 / 相对 HEAD 的 DiffEditor），旧的 `<pre>` 源文视图废弃。带 `lineTarget`
+   * （聊天链接的行定位目标，specs/066）打开时渲染视图对应不了源行号，初始即全文档并定位；
+   * 是否划选由目标的 `select` 决定（Read 选中、Edit 只定位）。
    *
    * 窗口带自绘标题栏（非 macOS 去系统边框）：页面绘制全文 / 变更 / 渲染三个状态按钮
    * （当前状态高亮，specs/040 FR-002）与最小化-最大化-关闭按钮（渲染档在最小化
@@ -1153,7 +1170,8 @@ export class ElectronUIHost implements UIHost {
     title: string;
     content: string;
     watchTarget: ViewerWatchTarget | null;
-    selectedLines?: { start: number; end: number };
+    /** 行定位目标（specs/066）：`null` = 不定位；是否选中看 `select` */
+    lineTarget: LineTarget | null;
     /** 初始视图（specs/040 FR-003 / AC-8）：`changes` 且非新增时先落变更档 */
     initialView: InitialView;
     /** 变更视图的取数来源；`null` = 没有 git 上下文（虚拟文档 / 非 git 工作区） */
@@ -1202,7 +1220,7 @@ export class ElectronUIHost implements UIHost {
       title,
       bodyHtml: await getMarkdownPreviewBodyHtml(init.content),
       text: init.content,
-      selectedLines: init.selectedLines ?? null,
+      lineTarget: init.lineTarget,
       // 初始状态（specs/040 FR-002 / AC-8）：`changes` 且可切换时页面直接落变更档；
       // `canDiff` 为假时变更按钮置灰（非 git 工作区，AC-9）
       initialView: init.initialView,
@@ -1312,7 +1330,8 @@ export class ElectronUIHost implements UIHost {
   async openMonacoWindow(init: {
     mode: 'view' | 'content';
     filePath?: string;
-    selectedLines?: { start: number; end: number };
+    /** 行定位目标（specs/066）：`null` = 不定位；是否选中看 `select` */
+    lineTarget: LineTarget | null;
     content?: string;
     title?: string;
     watchTarget: ViewerWatchTarget | null;
@@ -1366,6 +1385,8 @@ export class ElectronUIHost implements UIHost {
         } else {
           data.content = `// 无法读取文件: ${err.message}`;
         }
+        // 读不到时不做行定位（specs/066 边界：兜底窗口不定位）
+        data.lineTarget = null;
       }
     }
 

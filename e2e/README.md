@@ -104,8 +104,10 @@ CI 上稳定多花约 30s（`fileExplorer.spec.ts` 的五条、`sessions.spec.ts
 是否 `launchApp` 的 CDP 握手全超时（3 次 × 60s）留下了垂死的 Electron 进程树。
 
 整轮墙钟（30 分钟预算，run `45140464709` 与 `45177031308` 的实测分项）：`smoke` 与
-`prepare` 并行，`prepare` 3.9–4.0min → 四个车道并行，`e2e-electron` 12.8–14.7min，
-`e2e-tui` 2.1–2.5min，`e2e-ui` 4.5–4.9min。
+`prepare` 并行，`prepare` 3.9–4.0min → 四个车道并行，`e2e-electron` 单 runner 串行
+12.8–14.7min；用例涨到 137 条后慢 runner 上会撞 15 分钟整轮上限（run `49472821812`），
+因此现在按 2 片并行（`--shard=i/2`，每片约 7–8min），`e2e-tui` 2.1–2.5min，`e2e-ui`
+4.5–4.9min。
 
 `e2e-ssh` 的墙钟由**自托管 runner 的数量**决定，不由编排决定：标签下只有一台机器，
 四个矩阵 job 串行排队，合计 25.4–25.7min（run `45177031308` 的四个 job 依次
@@ -128,7 +130,7 @@ MR 的合入闸门是冒烟工作流 `smoke.yml`（文档守卫 + 编译类检�
 | job | project | 车道额外前置 |
 | --- | --- | --- |
 | `ui` | `webview-ui` / `remote-workspace-ui` / `terminal-ui` | `npx playwright install --with-deps chromium` |
-| `electron` | `electron-app` | xvfb + openbox（Linux 无显示；裸 X 没有窗口管理器）+ Chromium 运行时库（`playwright install-deps`）+ artifact 下载后补可执行位（已知坑 6） |
+| `electron` | `electron-app`，**`--shard=i/2` 拆成 2 个矩阵任务** | xvfb + openbox（Linux 无显示；裸 X 没有窗口管理器）+ Chromium 运行时库（`playwright install-deps`）+ artifact 下载后补可执行位（已知坑 6）；两片各自上传带片号的 trace |
 | `tui` | `tui-installer` | rust + musl 工具链（用例内 cargo 构建安装器） |
 | `ssh` | `electron-ssh`，**按 spec 文件拆成 4 个矩阵任务** | 远端凭证经 secrets 现写 `e2e/environments.json`（下节）+ xvfb + openbox + 补可执行位；产物经 `scripts/download-artifact-parallel.mjs` 并发分片取（见已知坑 21），后三个 job 复用第一个 job 落盘的本地缓存 |
 
@@ -582,3 +584,16 @@ e2e/
     通知轮给终答收尾。产品行为不变，变的只是脚本不再无限起长任务。AC-4 的超时信息也因此摊开
     模型请求形态与 daemon 日志末段（`describeOrphanStall`），不再只报进程列表。
 
+26. **自托管 runner 的 `/dev/shm` 被外部进程占满时 Electron 直接崩，且临时目录跨 job 累积**：
+    run `49477192061` 的 `remoteSshExecution` 在「SSH 断连标红重连」上连续失败，Playwright
+    报 `Target crashed` / `Target page closed`，应用日志是
+    `[chat-view] render-process-gone: reason=crashed exitCode=133`，宿主内核日志同时给出
+    Electron 主进程 `trap invalid opcode`（`ud2`）与 Compositor / ThreadPool 进程
+    `trap int3`；同一时间段宿主 `/dev/shm` 被非 e2e 进程占到 1.5G / 1.9G（81%）。
+    占用释放后同一条用例连跑 2 次全绿，Windows 本机也直通——不是用例或产品逻辑问题，
+    是宿主共享内存耗尽把 Chromium 的共享内存分配打成了 `CHECK` 崩溃。修法两层：
+    - `e2e/helpers/electronApp.ts` 在 Linux 给 Electron 加 `--disable-dev-shm-usage`，
+      共享内存改用 `/tmp`，不再依赖宿主的 `/dev/shm` 剩余空间；
+    - `all.yml` 的 ssh 车道开跑前清掉残留沙箱 / 本地临时工作区 / Chromium shm 文件与
+      旧 Xvfb / openbox（长期在线的自托管宿主上实测积了 25 天的 `Xvfb :100` 与 14 个
+      `/tmp/tuxedo-e2e-home-*` 目录）。

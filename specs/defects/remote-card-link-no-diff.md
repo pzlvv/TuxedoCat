@@ -64,9 +64,11 @@ title 写「不在 git 仓库内，无法显示变更」），Markdown 预览则
 ## 回归测试
 
 - **RT-1**：远程（真实 SSH）工作区建仓并改一处已跟踪文本文件 → 让模型的 Read 工具读它 →
-  点卡片上的文件路径 → 查看器打开即出现 `.monaco-diff-editor`，「变更」档 `aria-pressed="true"`
-  且 enabled；修复前停在全文档、按钮 disabled。（落点：`e2e/electron/remoteSshExecution.spec.ts`
-  的「US-38 specs/040 FR-003 远程工作区：Read 卡片链接在非新增文件上落变更档」）
+  点卡片上的文件路径 → 查看器「变更」档按钮 enabled（证明远程 git 上下文可用）；再点 Edit
+  卡片链接 → 打开即出现 `.monaco-diff-editor`、「变更」档 `aria-pressed="true"` 并定位编辑行。
+  修复前 Read 链接的「变更」按钮 disabled、Edit 链接也永远没有 diff。（落点：
+  `e2e/electron/remoteSshExecution.spec.ts` 的「US-38 specs/066 远程工作区：Read 卡片链接落
+  全文，Edit 卡片链接落变更档并定位」；Read 链接初始落全文是 specs/066 FR-001 的口径）
 - **RT-2**：远程绝对路径 → 工作区相对路径的纯函数：根内给 '/' 分隔相对路径、根自身与根外
   给 `null`。（落点：`src/test/remoteFileResolve.test.ts` 的 `posixRelWithinRoot` 用例）
 - **RT-3**：git 文件事实的纯判定：非仓库 → `inGit: false`；仓库内新增文件 → `hasHeadVersion: false`；

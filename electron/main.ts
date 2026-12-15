@@ -5947,12 +5947,12 @@ function setupIpc(): void {
   // 图片 → 内置图片查看器（滚轮缩放）、其它二进制 → 系统默认应用。
   // 远程工作区：Markdown / 文本 / 图片走 SFTP 读出进内置窗口；二进制不支持打开。
   const fileOpenBridge: FileOpenBridge = {
-    openMarkdownViewer: ({ selectedLines, ...init }) => {
+    openMarkdownViewer: ({ lineTarget, ...init }) => {
       if (!uiHost) throw new Error('ui host unavailable');
       // diffSource 有值即可切换变更视图（非 git 工作区在 fileOpen 侧已是 null，AC-9）
       return uiHost.openMarkdownPreviewWindow({
         ...init,
-        selectedLines: selectedLines ?? undefined,
+        lineTarget,
         canDiff: init.diffSource !== null,
       });
     },
@@ -5960,20 +5960,21 @@ function setupIpc(): void {
       if (!uiHost) throw new Error('ui host unavailable');
       return uiHost.openImagePreviewWindow(init);
     },
-    openTextViewer: ({ selectedLines, ...init }) => {
+    openTextViewer: ({ lineTarget, ...init }) => {
       if (!uiHost) throw new Error('ui host unavailable');
       // filePath 传文件名：Monaco 只用它做语法推断，不读盘（内容已在 content 里）
       return uiHost.openMonacoWindow({
         mode: 'view',
         ...init,
-        selectedLines: selectedLines ?? undefined,
+        lineTarget,
         canDiff: init.diffSource !== null,
       });
     },
     openLocalFile: (filePath) => {
       if (!uiHost) throw new Error('ui host unavailable');
-      // 侧栏双击的是本地工作区文件，没有来源对话视图：不参与远程机器归属解析
-      return uiHost.openFile(filePath, null, null);
+      // 侧栏双击的是本地工作区文件，没有来源对话视图：不参与远程机器归属解析；
+      // 不是工具卡片链接，按「其它」来源（specs/066 FR-004）
+      return uiHost.openFile(filePath, null, null, 'other');
     },
     openWithSystemApp: async (filePath) => {
       // shell.openPath 失败时回错误串（成功回 ''），原样抛给调用方显示
@@ -6075,7 +6076,7 @@ function setupIpc(): void {
         ref.path,
         p.path,
         source,
-        // 侧栏双击没有行号语义（US-42）：恒全文
+        // 侧栏双击没有行号语义（US-42）：不做行定位（lineTarget 为 null）
         null,
       );
       return { ok: true };

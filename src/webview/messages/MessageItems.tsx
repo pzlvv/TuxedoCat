@@ -285,6 +285,7 @@ const UserMessage = memo(function UserMessage({
         type: 'openFile',
         filePath: metaFilePath,
         selectedLines: metaFileSelectedLines,
+        linkSource: 'other',
       });
     }
   }, [metaFilePath, metaFileSelectedLines]);

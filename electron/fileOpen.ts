@@ -28,6 +28,8 @@ import {
 import type { ViewerWatchTarget } from './viewerWatch.js';
 import type { WorkspaceEndpoint } from '../src/host/workspaceRef.js';
 import type { WorkViewFileDiffResult } from '../src/shared/AssistantEventBus.js';
+import type { OpenFileLinkSource } from '../src/host/webviewMessages.js';
+import type { LineTarget } from './monaco/lineTarget.js';
 
 export {
   
@@ -51,25 +53,48 @@ async function bytesLookBinary(bytes: Buffer): Promise<boolean> {
 // ── 打开编排 ──
 
 /**
- * 打开来源（specs/040 FR-003）：决定查看器先落在全文还是变更视图。
+ * 打开来源（specs/040 FR-003 / specs/066 FR-001）：决定查看器先落在全文还是变更视图。
  *
  * - `tree`：目录树 / 文档视图双击（用户在看文件清单，想看内容）；
  * - `changes`：「全部变更」视图双击（用户本就在看变更，想看差异）；
- * - `toolLink`：工具卡片里的文件链接（同理，来意是看这次改动）。
+ * - `toolLink`：其它工具卡片链接（Write / 持久化输出 / 消息文件链接，沿用既有口径）；
+ * - `readLink`：Read 卡片链接（优先全文，带行区间时定位并选中）；
+ * - `editLink`：Edit 卡片链接（沿用非新增落变更，带编辑行时只定位不选中）。
  */
-export type OpenSource = 'tree' | 'changes' | 'toolLink';
+export type OpenSource = 'tree' | 'changes' | 'toolLink' | 'readLink' | 'editLink';
 
 /** 打开后的初始视图（specs/040 FR-003 的映射表） */
 export type InitialView = 'full' | 'changes';
 
+/** `openFile` 的链接来源 → 打开来源（specs/066 FR-001）：不猜，按生产者给的来源映射 */
+export function openSourceForLink(linkSource: OpenFileLinkSource): OpenSource {
+  if (linkSource === 'read') return 'readLink';
+  if (linkSource === 'edit') return 'editLink';
+  return 'toolLink';
+}
+
 /**
- * 来源 + 文件是否新增 → 初始视图（specs/040 FR-003）。
+ * `openFile` 的行区间 + 链接来源 → 查看器行目标（specs/066 FR-002 / FR-003）。
+ *
+ * Edit 链接只定位不选中（`select: false`）；Read 与其它来源保留选中语义（Read 选中读到
+ * 的行区间，其它来源沿用它既有的选中行为）。没有行区间回 `null`。
+ */
+export function lineTargetForLink(
+  linkSource: OpenFileLinkSource,
+  target: { start: number; end: number } | null,
+): LineTarget | null {
+  if (!target) return null;
+  return { start: target.start, end: target.end, select: linkSource !== 'edit' };
+}
+
+/**
+ * 来源 + 文件是否新增 → 初始视图（specs/040 FR-003 / specs/066 FR-001）。
  *
  * 判定「新增」的判据由调用方按 git 口径给出（未跟踪 / 无 HEAD 版本）：新增文件没有
- * 可对比的旧版本，任何来源都落全文。纯函数，单测直接驱动。
+ * 可对比的旧版本，任何来源都落全文。Read 链接在任何文件上都优先全文。纯函数，单测直接驱动。
  */
 export function resolveInitialView(source: OpenSource, isNewFile: boolean): InitialView {
-  if (source === 'tree') return 'full';
+  if (source === 'tree' || source === 'readLink') return 'full';
   return isNewFile ? 'full' : 'changes';
 }
 
@@ -81,10 +106,10 @@ export interface FileOpenBridge {
     content: string;
     watchTarget: ViewerWatchTarget | null;
     /**
-     * 行号定位（聊天链接的来源信息）：`null` = 不定位。与 `UIHost.openFile` 的
-     * `LineSelection` 同一语义（1-based 含端点）——Read 卡片点开的链接要落在读到的那几行。
+     * 行定位目标（聊天链接的来源信息）：`null` = 不定位。1-based 含端点，`select` 决定
+     * 全文视图里是否划选（specs/066：Read 选中、Edit 只滚动定位）。
      */
-    selectedLines: { start: number; end: number } | null;
+    lineTarget: LineTarget | null;
     /** 初始视图（specs/040 FR-003 / AC-8）：`full` 落渲染，`changes` 落变更视图 */
     initialView: InitialView;
     /** 变更视图的取数来源（`changes` 时用）：工作区根 + 相对路径 */
@@ -102,8 +127,8 @@ export interface FileOpenBridge {
     content?: string;
     filePath?: string;
     watchTarget: ViewerWatchTarget | null;
-    /** 行号定位（同 `openMarkdownViewer`）：`null` = 不定位 */
-    selectedLines: { start: number; end: number } | null;
+    /** 行定位目标（同 `openMarkdownViewer`）：`null` = 不定位 */
+    lineTarget: LineTarget | null;
     /** 初始视图（specs/040 FR-003 / AC-1 / AC-5 ～ AC-7） */
     initialView: InitialView;
     /** 变更视图的取数来源（`changes` 时用） */
@@ -195,7 +220,7 @@ export async function openLocalWorkspaceFile(
       title: path.posix.basename(rel),
       content: await fs.promises.readFile(abs, 'utf-8'),
       watchTarget: { kind: 'local', filePath: abs },
-      selectedLines: null,
+      lineTarget: null,
       initialView,
       diffSource,
     });
@@ -206,7 +231,7 @@ export async function openLocalWorkspaceFile(
       filePath: abs,
       title: path.posix.basename(rel),
       watchTarget: { kind: 'local', filePath: abs },
-      selectedLines: null,
+      lineTarget: null,
       initialView,
       diffSource,
     });
@@ -222,7 +247,7 @@ export async function openLocalWorkspaceFile(
     filePath: abs,
     title: path.posix.basename(rel),
     watchTarget: { kind: 'local', filePath: abs },
-    selectedLines: null,
+    lineTarget: null,
     initialView,
     diffSource,
   });
@@ -271,7 +296,7 @@ export async function openRemoteWorkspaceFile(
       title: name,
       content: await reader.readText(abs),
       watchTarget,
-      selectedLines: null,
+      lineTarget: null,
       initialView,
       diffSource: diffSource,
     });
@@ -283,7 +308,7 @@ export async function openRemoteWorkspaceFile(
       content: await reader.readText(abs),
       filePath: name,
       watchTarget,
-      selectedLines: null,
+      lineTarget: null,
       initialView,
       diffSource: diffSource,
     });
@@ -299,7 +324,7 @@ export async function openRemoteWorkspaceFile(
     content: await reader.readText(abs),
     filePath: name,
     watchTarget,
-    selectedLines: null,
+    lineTarget: null,
     initialView,
     diffSource: diffSource,
   });
@@ -339,11 +364,11 @@ export async function openOverlayWorkspaceFile(
   rel: string,
   source: OpenSource,
   /**
-   * 行号定位（聊天链接的来源信息）：`null` = 不定位。侧栏双击打开没有行号语义；
-   * Read 卡片的链接带读到的那几行，`selectedLines` 同时让 Markdown 初始落文本视图
+   * 行定位目标（聊天链接的来源信息）：`null` = 不定位。侧栏双击打开没有行号语义；
+   * 工具卡片链接带行目标时同时决定 Markdown 初始落全文档，而不是渲染视图
    * （渲染视图对不上源行号，US-38 验收 1 的同一口径）。
    */
-  selectedLines: { start: number; end: number } | null,
+  lineTarget: LineTarget | null,
 ): Promise<void> {
   // 越界校验与本地路径同一份实现：真实工作区路径的包含关系对视图同样成立
   const abs = resolveWithinRoot(root, rel);
@@ -367,7 +392,7 @@ export async function openOverlayWorkspaceFile(
       title: name,
       content: diff.after,
       watchTarget: null,
-      selectedLines,
+      lineTarget,
       initialView,
       diffSource,
     });
@@ -381,7 +406,7 @@ export async function openOverlayWorkspaceFile(
     content: diff.after,
     filePath: name,
     watchTarget: null,
-    selectedLines,
+    lineTarget,
     initialView,
     diffSource,
   });

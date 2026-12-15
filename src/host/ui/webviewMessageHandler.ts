@@ -818,15 +818,16 @@ export class WebviewMessageHandler {
     message: Extract<WebviewToHostMessage, { type: 'openFile' }>,
     ctx: WebviewRequestContext,
   ): Promise<void> {
-    const { filePath, selectedLines } = message;
-    this.log(`[WebviewMessageHandler] openFile: ${filePath} ${JSON.stringify(selectedLines)}`);
+    const { filePath, selectedLines, linkSource } = message;
+    this.log(`[WebviewMessageHandler] openFile: ${filePath} ${linkSource} ${JSON.stringify(selectedLines)}`);
 
     if (!filePath) return;
 
     try {
       // 来源视图一起交给宿主：远程会话可能引用工作区外文件，宿主按视图所属工作区
-      // 解析机器归属（specs/defects/remote-open-file-outside-workspace.md）
-      await this.host.openFile(filePath, selectedLines ?? null, ctx.sender);
+      // 解析机器归属（specs/defects/remote-open-file-outside-workspace.md）；
+      // 链接来源决定初始视图与定位是否选中（specs/066 FR-004）
+      await this.host.openFile(filePath, selectedLines ?? null, ctx.sender, linkSource);
     } catch (err) {
       this.log(`[WebviewMessageHandler] Error opening file: ${err}`);
     }

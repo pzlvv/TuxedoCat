@@ -44,6 +44,7 @@ export const PersistedOutputBox: React.FC<{
       postMessage({
         type: 'openFile',
         filePath: parsed.filePath,
+        linkSource: 'other',
       });
     }
   };

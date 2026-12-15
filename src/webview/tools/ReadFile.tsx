@@ -39,9 +39,12 @@ export const ReadFile: React.FC<ToolCallProps> = ({ args, colors }) => {
       type: 'openFile';
       filePath: string;
       selectedLines?: { start: number; end: number };
+      linkSource: 'read';
     } = {
       type: 'openFile',
       filePath: resolvedPath,
+      // Read 卡片链接：Electron 下优先全文并选中读到的行区间（specs/066 FR-001 / FR-002）
+      linkSource: 'read',
     };
 
     // 有行号参数时把选区带过去（无 offset 就是整文件打开，不带 selectedLines）

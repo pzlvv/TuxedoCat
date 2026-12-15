@@ -730,6 +730,21 @@ runTests('e2eCiLane', () => {
     missingWarm.length === 0,
   );
 
+  // 自托管 runner 宿主的 /dev/shm 会被非 e2e 进程占到 81%（run 49477192061：Electron 主进程
+  // trap invalid opcode / 子进程 trap int3）。Linux 启动参数必须带 --disable-dev-shm-usage，
+  // 且 ssh 车道开跑前清掉跨 job 累积的沙箱 / Chromium shm / 旧 X。
+  const electronAppSource = read(path.join(REPO_ROOT, 'e2e', 'helpers', 'electronApp.ts'));
+  check(
+    'e2e 在 Linux 启动 Electron 带 --disable-dev-shm-usage',
+    /--disable-dev-shm-usage/.test(electronAppSource),
+  );
+  check(
+    'all.yml 的 ssh job 开跑前清理宿主残留（沙箱 / Chromium shm / 旧 X）',
+    /tuxedo-e2e-home-\*/.test(job)
+      && /org\.chromium\.Chromium/.test(job)
+      && /pkill -u "\$\(id -u\)" -x Xvfb/.test(job),
+  );
+
   // RT-16：预热脚本必须自己解析 `.npmrc` 的镜像并开 `@electron/get` 的代理开关。
   //
   // 两个坑叠在一起才让下载变回「一小时」（run `45042250492` 实证）：
