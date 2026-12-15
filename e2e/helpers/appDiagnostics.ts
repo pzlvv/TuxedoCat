@@ -52,6 +52,13 @@ const LIFECYCLE_LINE = new RegExp([
   'No Connection',
   'Core 进程',
   'reconnect',
+  // 提交链路的落定行（`webviewMessageHandler`）：判「模型请求 0 条」时靠它们区分
+  // 「消息没到宿主」「被裁决拒绝 / 丢弃」「已受理进了引擎」，不放宽整个
+  // [WebviewMessageHandler] 前缀（每帧收发的 Received from webview 会把证据挤掉）
+  'User message received',
+  '提交裁决失败',
+  '丢弃一条已受理但没有可用视图的消息',
+  '收到空提交',
 ].join('|'));
 
 /** 页面时间线的一条记录（`at` 是相对取证起点的毫秒数） */
