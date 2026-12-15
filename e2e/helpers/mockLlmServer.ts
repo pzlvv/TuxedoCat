@@ -122,8 +122,13 @@ async function openReverseTunnel(
       // 300s 首字节超时（core-rs/src/llm.rs 的 DEFAULT_FIRST_BYTE_TIMEOUT_MS，远大于
       // 用例窗口）。keepalive 让死亡尽快被检出、远端监听随之撤掉，Core 终轮拿到
       // connection refused 后按网络错误重试收敛，用例在窗口内自愈。
-      keepaliveInterval: 15_000,
-      keepaliveCountMax: 3,
+      //
+      // 探测窗口必须远小于用例的 45s 等待：原先 15s × 3 = 45s，等检出完用例已经超时
+      // （run 49515822850 的 AC-31 判据正是「45s 内没等到工具结果回投、模型请求 0 条」）。
+      // 5s × 2 = 10s 检出后，Core 还有 3 次 × 1s 的网络错误重试预算
+      // （core-rs/src/llm.rs 的 MAX_RETRIES / RETRY_DELAY_MS），自愈落在窗口内。
+      keepaliveInterval: 5_000,
+      keepaliveCountMax: 2,
     });
   });
   // 每条反向连接都短接到本机 mock；长连接（SSE）靠 pipe 双向透传
@@ -134,6 +139,9 @@ async function openReverseTunnel(
     target.on('error', () => channel.end());
     channel.on('error', () => target.destroy());
   });
+  // 死亡要留痕：不记的话 CI 只看到「模型请求 0 条」，分不出是消息没到宿主还是隧道断了
+  client.on('error', (error) => console.log(`[mock-llm] 反向隧道出错（本机 mock 端口 ${localPort}）：${error.message}`));
+  client.on('close', () => console.log(`[mock-llm] 反向隧道已断开（本机 mock 端口 ${localPort}）`));
   const remotePort = await new Promise<number>((resolve, reject) => {
     client.forwardIn('127.0.0.1', 0, (error, port) => (error ? reject(error) : resolve(port)));
   });

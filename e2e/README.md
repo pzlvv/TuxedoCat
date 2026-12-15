@@ -596,4 +596,25 @@ e2e/
       共享内存改用 `/tmp`，不再依赖宿主的 `/dev/shm` 剩余空间；
     - `all.yml` 的 ssh 车道开跑前清掉残留沙箱 / 本地临时工作区 / Chromium shm 文件与
       旧 Xvfb / openbox（长期在线的自托管宿主上实测积了 25 天的 `Xvfb :100` 与 14 个
-      `/tmp/tuxedo-e2e-home-*` 目录）。
+      `/tmp/tuxedo-e2e-home-*` 目录）；
+    - 同一清场步骤再清掉上一轮被取消 / 超时留下的**整应用与 Core 进程**（run
+      `49509930310` 上 `overlayMountProxyRemote` 的 AC-27 又撞了一次启动即崩：
+      `connectOverCDP` 三次 `ECONNREFUSED`，另一轮是 `Target crashed`，前 17 次拉起全部正常
+      ——单 job 内串行起近 20 次整应用，残留进程占的内存是唯一随次数累积的量）；
+    - `overlayMountProxyRemote` 的启动入口对「启动瞬间崩」重试一次（半成品先收尾再重来），
+      确定性启动失败两次都会炸、仍然红；`launchApp` 的握手失败与「连上后等不到聊天视图」
+      两条失败路径都补齐收尸（此前后者会把进程树与沙箱 home 留到下一条用例），并把应用
+      最后 20 行输出贴进报错——`ECONNREFUSED` 本身分不出自杀、崩溃还是 OOM；
+    - 同文件的下一条偶发是**反向隧道**：run `49515822850` 的 AC-31 判据「45s 内没等到切
+      工具结果回投、模型请求 0 条」，而 mock 的 SSH 反向隧道 keepalive 是 15s × 3 = 45s
+      ——等它判死，用例窗口正好走完，注释里承诺的「Core 拿到 connection refused 后重试
+      自愈」根本来不及发生。keepalive 收到 5s × 2（10s 检出），Core 的 3 次 × 1s 网络
+      错误重试预算因此落在窗口内；隧道出错 / 断开都打一行日志，失败现场分得清「消息没到
+      宿主」与「隧道断了」；
+    - **启动等待的预算必须落在单用例上限内**：run `49519682896` 的 AC-27 以
+      `Test timeout of 60000ms` 收场、连 `[e2e-diag]` 都没留下——它卡在 `launchApp` 里
+      （外面还没有 AppHandle，`afterEach` 无从取证）。两处超配了：CDP 握手
+      `3 次 × 60s` 与 `startupChatWaitMs: 180_000`，而 `electron-app` / `electron-ssh`
+      的单用例上限都是 60s，第二轮重试根本跑不完。现在握手整段封顶 35s（单次 ≤ 20s）、
+      ssh 车道的启动封顶 45s（两次尝试共享，预算不足就不再起第二个进程），失败时由报错
+      自带的应用输出尾段说明断在哪一步。

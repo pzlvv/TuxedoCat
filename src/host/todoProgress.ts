@@ -33,3 +33,17 @@ export function countTodoProgress(todos: readonly TodoEntry[] | null | undefined
   }
   return { total: todos.length, done, items: todos };
 }
+
+/**
+ * 「当前任务」在清单里的下标（`docs/features/todo-list.md` FR-003：浮层显示时把当前任务
+ * 滚到可视区中央）。
+ *
+ * - 进行中的条目优先（同一时刻一般只有一条 `in_progress`）；
+ * - 没有进行中的 → 取第一条 `pending`（下一件要做的事）；
+ * - 全部 `completed`（或空清单）→ 没有「当前任务」，返回 `-1`，调用方不滚动。
+ */
+export function currentTodoIndex(todos: readonly TodoEntry[]): number {
+  const inProgress = todos.findIndex((todo) => todo.status === 'in_progress');
+  if (inProgress >= 0) return inProgress;
+  return todos.findIndex((todo) => todo.status === 'pending');
+}

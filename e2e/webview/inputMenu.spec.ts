@@ -54,7 +54,7 @@ test('US-8 qwen 模型思考强度：xhigh 取代 max，切回非 qwen 顶档互
 
   // 选中 qwen 模型（模型行定位收窄到可见的飞出弹层，避免命中已关闭弹层的残留 DOM）
   await page.locator('button[title="功能开关"]').click();
-  let menu = page.locator('ul.agent-mode-menu');
+  const menu = page.locator('ul.agent-mode-menu');
   await menu.getByText('模型', { exact: true }).click();
   const providerItem = page.getByText('mock-provider', { exact: true }).last();
   await expect(providerItem).toBeVisible({ timeout: 10_000 });
@@ -65,9 +65,12 @@ test('US-8 qwen 模型思考强度：xhigh 取代 max，切回非 qwen 顶档互
   await qwenItem.click({ force: true });
   await host.waitForSentWhere('setModel', (m) => m.model === 'Qwen3-Max');
 
-  // 重开菜单：选项集为 关/低/高/超高，不含「最高」
-  await page.locator('button[title="功能开关"]').click();
-  menu = page.locator('ul.agent-mode-menu');
+  // 选模型后菜单与各级子菜单**保持展开**（ToggleMenu 的 suppress 窗口是有意的产品行为：
+  // 免掉 rc-menu 在选中后自动收起，用户可连点多个选项）。所以这里不点触发按钮「重开」——
+  // 触发按钮是受控 toggle，菜单本来就开着时那一击反而是关闭，而且若它落在选模型后 300ms
+  // 的 suppress 窗口内又会变成无效点击，后续点击就撞上正在收起（pointer-events: none）
+  // 的弹层并报「被 messages-container 拦截」（CI 偶发红的根因）。
+  // 选项集：关 / 低 / 高 / 超高，不含「最高」
   await expect(menu.getByRole('button', { name: '超高', exact: true })).toBeVisible();
   await expect(menu.getByRole('button', { name: '最高', exact: true })).toHaveCount(0);
 
@@ -76,15 +79,12 @@ test('US-8 qwen 模型思考强度：xhigh 取代 max，切回非 qwen 顶档互
   const xhigh = await host.waitForSentWhere('setThinkingMode', (m) => m.mode === 'xhigh');
   expect(xhigh.mode).toBe('xhigh');
 
-  // 切回非 qwen 模型：顶档互转 xhigh → max 自动补发
-  await page.locator('button[title="功能开关"]').click();
-  menu = page.locator('ul.agent-mode-menu');
-  await menu.getByText('模型', { exact: true }).click();
-  const providerBack = page.getByText('mock-provider', { exact: true }).last();
+  // 切回非 qwen 模型：顶档互转 xhigh → max 自动补发。菜单与 provider 子菜单仍然展开，
+  // 直接切即可（不再重开菜单，理由同上）
+  const providerBack = page.locator('.model-list-submenu:visible').getByText('mock-provider', { exact: true }).last();
   await expect(providerBack).toBeVisible({ timeout: 10_000 });
   await providerBack.hover();
-  const backPopup = page.locator('.model-list-submenu:visible').last();
-  const backItem = backPopup.getByText('mock-model', { exact: true });
+  const backItem = page.locator('.model-list-submenu:visible').last().getByText('mock-model', { exact: true });
   await expect(backItem).toBeVisible();
   await backItem.click({ force: true });
   const maxAgain = await host.waitForSentWhere('setThinkingMode', (m) => m.mode === 'max');

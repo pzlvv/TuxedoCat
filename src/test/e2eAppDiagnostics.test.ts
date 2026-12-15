@@ -58,6 +58,22 @@ runCases('e2e 失败取证', [
     },
   },
   {
+    name: 'selectLifecycleLines：提交链路的落定行留证（区分「没到宿主」与「已进引擎」）',
+    run: () => {
+      const kept = selectLifecycleLines([
+        '[WebviewMessageHandler] User message received for session s1 (queue path)',
+        '[WebviewMessageHandler] Received from webview: submitMessage',
+        '[WebviewMessageHandler] 丢弃一条已受理但没有可用视图的消息（session=s1）：需要部署挂载代理',
+        '[INFO] [pid:1] [WebviewMessageHandler] 提交裁决失败（session=s1）：boom',
+      ]);
+      assert.deepStrictEqual(kept, [
+        '[WebviewMessageHandler] User message received for session s1 (queue path)',
+        '[WebviewMessageHandler] 丢弃一条已受理但没有可用视图的消息（session=s1）：需要部署挂载代理',
+        '[INFO] [pid:1] [WebviewMessageHandler] 提交裁决失败（session=s1）：boom',
+      ]);
+    },
+  },
+  {
     name: 'tailLines：行数与字符数双上限，保留尾部',
     run: () => {
       const many = Array.from({ length: 500 }, (_, i) => `line-${i}`);

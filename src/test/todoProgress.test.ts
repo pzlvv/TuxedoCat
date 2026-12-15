@@ -1,14 +1,14 @@
 /**
- * 任务进度计数单测（`docs/features/todo-list.md` FR-002）。
+ * 任务进度计数单测（`docs/features/todo-list.md` FR-002 / FR-003）。
  *
  * `done` / `total` 的唯一实现是 `src/host/todoProgress.ts` 的纯函数：webview 只渲染它算出的
- * 两个数，不在组件里另写一遍 `filter`。
+ * 两个数，不在组件里另写一遍 `filter`。「当前任务」下标同理（浮层显示时居中用）。
  *
  * 运行方式：npm run test:all -- todo-progress
  */
 
 import * as assert from 'assert';
-import { countTodoProgress } from '../host/todoProgress';
+import { countTodoProgress, currentTodoIndex } from '../host/todoProgress';
 import type { TodoEntry } from '../shared/types';
 import { createChecker, runTests } from './helpers/harness';
 
@@ -53,6 +53,39 @@ async function run(): Promise<void> {
     '顺序原样透出',
   );
   check('items 顺序原样透出', true);
+
+  // ── currentTodoIndex：浮层「当前任务」居中（FR-003） ──
+  assert.equal(currentTodoIndex([]), -1, '空清单没有当前任务');
+  assert.equal(
+    currentTodoIndex([entry('completed'), entry('completed')]),
+    -1,
+    '全部已完成 → 没有当前任务（不滚动）',
+  );
+  check('空清单 / 全完成 → -1', true);
+
+  assert.equal(
+    currentTodoIndex([entry('pending'), entry('in_progress'), entry('pending')]),
+    1,
+    '进行中的条目优先',
+  );
+  assert.equal(
+    currentTodoIndex([entry('completed'), entry('pending'), entry('in_progress')]),
+    2,
+    '进行中在后面时仍取它',
+  );
+  check('in_progress 优先', true);
+
+  assert.equal(
+    currentTodoIndex([entry('completed'), entry('completed'), entry('pending'), entry('pending')]),
+    2,
+    '没有进行中的 → 取第一条待办',
+  );
+  assert.equal(
+    currentTodoIndex([entry('pending'), entry('pending'), entry('pending')]),
+    0,
+    '全部待办 → 第一条',
+  );
+  check('没有 in_progress 时取第一条 pending', true);
 
   finish();
 }

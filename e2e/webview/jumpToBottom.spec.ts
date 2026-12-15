@@ -61,6 +61,31 @@ async function waitForScrollDispatch(page: import('@playwright/test').Page): Pro
   }));
 }
 
+/**
+ * 等滚动动画停稳：滚轮产生的位移在 Linux / Chromium 上走平滑滚动，`wheel()` 返回时
+ * 动画可能还在跑——此时程序化写 scrollTop 会被下一帧的动画覆盖回去（CI 上实测：写回
+ * 贴底后又被剩余动画推走 800px）。连续若干帧 scrollTop 不动才算停稳。
+ */
+async function waitForScrollSettled(page: import('@playwright/test').Page): Promise<void> {
+  await page.evaluate(async () => {
+    const el = document.querySelector('.messages-container');
+    if (!el) return;
+    let last = el.scrollTop;
+    let stableFrames = 0;
+    const startedAt = performance.now();
+    while (performance.now() - startedAt < 3000) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (Math.abs(el.scrollTop - last) < 0.5) {
+        stableFrames += 1;
+        if (stableFrames >= 6) return;
+      } else {
+        stableFrames = 0;
+        last = el.scrollTop;
+      }
+    }
+  });
+}
+
 /** 断言消息列表已贴底（与 isAtBottom 同口径的 2px 判定带） */
 async function expectAtBottom(page: import('@playwright/test').Page): Promise<void> {
   await expect.poll(() => distanceFromBottom(page), { timeout: 10_000 }).toBeLessThanOrEqual(2);
@@ -516,5 +541,82 @@ test('US-47 滚离后发送消息回底（末位是 role=user 的后台任务通
 
   // 复位后恢复自动跟随：本轮流式回复继续把视口留在底部
   await expect(page.getByText('这一轮的回复正文。').first()).toBeVisible({ timeout: 10_000 });
+  await expectAtBottom(page);
+});
+
+/**
+ * 「重试回底」（docs/hosts/webview-ui.md 第 11 节）：LLM 失败通知上的「重试」（以及用户
+ * 中断通知上的「继续」）是用户动作，与发送消息、选择框应答同权——复位滚离抑制并强制
+ * 回底，重试后的流式回复继续自动跟随。重试不追加用户消息节点，「真正的用户消息到达」
+ * 复位入口不覆盖这里，必须由点击入口显式触发（`handleRetryQuery` 经 `forceScrollKey`）；
+ * 少了这一步，上一轮留下的滚离状态会把重试后的回复挡在视口外——用户点了重试却看不到新内容。
+ */
+test('US-73 点击重试复位滚离抑制并回底，重试后的回复恢复自动跟随', async () => {
+  const { page, host } = handle;
+  await setupTallConversation(page);
+  const sent = await host.waitForSent('sendMessage');
+  const sessionId = sent.sessionId as string;
+  // 等这一轮真的播完：`终止` 按钮在快照到达前就是灰的（`setupTallConversation` 的判据），
+  // 不能当轮次边界；轮次没跑完时内容还在长高，后面量到的滚动几何会随流式推进漂移
+  await page.waitForFunction(() => (window as any).__fakeHost.turnsDone >= 1, undefined, { timeout: 20_000 });
+  await expectAtBottom(page);
+
+  // 注入 once 失败通知（core 的 `message` 事件 → 宿主 addMessage，specs/036）
+  await host.send({
+    type: 'addMessage', sessionId, role: 'system',
+    content: '❌ **LLM API Error**\n\n请求失败，请稍后再试。', once: true, noticeKind: 'llmError',
+  });
+  const retry = page.getByRole('button', { name: '重试' });
+  await expect(retry).toBeVisible({ timeout: 10_000 });
+  await expectAtBottom(page);
+
+  // 用户向上翻阅（真实滚轮）→ 滚离抑制置位；随后把视口停在「重试按钮中心仍在容器可视区内」
+  // 的位置：这一步是向下滚，不越过「回底」2px 判定带，所以滚离抑制保持置位——与「用户翻
+  // 了一段又滚回来看见按钮但还没贴底」同构。上滚量按实测几何算：不同平台字体下按钮距
+  // 容器底缘的距离不同，写死像素会在某一端把按钮顶出容器。
+  await expect(async () => {
+    await page.mouse.move(640, 200);
+    await page.mouse.wheel(0, -800);
+    await expectAwayFromBottom(page, 300);
+  }).toPass({ timeout: 20_000 });
+  await waitForScrollSettled(page);
+  const scrollPlan = await page.evaluate(() => {
+    const el = document.querySelector('.messages-container');
+    const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === '重试');
+    if (!el || !btn) throw new Error('messages-container 或重试按钮不在 DOM 内');
+    // 先贴底，量按钮中心距容器底缘的距离；再上滚 shift 让按钮中心落到距底 8px
+    el.scrollTop = el.scrollHeight;
+    const elRect = el.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const gap = elRect.bottom - (btnRect.top + btnRect.height / 2);
+    const shift = Math.max(3, Math.min(20, gap - 8));
+    el.scrollTop = el.scrollHeight - el.clientHeight - shift;
+    return { gap, shift };
+  });
+  await waitForScrollDispatch(page);
+  await waitForScrollSettled(page);
+  expect(scrollPlan.shift).toBeGreaterThan(2);
+  const settledDistance = await distanceFromBottom(page);
+  // 既在「回底」2px 判定带之外（滚离抑制保持置位），又确实是刚写进去的位置
+  // （程序化定位被残留的平滑滚动覆盖时这里会先红，而不是等到按钮几何断言）
+  expect(settledDistance).toBeGreaterThan(2);
+  expect(settledDistance).toBeLessThan(scrollPlan.shift + 4);
+
+  // 用真实指针点按钮（不靠 Playwright 的元素自动滚入视口——那会顺带把滚离状态复位掉，
+  // 测到的就不是重试入口的复位语义了）：按钮中心必须落在滚动容器可视区内
+  const containerBox = await page.locator('.messages-container').boundingBox();
+  const retryBox = await retry.boundingBox();
+  expect(containerBox).not.toBeNull();
+  expect(retryBox).not.toBeNull();
+  const retryCenterY = retryBox!.y + retryBox!.height / 2;
+  expect(retryCenterY).toBeGreaterThan(containerBox!.y);
+  expect(retryCenterY).toBeLessThan(containerBox!.y + containerBox!.height - 1);
+
+  // 点击重试：复位滚离抑制并强制回底，重试后的流式回复继续跟随到底
+  await host.setTurn({ text: '重试后的回复正文。\n\n' + '回复内容，用于撑高消息列表。'.repeat(400), chunkDelayMs: 5 });
+  const turnsBefore = await page.evaluate(() => (window as any).__fakeHost.turnsDone as number);
+  await page.mouse.click(retryBox!.x + retryBox!.width / 2, retryBox!.y + retryBox!.height / 2);
+  await expect(page.getByText('重试后的回复正文。').first()).toBeVisible({ timeout: 20_000 });
+  await page.waitForFunction((n) => (window as any).__fakeHost.turnsDone >= n + 1, turnsBefore, { timeout: 20_000 });
   await expectAtBottom(page);
 });

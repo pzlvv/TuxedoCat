@@ -739,10 +739,14 @@ runTests('e2eCiLane', () => {
     /--disable-dev-shm-usage/.test(electronAppSource),
   );
   check(
-    'all.yml 的 ssh job 开跑前清理宿主残留（沙箱 / Chromium shm / 旧 X）',
+    'all.yml 的 ssh job 开跑前清理宿主残留（沙箱 / Chromium shm / 旧 X / 遗留应用进程）',
     /tuxedo-e2e-home-\*/.test(job)
       && /org\.chromium\.Chromium/.test(job)
-      && /pkill -u "\$\(id -u\)" -x Xvfb/.test(job),
+      && /pkill -u "\$\(id -u\)" -x Xvfb/.test(job)
+      // 上一轮被取消 / 超时留下的整应用与 Core 进程要一并杀掉：它们占着内存，
+      // 本轮 Electron 启动即崩（CDP ECONNREFUSED / Target crashed，e2e/README.md 已知坑 20）
+      && /pkill -u "\$\(id -u\)" -f '\[d\]ist-electron\/main/.test(job)
+      && /pkill -u "\$\(id -u\)" -f '\[t\]uxedo-cat-core/.test(job),
   );
 
   // RT-16：预热脚本必须自己解析 `.npmrc` 的镜像并开 `@electron/get` 的代理开关。
