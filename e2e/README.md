@@ -104,8 +104,10 @@ CI 上稳定多花约 30s（`fileExplorer.spec.ts` 的五条、`sessions.spec.ts
 是否 `launchApp` 的 CDP 握手全超时（3 次 × 60s）留下了垂死的 Electron 进程树。
 
 整轮墙钟（30 分钟预算，run `45140464709` 与 `45177031308` 的实测分项）：`smoke` 与
-`prepare` 并行，`prepare` 3.9–4.0min → 四个车道并行，`e2e-electron` 12.8–14.7min，
-`e2e-tui` 2.1–2.5min，`e2e-ui` 4.5–4.9min。
+`prepare` 并行，`prepare` 3.9–4.0min → 四个车道并行，`e2e-electron` 单 runner 串行
+12.8–14.7min；用例涨到 137 条后慢 runner 上会撞 15 分钟整轮上限（run `49472821812`），
+因此现在按 2 片并行（`--shard=i/2`，每片约 7–8min），`e2e-tui` 2.1–2.5min，`e2e-ui`
+4.5–4.9min。
 
 `e2e-ssh` 的墙钟由**自托管 runner 的数量**决定，不由编排决定：标签下只有一台机器，
 四个矩阵 job 串行排队，合计 25.4–25.7min（run `45177031308` 的四个 job 依次
@@ -128,7 +130,7 @@ MR 的合入闸门是冒烟工作流 `smoke.yml`（文档守卫 + 编译类检�
 | job | project | 车道额外前置 |
 | --- | --- | --- |
 | `ui` | `webview-ui` / `remote-workspace-ui` / `terminal-ui` | `npx playwright install --with-deps chromium` |
-| `electron` | `electron-app` | xvfb + openbox（Linux 无显示；裸 X 没有窗口管理器）+ Chromium 运行时库（`playwright install-deps`）+ artifact 下载后补可执行位（已知坑 6） |
+| `electron` | `electron-app`，**`--shard=i/2` 拆成 2 个矩阵任务** | xvfb + openbox（Linux 无显示；裸 X 没有窗口管理器）+ Chromium 运行时库（`playwright install-deps`）+ artifact 下载后补可执行位（已知坑 6）；两片各自上传带片号的 trace |
 | `tui` | `tui-installer` | rust + musl 工具链（用例内 cargo 构建安装器） |
 | `ssh` | `electron-ssh`，**按 spec 文件拆成 4 个矩阵任务** | 远端凭证经 secrets 现写 `e2e/environments.json`（下节）+ xvfb + openbox + 补可执行位；产物经 `scripts/download-artifact-parallel.mjs` 并发分片取（见已知坑 21），后三个 job 复用第一个 job 落盘的本地缓存 |
 

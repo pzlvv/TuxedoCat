@@ -62,14 +62,8 @@ async function readViaLlm(fileName: string, args: Record<string, unknown> = {}):
   await chatPage.fill('textarea.input-textarea', `读取文件 ${fileName}`);
   await chatPage.press('textarea.input-textarea', 'Enter');
 
-  // manual 询问模式下 Read 可能弹权限确认：出现就放行，不弹（读操作免确认）则直接继续
-  const overlay = chatPage.locator('.user-choice-overlay');
-  try {
-    await overlay.waitFor({ state: 'visible', timeout: 8_000 });
-    await overlay.getByRole('button', { name: /允许/ }).first().click();
-  } catch {
-    /* 免确认路径 */
-  }
+  // Read 在 core 权限层恒免确认（`core-rs/src/permission.rs` 的只读工具白名单），
+  // 这里不再等权限确认框——原先的 8s 探测每次都空等到超时，5 条 Read 用例白烧 40s。
 
   // Read 卡片上架，路径为可点击链接（US-14 验收 3 / US-38 入口）。
   // 用 title 精确锁定 Read 卡片的路径按钮：聊天页里 .hover\:underline 有多处

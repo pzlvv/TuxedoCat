@@ -19,9 +19,10 @@
 #   job 实际串行排队（run 45177031308 合计 25m47s），**它是整条 `all` 的关键路径**。
 #   编排保持四路并行声明——补第二台机器即真并行；单机上能压的是各 job 的固定开销
 #   （已压：后三个 job 复用第一个 job 的分片下载结果）。
-# - `electron` 车道 123 条用例在同一 runner 里串行跑 12.8 分钟，按 `--shard=i/4` 切四片
-#   能把这条车道压到约 4 分钟，但**改不动整条 `all` 的墙钟**（ssh 串行才是瓶颈），
-#   因此当前不切；等 ssh 能真并行后再切，省的是同时占用的 runner 数。
+# - `electron` 车道用例数已涨到 137 条，单 runner 串行在慢 runner 上撞 15 分钟整轮上限
+#   （run 49472821812：134 passed 后 globalTimeout，3 条没跑）。现在按 2 片并行
+#   （`--shard=i/2`，每片约 7 分钟），代价是多占一台托管 runner；整条 `all` 的墙钟仍由
+#   ssh 车道的串行排队决定（见 ssh 注释），分片只是让 electron 不再成为红点。
 #
 # electron-ssh（真实 SSH 远端）挂 GitHub 托管 runner：runner 只当**宿主**（跑 Electron +
 # mock LLM），SSH 远端是 `e2e/environments.json` 里那台真实 Linux 机器。选托管 runner 而不是
@@ -137,17 +138,18 @@ jobs:
           retention-days: 3
 
   electron:
-    name: e2e-electron（整应用）
+    name: e2e-electron（整应用 · ${{ matrix.shard }}/2）
     needs: prepare
     runs-on: ubuntu-latest
-    # 实测 123 条用例约 13 分钟，加准备（npm ci + chmod + apt + install-deps）约 2.5 分钟
-    # ≈ 15.5 分钟。上限 18 分钟 = 实测 × 1.16，同时满足 `prepare(8) + 18 = 26 ≤ 30`。
-    # 超了就是「用例太多 / 某条挂住」，job 直接红，不占着 runner 等 GitHub 的默认值。
-    #
-    # 为什么不按 `--shard` 切四片：切了也只是把这条车道从 15.5 分钟压到 4 分钟，而整条
-    # `all` 的墙钟由 ssh 车道的**串行排队**决定（见 `ssh` 的注释），四片只是多占三台
-    # runner 而不提前一分钟出结论。等 ssh 能真并行后再按这里的分片注释切。
+    # 137 条用例串行在慢 runner 上会撞 Playwright 的 15 分钟整轮上限（run 49472821812：
+    # 134 passed 后 globalTimeout，3 条没跑）。按 2 片并行（`--shard=i/2`）后每片约
+    # 7–8 分钟；上限 18 分钟保持不变，同时满足 `prepare(8) + 18 = 26 ≤ 30` 的总预算。
+    # 两片跑的是不同测试文件，`fail-fast: false` 保留两边各自的结论。
     timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -179,12 +181,13 @@ jobs:
       # 会落在**第一条用例**的墙钟里：实测 20–40s，单用例上限 60s 的那条因此直接超时。
       # 预热把这段挪进 job 准备期（幂等，已就位时 3ms）。
       - run: node scripts/warm-electron.cjs
-      - run: xvfb-run -a bash -c "openbox >/dev/null 2>&1 & exec npx playwright test -c e2e/playwright.config.ts --project=electron-app"
-      # 失败时保留 Playwright trace（npx playwright show-trace <zip>）
+      - run: xvfb-run -a bash -c "openbox >/dev/null 2>&1 & exec npx playwright test -c e2e/playwright.config.ts --project=electron-app --shard=${{ matrix.shard }}/2"
+      # 失败时保留 Playwright trace（npx playwright show-trace <zip>）；artifact 名带片号，
+      # 否则矩阵两片同名上传在 upload-artifact@v4 会冲突
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-electron-trace
+          name: e2e-electron-trace-${{ matrix.shard }}
           path: test-results
           retention-days: 3
 
