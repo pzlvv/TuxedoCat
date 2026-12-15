@@ -411,7 +411,13 @@ export async function launchApp(options: {
     }
   } catch (error) {
     await killSpawnedApp(spawned);
-    throw error;
+    // 把应用自己的最后输出贴进报错：自托管宿主上的启动即死（e2e/README.md 已知坑 20）
+    // 光看 Playwright 的 `ECONNREFUSED` 分不出是进程自杀、崩在 GPU 还是被 OOM 带走。
+    throw new Error(
+      `应用启动失败（CDP 握手三次都没连上）：${(error as Error).message}\n`
+      + `--- 应用最后输出（缓冲 ${spawned.outputBuffer.length} 行，取末 20 行）---\n`
+      + (spawned.outputBuffer.slice(-20).join('\n') || '（无输出）'),
+    );
   }
   const context = browser!.contexts()[0];
   // 失败取证的页面时间线：`page closed` 只说明目标没了，时间线才说明关的是哪个视图、
@@ -532,8 +538,22 @@ export async function launchApp(options: {
   //
   // opts 保持空对象：启动这一刻还不知道目标工作区/会话，只要求「有个聊天视图能输入」；
   // 具体是哪个视图由调用方随后用 `chatPage({ workspaceIncludes })` 精确解析。
-  const chatPage = await waitForChatPage({}, options.startupChatWaitMs);
-  await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+  //
+  // 这一段同样要收尸：拿到 CDP 之后仍可能崩（自托管宿主上实测过渲染器 Target crashed），
+  // 此时既没有 AppHandle 也没人会调 `close`——不杀就是「垂死实例 + 沙箱 home」留给下一条用例。
+  let chatPage: Page;
+  try {
+    chatPage = await waitForChatPage({}, options.startupChatWaitMs);
+    await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+  } catch (error) {
+    await browser!.close().catch(() => undefined);
+    await killSpawnedApp(spawned);
+    throw new Error(
+      `应用启动后等聊天视图失败：${(error as Error).message}\n`
+      + `--- 应用最后输出（缓冲 ${spawned.outputBuffer.length} 行，取末 20 行）---\n`
+      + (spawned.outputBuffer.slice(-20).join('\n') || '（无输出）'),
+    );
+  }
 
   /** 按会话 id 等视图（`sessionPage`；判据见接口注释） */
   const waitForSessionPage = (sessionId: string, timeoutMs = 30_000): Promise<Page> =>

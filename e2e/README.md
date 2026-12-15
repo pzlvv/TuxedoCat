@@ -596,4 +596,12 @@ e2e/
       共享内存改用 `/tmp`，不再依赖宿主的 `/dev/shm` 剩余空间；
     - `all.yml` 的 ssh 车道开跑前清掉残留沙箱 / 本地临时工作区 / Chromium shm 文件与
       旧 Xvfb / openbox（长期在线的自托管宿主上实测积了 25 天的 `Xvfb :100` 与 14 个
-      `/tmp/tuxedo-e2e-home-*` 目录）。
+      `/tmp/tuxedo-e2e-home-*` 目录）；
+    - 同一清场步骤再清掉上一轮被取消 / 超时留下的**整应用与 Core 进程**（run
+      `49509930310` 上 `overlayMountProxyRemote` 的 AC-27 又撞了一次启动即崩：
+      `connectOverCDP` 三次 `ECONNREFUSED`，另一轮是 `Target crashed`，前 17 次拉起全部正常
+      ——单 job 内串行起近 20 次整应用，残留进程占的内存是唯一随次数累积的量）；
+    - `overlayMountProxyRemote` 的启动入口对「启动瞬间崩」重试一次（半成品先收尾再重来），
+      确定性启动失败两次都会炸、仍然红；`launchApp` 的握手失败与「连上后等不到聊天视图」
+      两条失败路径都补齐收尸（此前后者会把进程树与沙箱 home 留到下一条用例），并把应用
+      最后 20 行输出贴进报错——`ECONNREFUSED` 本身分不出自杀、崩溃还是 OOM。

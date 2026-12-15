@@ -539,24 +539,44 @@ async function pollRemote(
 
 /** 启动应用并恢复预置的远程工作区；返回绑定该工作区的聊天视图 */
 async function launchWithRemoteWorkspace(): Promise<Awaited<ReturnType<AppHandle['chatPage']>>> {
-  mockLlm = await startMockLlm({
-    workspaceDir: remoteWs,
-    listenHost: '0.0.0.0',
-    reverseTunnel: SSH,
-  });
-  app = await launchApp({
-    repoRoot: process.cwd().replace(/[\\/]e2e$/, ''),
-    mockLlm,
-    workspaceDir: remoteWs,
-    openWorkspaces: [remoteRef],
-    agentMode: 'auto',
-    // 与下面 chatPage 的 180s 预算对齐（`specs/defects/
-    // e2e-launchapp-inner-chatpage-wait-ignores-caller-timeout.md`）
-    startupChatWaitMs: 180_000,
-  });
-  const chatPage = await app.chatPage({ workspaceIncludes: 'tuxedo-e2e-mount-proxy' }, 180_000);
-  await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
-  return chatPage;
+  // 本文件在一个 job 里串行拉起近 20 次整应用；自托管宿主长期在线的压力下，启动瞬间
+  // 偶发渲染器崩溃（Playwright 报 Target crashed / CDP 握手三次都 ECONNREFUSED，
+  // 见 e2e/README.md 已知坑 20）。这类抖动换一个进程重来一次就正常；确定性启动失败
+  // 两次都会炸 → 仍然红，不掩盖产品问题。
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    mockLlm = await startMockLlm({
+      workspaceDir: remoteWs,
+      listenHost: '0.0.0.0',
+      reverseTunnel: SSH,
+    });
+    try {
+      app = await launchApp({
+        repoRoot: process.cwd().replace(/[\\/]e2e$/, ''),
+        mockLlm,
+        workspaceDir: remoteWs,
+        openWorkspaces: [remoteRef],
+        agentMode: 'auto',
+        // 与下面 chatPage 的 180s 预算对齐（`specs/defects/
+        // e2e-launchapp-inner-chatpage-wait-ignores-caller-timeout.md`）
+        startupChatWaitMs: 180_000,
+      });
+      const chatPage = await app.chatPage({ workspaceIncludes: 'tuxedo-e2e-mount-proxy' }, 180_000);
+      await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+      return chatPage;
+    } catch (error) {
+      lastError = error;
+      // 半成品先收尾再重来：留着的实例会与下一个争 CPU，泄漏会自我放大
+      if (app) {
+        await app.close().catch(() => undefined);
+        app = null;
+      }
+      mockLlm?.close();
+      mockLlm = null;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+  }
+  throw lastError;
 }
 
 /** 取第二轮（工具结果回传后）请求里最后一条 tool 消息的内容 */
