@@ -475,7 +475,6 @@ export const enDict: Record<string, string> = {
   'overlayPublish.reason.not-a-git-workspace': 'The workspace is not a git repository.',
   'overlayPublish.reason.unsupported-git-layout': 'This repository layout (worktree / submodule / bare) is not supported.',
   'overlayPublish.reason.shallow-repository': 'Shallow repositories are not supported.',
-  'overlayPublish.reason.submodule': 'The workspace contains submodules; publishing is not supported.',
   'overlayPublish.reason.detached-head': 'The base or view HEAD is not on a branch.',
   'overlayPublish.reason.branch-mismatch': 'The base and view are on different branches.',
   'overlayPublish.reason.no-commits': 'The view HEAD has no commits yet.',

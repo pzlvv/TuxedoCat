@@ -472,7 +472,6 @@ export const zhDict: Record<string, string> = {
   'overlayPublish.reason.not-a-git-workspace': '工作区不在 git 仓库内，无法发布。',
   'overlayPublish.reason.unsupported-git-layout': '当前仓库形态（worktree / submodule / bare）暂不支持发布。',
   'overlayPublish.reason.shallow-repository': '浅克隆仓库暂不支持发布。',
-  'overlayPublish.reason.submodule': '工作区包含子模块，暂不支持发布。',
   'overlayPublish.reason.detached-head': 'base 或视图当前 HEAD 不在分支上。',
   'overlayPublish.reason.branch-mismatch': 'base 当前分支与视图当前分支不同名，无法发布。',
   'overlayPublish.reason.no-commits': '视图 HEAD 还没有提交。',
