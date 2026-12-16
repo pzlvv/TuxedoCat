@@ -32,11 +32,11 @@ import { CONFIG_DIR_NAME } from '../../src/config/project';
  * `now_millis()` 前缀（`sub_<millis>_<suffix>`，即授予预留后建会话的时刻），
  * 判定在 `helpers/subagentGrantOrder.ts`，由 `src/test/subagentGrantOrder.test.ts` 锁定。
  *
- * **那个毫秒仍有两个排队者挤在一起时被线程调度翻转的余量问题**（specs/defects/
+ * **那个毫秒仍会在两个排队者连续放行时被线程调度翻转**（specs/defects/
  * us49-fifo-grant-observed-through-thread-scheduling.md）：`on_grant` 在独立后台线程
- * 里跑，两个排队者连续放行时后唤醒者可能先执行到取毫秒那行。判据本身保留（阈值写死
- * 会把慢机变成常红），余量由本文件拉开排队者的执行时长保证——见下面 handler 里
- * 任务 5 的 `delayMs`。
+ * 里跑，后唤醒者可能先执行到取毫秒那行。判据本身保留（阈值写死会把慢机变成常红），
+ * 余量由本文件把**两次授予**在时间上拉开到秒级——首轮任务错峰完成，让触发授予 5 与
+ * 授予 6 的两次槽位释放间隔足够大（见下面 handler 里的 `delayMs`）。
  */
 
 let mockLlm: MockLlm;
@@ -54,18 +54,26 @@ function subFirstRequests(tasks: number[]): RecordedRequest[] {
   });
 }
 
-/** 区间最大重叠数（并发峰值） */
+/**
+ * 区间最大重叠数（并发峰值）：扫描线统计**同一时刻**同时打开的请求数。
+ *
+ * 不能取「某个区间与多少其它区间两两相交」的最大值：首轮长延迟的请求会横跨
+ * 后续先后发生的排队者请求，把不同时刻的并发拼成一个大数（实测读到 6）。
+ * 端点同刻按「先结束、后开始」处理：首尾相接不算重叠。
+ */
 function maxOverlap(requests: RecordedRequest[]): number {
-  let best = 0;
+  const events: Array<{ at: number; delta: number }> = [];
   for (const req of requests) {
-    const start = req.startedAt;
     const end = req.finishedAt ?? req.startedAt;
-    const overlap = requests.filter((other) => {
-      const otherStart = other.startedAt;
-      const otherEnd = other.finishedAt ?? other.startedAt;
-      return otherStart <= end && otherEnd >= start;
-    }).length;
-    best = Math.max(best, overlap);
+    events.push({ at: req.startedAt, delta: 1 });
+    events.push({ at: end, delta: -1 });
+  }
+  events.sort((left, right) => left.at - right.at || left.delta - right.delta);
+  let current = 0;
+  let best = 0;
+  for (const event of events) {
+    current += event.delta;
+    best = Math.max(best, current);
   }
   return best;
 }
@@ -120,24 +128,31 @@ test('US-49 并发上限 4：直取 + 跨轮排队均受限，排队者按发起
       if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
         return { kind: 'text', text: '子代理任务完成。' };
       }
-      // **排队者的先后必须拉开足够的毫秒余量**（specs/defects/
-      // us49-fifo-grant-observed-through-thread-scheduling.md）：两个排队者的槽位
-      // 授予时刻由「前一个排队者跑完」触发，观测用的是 `now_millis()`。若 5 与 6
-      // 的耗时相同，两次授予会挤在毫秒级窗口里，而它们各自在**独立后台线程**里取
-      // 那个毫秒（`on_grant` → `create_sub_agent` → `generate_sub_session_id`），
-      // 线程调度顺序无保证 —— 后入队者先被调度就会读到更小的毫秒，判据误报
-      // 「FIFO 破坏」（run `46099953366` 的 `e2e-electron` 车道实证：128 passed /
-      // 1 failed，产品侧 `hand_off_reservation` 的授予顺序正确）。
+      // **两次排队授予必须在时间上拉开**（specs/defects/
+      // us49-fifo-grant-observed-through-thread-scheduling.md）：观测用的是子会话 id
+      // 里的 `now_millis()`，而那个毫秒是 `on_grant` 在**独立后台线程**里跑
+      // `create_sub_agent` 时才取的（`generate_sub_session_id`）。两次授予挨在毫秒级
+      // 窗口里时，线程调度会把后授予者先调度到、读到更小的毫秒，判据误报「FIFO 破坏」
+      // （run `46099953366` / `49811758150` 的 `e2e-electron` 车道实证：产品侧
+      // `hand_off_reservation` 的授予顺序正确）。
       //
-      // 给任务 5 一段显著更长的执行时间：它占住槽位的整段时长就是 6 的等待窗口，
-      // 于是 5 的授予时刻必然早于 6 上百毫秒量级，远超线程调度抖动。
-      // 首轮直取的 1–4 保持短延迟（只需占住槽位让并发窗口可观测）。
+      // 授予 5 与授予 6 分别由**两次不同的槽位释放**触发。首轮 1–4 若同时到期，
+      // 两次释放会紧接着把 5 和 6 连续放行——此前只拉长任务 5 的耗时修不掉这一点
+      // （它不影响 1–4 释放槽位的时刻）。这里改成首轮错峰：任务 1 先完成并释放槽位
+      // （授予 5），任务 2–4 长占槽位，任务 5 自己也长跑 2500ms 后才释放（授予 6），
+      // 两次授予相隔秒级，远超线程调度抖动。
       const task = Number(subTask[1]);
+      const delayMs = (() => {
+        if (task === 1) return 2_000;
+        if (task >= 2 && task <= 4) return 6_000;
+        if (task === 5) return 2_500;
+        return 900;
+      })();
       return {
         kind: 'tool',
         name: 'Reply',
         args: { message: `并发任务${task}完成` },
-        delayMs: task === 5 ? 2_500 : 900,
+        delayMs,
       };
     }
     if (text === '并发派活' || JSON.stringify(req.body.messages).includes('并发派活')) {
@@ -187,11 +202,21 @@ test('US-49 并发上限 4：直取 + 跨轮排队均受限，排队者按发起
   await chatPage.fill('textarea.input-textarea', '并发派活');
   await chatPage.press('textarea.input-textarea', 'Enter');
 
-  // 6 个子代理的首请求全部到达（排队的两个也拿到了槽位）。
+  // 6 个子代理的首请求全部到达且响应写完（排队的两个也拿到了槽位）。
   // 不锚定父会话的终轮文案：子代理回投会并入父会话的后续轮次，终轮内容
-  // 随回投到达时序变化；会话与请求数是稳定信号
+  // 随回投到达时序变化；会话与请求数是稳定信号。
+  // 等全部写完再进入断言：`maxOverlap` 读 `finishedAt`，而首轮任务 2–4 的长延迟
+  // 保证两次授予被拉开（见 handler），它们到「授予 6」时仍在跑。
   await expect
-    .poll(() => subFirstRequests([1, 2, 3, 4, 5, 6]).length, { timeout: 60_000 })
+    .poll(
+      () => {
+        const firsts = subFirstRequests([1, 2, 3, 4, 5, 6]);
+        return firsts.length === 6 && firsts.every((req) => req.finishedAt !== undefined)
+          ? firsts.length
+          : -1;
+      },
+      { timeout: 60_000 },
+    )
     .toBe(6);
   // 侧栏最终列出全部会话：父 1 + 子 6。默认展开上限是 `SUBAGENT_AUTO_EXPAND_LIMIT`
   // （5：达到即不自动展开，`src/host/ui/conversationTreeDefaults.ts`，与 webview 对话树
@@ -215,6 +240,8 @@ test('US-49 并发上限 4：直取 + 跨轮排队均受限，排队者按发起
   // 观测点是子会话 id 里的授予时刻，不是 mock 的请求到达顺序——后者在产品链路上
   // 没有任何顺序保证（本文件头部注释与 specs/defects/
   // us49-fifo-assertion-reads-first-request-order.md）。
+  // 两次授予由首轮任务 1 与任务 5 的槽位释放分别触发、相隔秒级，毫秒观测点不会
+  // 因线程调度翻转（`49811758150` 的失败正是首轮 1–4 同时到期导致两次授予挨在一起）。
   // 首轮并发直取的任务 1–4 之间本就不承诺顺序，不参与比较。
   const grants = readSubAgentGrants();
   const queuedTasks = [5, 6];
