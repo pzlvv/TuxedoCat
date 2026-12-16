@@ -68,7 +68,7 @@ last_reviewed: 2026-12-12
 | `e2e/electron/crossWorkspaceTransfer.spec.ts` | US-60（本地↔本地递归传输 / 守卫零写入） | Electron 整应用 |
 | `e2e/electron/overlayMountProxyRemote.spec.ts` | US-60（Overlay 会话的视图端：视图内文件搬出去 / 搬进来的只落视图） | Electron 整应用（真实 SSH 远端，`electron-ssh` 车道） |
 | `e2e/webview/workspaceMention.spec.ts` | US-57（`@` 候选 / 插入 / 排除本工作区） | webview UI |
-| `e2e/webview/todoProgress.spec.ts` | US-59（进度按钮 / 悬停 100ms / 0.5 秒关闭宽限 / 当前任务居中 / 恢复 / 压缩不丢） | webview UI |
+| `e2e/webview/todoProgress.spec.ts` | US-59（进度按钮 / 悬停 100ms / 0.3 秒关闭宽限 / 当前任务居中 / 恢复 / 压缩不丢） | webview UI |
 | `e2e/webview/subagentOptionsLock.spec.ts` | US-51（role 事实到达后的选项置灰） | webview UI |
 | `e2e/terminal/terminalUi.spec.ts` | US-54（首标签自动建立的页面侧）、US-55（标签新建 / 切换 / 关闭、断开态覆盖层与重连、主题跟随、复制粘贴） | terminal 页面 |
 | `e2e/webview/userChoicePaging.spec.ts` | US-58（分页进度 / 单选翻页 / 多选与其他并存 / Enter 语义 / answers 载荷） | webview UI |

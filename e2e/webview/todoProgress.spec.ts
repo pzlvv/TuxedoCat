@@ -106,7 +106,7 @@ function tipRowRect(content: string): Promise<{ top: number; height: number } | 
 
 /**
  * 移出指针后等浮层消失，返回「移出 → 消失」的耗时（ms，含页面轮询粒度）。
- * 用来锁定 0.5s 隐藏宽限：立刻消失或根本消失不了都会红。
+ * 用来锁定 0.3s 隐藏宽限：立刻消失或根本消失不了都会红。
  */
 async function measureTipHideDelay(): Promise<number> {
   const { page } = handle;
@@ -167,7 +167,7 @@ test('US-59 收到 todosChanged 推送即更新，不需要重新加载对话', 
   await expect(progressButton()).toHaveText('任务进度: 2/4');
 });
 
-test('US-59 悬停满 100ms 才显示浮层，移出后 0.5s 宽限才隐藏', async () => {
+test('US-59 悬停满 100ms 才显示浮层，移出后 0.3s 宽限才隐藏', async () => {
   const { page, host } = handle;
   await seedConversations();
   await host.setSessionTodos('sess-todo-a', TODO_FOUR);
@@ -180,9 +180,9 @@ test('US-59 悬停满 100ms 才显示浮层，移出后 0.5s 宽限才隐藏', a
   await expect(progressTip().getByText('改代码')).toBeVisible();
   await expect(progressTip().getByText('跑测试')).toBeVisible();
 
-  // FR-003：移出后 0.5s 宽限再隐藏（不是立即消失）
+  // FR-003：移出后 0.3s 宽限再隐藏（不是立即消失）
   const hideDelay = await measureTipHideDelay();
-  expect(hideDelay).toBeGreaterThanOrEqual(400);
+  expect(hideDelay).toBeGreaterThanOrEqual(250);
   expect(hideDelay).toBeLessThan(3_000);
   await expect(progressTip()).toHaveCount(0);
 });
@@ -197,7 +197,7 @@ test('US-59 宽限内移回按钮 / 移入浮层：浮层保持不关', async ()
   await progressButton().hover();
   await expect(progressTip()).toBeVisible();
 
-  // 移出按钮，宽限内移回：取消隐藏（越过 0.5s 仍可见）
+  // 移出按钮，宽限内移回：取消隐藏（越过 0.3s 仍可见）
   await page.mouse.move(5, 5);
   await page.waitForTimeout(150);
   await progressButton().hover();
@@ -210,8 +210,8 @@ test('US-59 宽限内移回按钮 / 移入浮层：浮层保持不关', async ()
   await page.waitForTimeout(800);
   await expect(progressTip()).toBeVisible();
 
-  // 移出按钮与浮层：0.5s 后隐藏
-  expect(await measureTipHideDelay()).toBeGreaterThanOrEqual(400);
+  // 移出按钮与浮层：0.3s 后隐藏
+  expect(await measureTipHideDelay()).toBeGreaterThanOrEqual(250);
   await expect(progressTip()).toHaveCount(0);
 });
 
@@ -391,7 +391,7 @@ test('US-59 指针移到浮层上保持不关，长清单可用滚轮滚动', as
   // 全 pending 时当前任务是第一条 → 浮层停在顶部
   expect(await tipScrollTop()).toBe(0);
 
-  // 移到浮层上：越过 0.5s 宽限仍不关闭，此时可滚轮滚动清单
+  // 移到浮层上：越过 0.3s 宽限仍不关闭，此时可滚轮滚动清单
   const tipBox = await progressTip().boundingBox();
   await page.mouse.move(tipBox!.x + tipBox!.width / 2, tipBox!.y + tipBox!.height / 2);
   await page.waitForTimeout(700);

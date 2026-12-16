@@ -30,8 +30,8 @@ priority / cancelled / 依赖），也不含常驻侧栏面板。
   - **AC-7**（FR-002）：GIVEN 4 条全部 completed WHEN 渲染 THEN 按钮显示 `4/4`，浮层仍列出这 4 条已完成项。
 - 场景 3：悬停与关闭宽限
   - **AC-8**（FR-003）：GIVEN 指针移入按钮 WHEN 悬停满 100ms THEN 浮层显示当前清单；GIVEN 指针在 100ms 内移出 WHEN 计时到期 THEN 浮层不出现。
-  - **AC-9**（FR-003）：GIVEN 浮层已显示 WHEN 指针移出按钮与浮层 THEN 浮层在 0.5 秒宽限结束后隐藏；宽限内移回按钮或移入浮层则保持显示。
-  - **AC-10**（FR-003）：GIVEN 浮层已显示且指针停在浮层上 WHEN 停留超过 0.5 秒 THEN 浮层保持显示（长清单可在浮层内滚动、条目文字可选中复制）。
+  - **AC-9**（FR-003）：GIVEN 浮层已显示 WHEN 指针移出按钮与浮层 THEN 浮层在 0.3 秒宽限结束后隐藏；宽限内移回按钮或移入浮层则保持显示。
+  - **AC-10**（FR-003）：GIVEN 浮层已显示且指针停在浮层上 WHEN 停留超过 0.3 秒 THEN 浮层保持显示（长清单可在浮层内滚动、条目文字可选中复制）。
   - **AC-11**（FR-003）：GIVEN 浮层已显示 WHEN 点击浮层内任意位置 THEN 不产生任何上行消息，浮层也不因点击而关闭。
   - **AC-12**（FR-003）：GIVEN 浮层已显示 WHEN 切换到另一个对话 THEN 浮层立即隐藏（不等宽限），按钮按新对话的清单显示。
 - 场景 4：主题
@@ -70,7 +70,7 @@ webview 在会话加载后索取一次，之后靠推送更新；索取应答与
 ### FR-003：悬停显示、关闭宽限与当前任务居中
 
 指针停留满 100ms 显示浮层，不足 100ms 移出则浮层不出现。浮层显示中，指针离开按钮或浮层后
-等 **0.5 秒**再隐藏；这 0.5 秒里移回按钮或移入浮层即取消隐藏。按钮转灰 / 明细清空不适用于
+等 **0.3 秒**再隐藏；这 0.3 秒里移回按钮或移入浮层即取消隐藏。按钮转灰 / 明细清空不适用于
 本按钮（没有清单时整个按钮不渲染），切换对话则立即隐藏、不等宽限。显隐状态机与 abort 悬停
 明细浮层共用 `src/webview/InputArea.tsx` 的 `useHoverTip` 一份实现；浮层没有「点击固定」
 那一层状态——指针停在浮层上就不关闭，因此不需要固定。
@@ -164,6 +164,6 @@ TodoWrite ──成功──▶ Core 的 sessionId → [TodoEntry] 表（唯一�
 | --- | --- | --- | --- |
 | FR-001 | `core-rs/src/tools/todo_ask.rs`（`TodoEntry` / `TODOS` / `ensure_session_todos` / `rebuild_todos_from_history`）、`core-rs/src/engine/session.rs`（会话关闭清理） | `core-rs/src/tools_todo_ask_tests.rs`（`todo_rebuild_*`）、`core-rs/src/compact_engine_tests.rs`（`todo_table_survives_*`、`todo_rebuild_after_compaction_*`） | 自动 |
 | FR-002 | `src/shared/types.ts`（`TodoEntry`）、`src/shared/AssistantEventBus.ts`、`core-rs/src/ui_request.rs`（`dispatch_ui_request`）、`core-rs/src/engine/consumer.rs`（`emit_tool_outcome`）、`src/host/coreFacts.ts`、`src/host/ui/webviewMessageHandler.ts`、`src/host/WebViewUI.ts`、`src/host/todoProgress.ts`、`src/webview/App.tsx`、`src/webview/InputArea.tsx` | `core-rs/src/engine_cross_workspace_tests.rs`（`todo_write_emits_todos_changed`）、`core-rs/src/main_tests.rs`（`ui_request_answers_session_todos`）、`src/test/todoProgress.test.ts`、`e2e/webview/todoProgress.spec.ts` | 自动 |
-| FR-003 | `src/webview/InputArea.tsx`（`useHoverTip` 显隐状态机 / 浮层 / 显示时居中）+ `src/host/todoProgress.ts` 的 `currentTodoIndex` | `src/test/todoProgress.test.ts`（`currentTodoIndex` 的中段 / 无进行中 / 全完成口径）；`e2e/webview/todoProgress.spec.ts`（100ms 阈值、0.5 秒宽限与移入浮层保持不关、切换对话关闭、当前任务居中、长清单滚轮与选中复制） | 自动 |
+| FR-003 | `src/webview/InputArea.tsx`（`useHoverTip` 显隐状态机 / 浮层 / 显示时居中）+ `src/host/todoProgress.ts` 的 `currentTodoIndex` | `src/test/todoProgress.test.ts`（`currentTodoIndex` 的中段 / 无进行中 / 全完成口径）；`e2e/webview/todoProgress.spec.ts`（100ms 阈值、0.3 秒宽限与移入浮层保持不关、切换对话关闭、当前任务居中、长清单滚轮与选中复制） | 自动 |
 | FR-004 | `src/webview/colors.ts` 既有主题色 + `src/webview/tools/TodoWrite.tsx`（`TODO_STATUS_COLOR`，卡片与浮层共用）+ `InputArea.tsx` 取色 | `e2e/webview/todoProgress.spec.ts`（dark / light 两轮渲染） | 自动 |
 | FR-005 | `core-rs/src/tools/transfer.rs`（`sub_agent_role_tools`）、`core-rs/src/prompt.rs`（角色说明） | `core-rs/src/tools_agent_transfer_tests.rs`（`sub_agent_role_registry_lists_roles_and_allowlists`）、`core-rs/src/prompt_tests.rs`（`explorer_role_description_matches_allowlist`）、`e2e/electron/subagentExplorer.spec.ts` | 自动 |

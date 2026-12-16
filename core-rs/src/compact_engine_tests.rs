@@ -2,7 +2,7 @@
 //! 运行时状态上报。纯函数对等由 `compact_tests.rs` 覆盖。
 
 use super::*;
-use crate::test_support::{openai_text_sse, EngineHarness, FakeLlm, Sandbox};
+use crate::test_support::{openai_text_sse, openai_tool_sse, EngineHarness, FakeLlm, Sandbox};
 use std::path::Path;
 
 /// 让 `resolve_provider` 指向假 LLM，并登记活动工作目录
@@ -1501,6 +1501,164 @@ fn deleted_skill_is_named_and_compaction_still_completes() {
         messages[1]["compactLoadedSkills"],
         json!([{ "name": "gone", "args": "" }]),
         "记录留着，下次再试"
+    );
+
+    crate::compact::reset_for_test();
+}
+
+/// 压缩保留区里的 Edit 卡片保留 diff（specs/defects/compact-drops-retained-edit-diff.md）：
+/// Edit / Write 的 diff 字段以 `tool_use_update` 追加记录写在会话文件里，内存消息只有
+/// 基础字段；压缩整文件重写 + `messagesReplaced` 从内存快照重放时若不回放这些更新，
+/// 保留区的 Edit / Write 卡片就丢 diff。本用例走真实 Edit 轮次，再手动压缩。
+#[test]
+fn compact_keeps_edit_diff_of_retained_messages() {
+    let sandbox = Sandbox::new("engine-compact-keeps-edit-diff");
+    crate::compact::reset_for_test();
+    std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let llm = FakeLlm::start(|index, _| {
+        if index == 0 {
+            openai_tool_sse(
+                "call_1",
+                "Edit",
+                r#"{"file_path":"a.txt","old_string":"beta","new_string":"BETA"}"#,
+            )
+        } else {
+            openai_text_sse(&["好的"])
+        }
+    });
+    prepare(&sandbox, &llm.base_url, "auto");
+    let harness = EngineHarness::start(|request| match request["type"].as_str().unwrap() {
+        "toolPermissionRequested" => Some(request["permResult"].clone()),
+        _ => Some(json!({})),
+    });
+
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    seed_messages(&harness, "s1", &project, 40);
+    submit(&harness, "s1", "改一下", "u-1");
+    assert!(harness.wait_query_end());
+
+    harness.core.request_compact("s1");
+
+    // 1. 压缩后的 messagesReplaced 里，保留区的 Edit 卡片仍带 beforeContent / afterContent
+    let replaced = harness.sink.events_of("messagesReplaced");
+    assert_eq!(replaced.len(), 1, "事件: {:?}", harness.sink.event_types());
+    let replaced_messages = replaced[0]["messages"].as_array().unwrap();
+    let edit_card = replaced_messages
+        .iter()
+        .find(|message| {
+            message["toolName"] == json!("Edit") && message["toolCallId"] == json!("call_1")
+        })
+        .unwrap_or_else(|| panic!("保留区的 Edit 卡片不见了：{replaced_messages:?}"));
+    assert_eq!(
+        edit_card["toolArgs"]["beforeContent"],
+        json!("alpha\nbeta\ngamma\n")
+    );
+    assert_eq!(
+        edit_card["toolArgs"]["afterContent"],
+        json!("alpha\nBETA\ngamma\n")
+    );
+
+    // 2. 整文件重写后的 jsonl 里，保留区 tool_use 的 `_meta` 仍带 diff
+    let messages = crate::history::load_messages("s1", &project);
+    let meta = messages
+        .iter()
+        .flat_map(|message| {
+            message
+                .get("message")
+                .and_then(|inner| inner.get("content"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .find(|block| {
+            block.get("type").and_then(Value::as_str) == Some("tool_use")
+                && block.get("id").and_then(Value::as_str) == Some("call_1")
+        })
+        .and_then(|block| block.get("_meta").cloned())
+        .expect("重写后保留区的 Edit tool_use 应带 `_meta`");
+    assert_eq!(meta["beforeContent"], json!("alpha\nbeta\ngamma\n"));
+    assert_eq!(meta["afterContent"], json!("alpha\nBETA\ngamma\n"));
+
+    crate::compact::reset_for_test();
+}
+
+/// 往会话末尾追加 `count` 条用户消息（只追加、不整文件重写，保留已有的
+/// `tool_use_update` 记录）。
+fn append_messages_in_place(
+    harness: &EngineHarness,
+    session_id: &str,
+    project: &str,
+    start: usize,
+    count: usize,
+) {
+    let state = harness.core.session(session_id);
+    let mut state = state.lock().unwrap();
+    for index in start..start + count {
+        let message = json!({
+            "type": "user",
+            "message": { "role": "user", "content": format!("消息 {index}") },
+            "uuid": format!("u-{index}"),
+            "timestamp": index as u64,
+        });
+        let parent = state.last_uuid.clone();
+        let uuid = crate::history::append_message(session_id, project, &message, parent.as_deref())
+            .unwrap();
+        state.messages.push(message);
+        state.last_uuid = Some(uuid);
+        state.persisted_count = state.messages.len();
+    }
+}
+
+/// 归档区里的 Edit 在展开归档时同样保留 diff：归档记录由压缩时的消息快照写出，
+/// 若不先把 `tool_use_update` 的 `_meta` 回放到快照上，归档里的 tool_use 也没有 diff。
+#[test]
+fn compact_keeps_edit_diff_of_archived_messages() {
+    let sandbox = Sandbox::new("engine-compact-keeps-archived-edit-diff");
+    crate::compact::reset_for_test();
+    std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    let llm = FakeLlm::start(|index, _| {
+        if index == 0 {
+            openai_tool_sse(
+                "call_1",
+                "Edit",
+                r#"{"file_path":"a.txt","old_string":"beta","new_string":"BETA"}"#,
+            )
+        } else {
+            openai_text_sse(&["好的"])
+        }
+    });
+    prepare(&sandbox, &llm.base_url, "auto");
+    let harness = EngineHarness::start(|request| match request["type"].as_str().unwrap() {
+        "toolPermissionRequested" => Some(request["permResult"].clone()),
+        _ => Some(json!({})),
+    });
+
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    submit(&harness, "s1", "改一下", "u-1");
+    assert!(harness.wait_query_end());
+    // 追加 40 条，把这次 Edit 挤进归档区（保留区只留最后 30 条）
+    append_messages_in_place(&harness, "s1", &project, 40, 40);
+
+    harness.core.request_compact("s1");
+
+    let archived_messages: Vec<Value> =
+        crate::history::load_compact_archive_records("s1", &project)
+            .into_iter()
+            .map(|record| record.message)
+            .collect();
+    assert!(!archived_messages.is_empty(), "归档应当有内容");
+    let cards = crate::replay::build_replay_message_data(&archived_messages);
+    let edit_card = cards
+        .iter()
+        .find(|card| card["toolCallId"] == json!("call_1"))
+        .unwrap_or_else(|| panic!("归档重放里没有 Edit 卡片：{cards:?}"));
+    assert_eq!(
+        edit_card["toolArgs"]["beforeContent"],
+        json!("alpha\nbeta\ngamma\n")
+    );
+    assert_eq!(
+        edit_card["toolArgs"]["afterContent"],
+        json!("alpha\nBETA\ngamma\n")
     );
 
     crate::compact::reset_for_test();
