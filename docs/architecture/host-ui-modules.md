@@ -27,7 +27,7 @@ last_reviewed: 2026-11-16
 | 协作类 | 文件 | 职责 |
 | --- | --- | --- |
 | `ProviderModelProbe` | `src/host/ui/providerModelProbe.ts` | 主界面模型菜单的数据源（只读 `settings.json`）、设置页「自动获取模型」两阶段（拉列表与上下文窗口 → 用户确认后探测协议）、限流退避重试 |
-| `MountProxyDeploy` | `src/host/ui/mountProxyDeploy.ts` | Overlay 部署闸门（specs/051）：拦截 → 确认框 → 三条部署通道 → 重查能力 → 按原载荷续跑；续跑发消息 / 打开对话经注入的回调回到 handler |
+| `MountProxyDeploy` | `src/host/ui/mountProxyDeploy.ts` | Overlay 部署闸门（specs/051）：拦截 → 确认框 → 三条部署通道 → 重查能力 → 按原载荷续跑；续跑回受理回执（发消息，webview 消费载体后按提交快照上行）或继续打开对话经注入的回调回到 handler |
 
 **隔离规则**：子模块拿不到 `WebViewUI` 的事件处理方法（`onMessage` / `onQueryBegin` / …），
 只能通过两类依赖访问外界：
@@ -126,7 +126,7 @@ UI 侧提前弹框会造成双重确认。
 | `setActiveSessionId(sessionId)` | 宿主切换前台会话时同步「当前活跃会话」。多视图宿主（Electron）切到**已打开**的视图不会再走 `loadConversation` / `startNewConversation`，必须由宿主在活动视图变化时显式同步（`ChatViewManager.show` → `onActiveSessionChanged` → `WebViewUI.setActiveSessionId`）；否则 `trackedActiveSessionId` 停在旧视图，按会话解析的数据（project skills / MCP 启用列表）会取到别的标签页的工作目录 |
 | `dropTrackedSession(sessionId)` | 会话关闭 / 删除时清掉 `trackedActiveSessionId`（若指向该会话） |
 | `emitUiEvent(event)` | `requireEventBus().emitToCore(event)`——**改 core 状态的唯一出口** |
-| `buildMessageHandlers()` | 55 个消息类型 → 处理器（见下）；其中 `submitMessage` 是用户按下发送的唯一入口（`handleSubmitMessage`：三态裁决，不消费载体），`sendMessage` 是**已受理消息**的上行（宿主重投排队项 / 部署成功后按原载荷继续 → `handleUserMessage`）；wire 类型不区分「新消息 / 排队消息」：是否登记排队项由宿主按 core 的会话运行时快照决定（第 4 节 `onQueuedMessage`） |
+| `buildMessageHandlers()` | 55 个消息类型 → 处理器（见下）；其中 `submitMessage` 是用户按下发送的唯一入口（`handleSubmitMessage`：三态裁决，不消费载体），`sendMessage` 是**已受理消息**的上行（宿主重投排队项、webview 收到受理回执后按提交快照上行——含部署成功后的受理 → `handleUserMessage`）；wire 类型不区分「新消息 / 排队消息」：是否登记排队项由宿主按 core 的会话运行时快照决定（第 4 节 `onQueuedMessage`） |
 
 **消息分发表**（`buildMessageHandlers`，按代码注释分区）：
 

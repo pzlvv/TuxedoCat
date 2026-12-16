@@ -287,7 +287,8 @@ runTests('userMessageSubmitAck', async () => {
       provider: 'p1',
     }, { sender: null });
 
-    // 部署成功后宿主按原载荷继续：能力已转为就绪，直接重放同一条
+    // 部署成功后重查能力就绪：宿主对这次提交回受理回执，由 webview 消费载体并按
+    // 提交时固定的快照上行 sendMessage；宿主不代发（否则重复且 webview 未决提交不结算）。
     fakeCore!.capabilities = READY;
     // 闸门与「续跑被拦动作」都归 `MountProxyDeploy`（webviewMessageHandler 只转发消息）
     const deploy = (handler as unknown as {
@@ -300,18 +301,13 @@ runTests('userMessageSubmitAck', async () => {
     deploy.gate.succeed();
     await deploy.continueBlockedAction(deploy.gate.takeBlocked());
 
-    const submitted = fakeCore!.submitted.filter((e) => e.type === 'userMessageSubmitted');
-    check('AC-12 部署成功后 Core 收到一条', submitted.length === 1);
-    const payload = submitted[0] ?? {};
-    check('AC-12 内容原样', payload.content === '原载荷');
-    check('AC-12 文件引用原样', payload.filePath === '/ws/a.ts'
-      && JSON.stringify(payload.fileSelectedLines) === JSON.stringify({ start: 3, end: 5 }));
-    check('AC-12 会话配置原样', payload.agentMode === 'risk' && payload.thinkingMode === 'high' && payload.webSearch === true);
-    // UiEvent 的模型身份是 ModelRef 对象（provider + model 整体），不是扁平的两个字段
-    const modelRef = payload.model as { provider?: string; model?: string } | undefined;
-    check('AC-12 模型身份原样', modelRef?.provider === 'p1' && modelRef?.model === 'm1');
-    check('AC-12 归属仍是 isolated', payload.storage === 'isolated');
-    // 成功不再回拒绝，也不回第二条受理
+    const accept = broadcasts.filter(
+      (m) => m.type === 'userMessageAccepted' && m.submitId === 'sub_1',
+    );
+    check('AC-12 部署成功后回受理回执（webview 据此消费载体）', accept.length === 1);
+    check('AC-12 受理回执带原会话 id', accept[0]?.sessionId === 's7');
+    check('AC-12 宿主不代发（上行由 webview 受理后按原载荷完成）', submittedCount() === 0);
+    // 成功不再回拒绝
     check('AC-12 成功后不误发拒绝', rejected(broadcasts, 'sub_1') === undefined);
   });
 

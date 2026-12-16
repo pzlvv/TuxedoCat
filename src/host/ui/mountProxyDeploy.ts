@@ -6,8 +6,8 @@
  * `src/host/mountProxyGate.ts`、安装编排在 `src/host/mountProxyInstall.ts`，这里只做
  * webview 消息与那两层的对接，以及「被拦动作怎么续」的收口。
  *
- * 宿主事实经 `MountProxyDeployDeps` 注入（窄端口）：日志、拒绝回执、以及部署成功后
- * 续跑发消息 / 打开对话的两个回调——本模块不认识 `WebviewMessageHandler`。
+ * 宿主事实经 `MountProxyDeployDeps` 注入（窄端口）：日志、拒绝回执、受理回执，以及
+ * 部署成功后继续打开对话的回调——本模块不认识 `WebviewMessageHandler`。
  */
 import type { UIHost } from '../UIHost.js';
 import type { SendMessagePayload, WebviewToHostMessage } from '../webviewMessages.js';
@@ -43,8 +43,12 @@ export interface MountProxyDeployDeps {
   log: (...args: unknown[]) => void;
   /** 被拦提交的拒绝回执：按 submitId 作废那一次提交（reason 为空串表示用户取消） */
   rejectSubmit: (submitId: string, reason: string) => void;
-  /** 部署成功后按原载荷继续发消息（走已受理消息的上行，不再提交一次） */
-  resumeSendMessage: (payload: SendMessagePayload) => Promise<void>;
+  /**
+   * 部署成功后受理被拦下的提交（specs/059 FR-004 / FR-005）：按 submitId 回
+   * `userMessageAccepted`，webview 据此消费载体并按提交时快照上行 sendMessage。
+   * 宿主不代发——否则同一次提交会重复上行，且 webview 的未决提交 / 输入区载体不结算。
+   */
+  acceptSubmit: (submitId: string, sessionId: string) => void;
   /** 部署成功后继续打开对话 */
   resumeLoadConversation: (sessionId: string) => Promise<void>;
 }
@@ -155,7 +159,8 @@ export class MountProxyDeploy {
     }
     this.target = target;
     const gate = this.ensureGate(target.host);
-    // 载荷快照原样入闸（specs/059 FR-005）：部署成功后按它继续，不重新采集
+    // 载荷快照原样入闸（specs/059 FR-005）：部署成功后受理这次提交，webview 按它上行，
+    // 不在受理时重新采集
     gate.block({ kind: 'message', submitId, payload });
     this.log(`[WebviewMessageHandler] 消息被部署闸门拦下（session=${sessionId}, host=${target.host ?? 'localhost'}）`);
   }
@@ -299,14 +304,14 @@ export class MountProxyDeploy {
    * 两个入口（发消息 / 打开对话）共用这一处：成功后要做什么由 `kind` 决定，两条部署通道
    * （免密与凭据、手动命令轮询）都走到这里。分开实现会让两条通道的行为各自漂移。
    *
-   * 发消息入口按**原载荷**继续（specs/059 FR-005）：载荷是用户按下发送时的快照，
-   * 在这期间改过的输入框不会串进来。此时这次提交已经裁定为「可发送」，走的是
-   * 已受理消息的上行（`sendMessage`）而不是再提交一次。
+   * 发消息入口回受理回执（specs/059 FR-004 / FR-005）：webview 消费载体（清输入框 /
+   * 挂起项、结算会话 id 与归属、写列表与历史）后按 `pending.wire` 快照上行一次
+   * `sendMessage`；宿主不代发，否则同一次提交会重复上行、webview 的未决提交也永不结算。
    */
   private async continueBlockedAction(action: BlockedAction | null): Promise<void> {
     if (!action) return;
     if (action.kind === 'message') {
-      await this.deps.resumeSendMessage(action.payload);
+      this.deps.acceptSubmit(action.submitId, action.payload.sessionId);
       return;
     }
     // 打开对话：继续走原加载流程。此时闸门会重查能力，必然已就绪（FR-002）

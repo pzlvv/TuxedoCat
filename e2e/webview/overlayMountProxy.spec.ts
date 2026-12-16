@@ -362,6 +362,36 @@ test('FR-004 免密 sudo 可用时不弹密码输入，直接进入安装进度'
   await expect(page.locator(CONFIRM_DIALOG)).toHaveCount(0, { timeout: 15_000 });
 });
 
+test('部署成功后输入区结算并恢复可编辑，按原载荷只上行一条 sendMessage', async ({ browser }) => {
+  handle = await openWithCapabilities(browser, DEPLOYABLE);
+  const { page } = handle;
+  await handle.host.setMountProxyDeploy({ script: [], expected: null });
+
+  await selectWorkViewAndSend(page, '部署成功后的消息');
+  await expect(page.locator(CONFIRM_DIALOG)).toBeVisible({ timeout: 15_000 });
+  await page.locator(action('deploy')).click();
+  await expect(page.locator(CONFIRM_DIALOG)).toHaveCount(0, { timeout: 15_000 });
+
+  // 受理回执到达后：载体被消费（输入框清空）、未决提交解除（可编辑）、锁解除
+  const textarea = page.locator('textarea.input-textarea');
+  await expect(textarea).toHaveValue('', { timeout: 15_000 });
+  await expect(textarea).toBeEnabled();
+  await expect.poll(async () => (await handle!.host.state()).conversationSwitchLocked, {
+    timeout: 15_000,
+  }).toBe(false);
+
+  // 宿主不代发：webview 受理后按提交快照上行一次 sendMessage（假宿主照引擎入口消费）
+  await expect.poll(async () => {
+    const sent = await handle!.host.sentAll();
+    return sent.filter((m: { type?: string }) => m.type === 'sendMessage').length;
+  }, { timeout: 15_000 }).toBe(1);
+  const sent = (await handle!.host.sentAll()).filter(
+    (m: { type?: string }) => m.type === 'sendMessage',
+  );
+  expect(sent[0].content).toBe('部署成功后的消息');
+  expect(sent[0].storage).toBe('isolated');
+});
+
 test('FR-004 需要密码时给三选一，选 sudo 密码出现遮蔽输入', async ({ browser }) => {
   handle = await openWithCapabilities(browser, DEPLOYABLE);
   const { page } = handle;

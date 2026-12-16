@@ -845,8 +845,9 @@ interface SaveLlmConfigProvider {
  * 一条用户消息的载荷（`sendMessage` 与 `submitMessage` 共用）。
  *
  * 单列出来是因为它有两个上行入口、载荷逐字段一致：`sendMessage` 是**已受理消息**的上行
- * （宿主重投排队项、部署成功后继续原提交），`submitMessage` 是**用户按下发送**的上行
- * （specs/059 FR-001 的两段式的第一段）。字段写成一份，两者不会漂移。
+ * （宿主重投排队项；webview 收到受理回执后按提交快照上行，含部署成功后的受理），
+ * `submitMessage` 是**用户按下发送**的上行（specs/059 FR-001 的两段式的第一段）。
+ * 字段写成一份，两者不会漂移。
  */
 export interface SendMessagePayload {
   sessionId: string;
@@ -879,7 +880,8 @@ export type WebviewToHostMessage = (
      * 已受理的用户消息上行：宿主翻译成 `UiEvent.userMessageSubmitted`（排队 / 回显策略在宿主）。
      *
      * 用户按下发送不走这条（走 `submitMessage`）——两条的区别是**谁已经点过头**：
-     * 这条的发送方（宿主重投、部署成功后继续）已在受理阶段拿到了裁决，不再需要判据。
+     * 这条的发送方（宿主重投；webview 收到受理回执后上行，含部署成功后）已在受理阶段
+     * 拿到了裁决，不再需要判据。
      */
     type: 'sendMessage';
   } & SendMessagePayload

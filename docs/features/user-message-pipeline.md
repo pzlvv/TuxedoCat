@@ -74,7 +74,9 @@ webview 的用户消息经宿主 `WebviewMessageHandler` 的一个处理器进�
 还是什么样。
 
 受理之后 webview 消费载体并把同一条载荷以 `sendMessage` 上行——`sendMessage` 是**已受理消息**
-的上行类型，另外两个发送方是宿主重投排队项与部署成功后的按原载荷继续。部署检测只在
+的上行类型；另一个发送方是宿主重投排队项。部署成功后同样由宿主按 `submitId` 回
+`userMessageAccepted` 受理回执，webview 按提交时固定的快照上行（宿主不代发，避免重复且
+未决提交必须结算）。部署检测只在
 `submitMessage` 的裁决里做一次；`handleUserMessage` 收到已受理消息时只做一次静默复核，
 判据不通过就丢弃并点名原因（那条消息已经没有载体可弹框了）。
 

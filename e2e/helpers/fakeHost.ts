@@ -426,14 +426,18 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
       targetHost: state.mountProxyFacts.targetHost,
     });
 
-    // 部署成功后**按原载荷继续**那次提交（specs/059 FR-005）：真实宿主在
-    // continueBlockedAction 里把快照原样交给已受理消息的上行；假宿主等同处理——
-    // 剥掉 submitId、换成 sendMessage 走进同一条引擎链路，用户不需要再按一次发送。
+    // 部署成功后**受理**被拦下的提交（specs/059 FR-004 / FR-005）：真实宿主在
+    // continueBlockedAction 里按 submitId 回 userMessageAccepted，webview 消费载体后
+    // 按提交时快照上行 sendMessage——宿主不代发。假宿主只回受理回执，后续 sendMessage
+    // 由 webview 自己发出，自然走进本文件的 sendMessage 分支。
     const blocked = blockedMessage;
     blockedMessage = null;
     if (blocked !== null) {
-      const { submitId: _submitId, type: _type, ...payload } = blocked.wire;
-      send({ type: 'sendMessage', ...payload });
+      send({
+        type: 'userMessageAccepted',
+        submitId: blocked.submitId,
+        sessionId: blocked.wire.sessionId,
+      });
     }
   }
 

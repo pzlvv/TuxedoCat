@@ -206,7 +206,7 @@ export class WebviewMessageHandler {
       host: deps.host,
       log: (...args) => this.log(...args),
       rejectSubmit: (submitId, reason) => this.replySubmitRejected(submitId, reason),
-      resumeSendMessage: (payload) => this.handleUserMessage({ type: 'sendMessage', ...payload }),
+      acceptSubmit: (submitId, sessionId) => this.replySubmitAccepted(submitId, sessionId),
       resumeLoadConversation: (sessionId) => this.handleLoadConversation({ type: 'loadConversation', sessionId }),
     });
     this.postToWebview = deps.postToWebview;
@@ -672,8 +672,8 @@ export class WebviewMessageHandler {
    * QueryEngine.resolvePendingCommand）。入口不做这些事，因此查询进行中不会被立刻
    * 注入 Skill / 执行内置命令。
    *
-   * 走上来的只有**已经被受理过**的消息：webview 在拿到受理回执后上行、宿主在部署成功后
-   * 按原载荷继续、宿主在查询收尾后重投排队项。部署检测因此不在这里做确认——它属于
+   * 走上来的只有**已经被受理过**的消息：webview 在拿到受理回执后（含部署成功后的受理
+   * 回执）按提交快照上行、宿主在查询收尾后重投排队项。部署检测因此不在这里做确认——它属于
    * `submitMessage` 的裁决（specs/059 FR-001）。这里只做一次**静默**的能力复核：
    * 判据不通过说明这条消息已经无处可去（例如代理这期间被卸载），丢弃并点名原因，
    * 不弹确认框、不改输入区（specs/059 FR-003 的边界节）。
