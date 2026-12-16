@@ -1083,6 +1083,54 @@ pub fn load_messages(session_id: &str, project: &str) -> Vec<Value> {
     parse_messages(&text)
 }
 
+/// 解析一行 JSONL 记录；空行与损坏行返回 `None`。
+///
+/// 过滤口径是 **JS** 空白（含 U+FEFF、不含 U+0085），且过滤后仍按**原始行**解析
+/// （行本身不 trim；serde_json 与 JSON.parse 都接受 ASCII 空白，但对 U+FEFF /
+/// U+0085 都会拒绝）。宿主写的历史行可能带孤立代理项转义，清洗后再交给严格解析器。
+fn parse_jsonl_value(line: &str) -> Option<Value> {
+    if util::js_trim(line).is_empty() {
+        return None;
+    }
+    serde_json::from_str::<Value>(&util::sanitize_json_surrogates(line)).ok()
+}
+
+/// 收集 JSONL 文本里的追加式 `tool_use_update` 记录（保持文件顺序）。
+fn collect_tool_use_updates(text: &str) -> Vec<(String, Value)> {
+    text.lines()
+        .filter_map(parse_jsonl_value)
+        .filter(|value| value.get("type").and_then(Value::as_str) == Some("tool_use_update"))
+        .map(|value| {
+            let tool_use_id = value
+                .get("toolUseId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            (tool_use_id, value)
+        })
+        .collect()
+}
+
+/// 把会话文件里已追加的 `tool_use_update` 记录回放到给定消息上。
+///
+/// 读侧口径与 `parse_messages` 一致（空行 / 坏行跳过、按文件顺序、`meta` 合并不整体
+/// 替换）。内存里的消息只有基础字段——Edit / Write 的 diff `_meta` 等更新只以追加
+/// 记录的形式存在于会话文件里；压缩要拿内存快照重写文件并重放 UI，必须先把这些
+/// 更新合并回快照（`specs/defects/compact-drops-retained-edit-diff.md`）。
+pub fn apply_persisted_tool_use_updates(session_id: &str, project: &str, messages: &mut [Value]) {
+    let Ok(path) = messages_path(session_id, project) else {
+        return;
+    };
+    let Ok(text) = util::read_to_string_lossy(&path) else {
+        return;
+    };
+    let updates = collect_tool_use_updates(&text);
+    if updates.is_empty() {
+        return;
+    }
+    apply_tool_use_updates(messages, &updates);
+}
+
 /// 解析 JSONL 文本并按 `parentUuid` 链重建消息顺序。
 ///
 /// 口径：
@@ -1106,14 +1154,7 @@ pub fn parse_messages(text: &str) -> Vec<Value> {
     // 追加式 tool_use 更新记录，按文件顺序回放
     let mut updates: Vec<(String, Value)> = Vec::new();
     for line in text.lines() {
-        // 过滤口径是 **JS** 空白（含 U+FEFF、不含 U+0085），且过滤后仍按**原始行**
-        // 解析（行本身不 trim；serde_json 与 JSON.parse
-        // 都接受 ASCII 空白，但对 U+FEFF / U+0085 都会拒绝）。
-        if util::js_trim(line).is_empty() {
-            continue;
-        }
-        // 宿主写的历史行可能带孤立代理项转义，清洗后再交给严格解析器
-        let Ok(value) = serde_json::from_str::<Value>(&util::sanitize_json_surrogates(line)) else {
+        let Some(value) = parse_jsonl_value(line) else {
             continue;
         };
         if value.get("type").and_then(Value::as_str) == Some("tool_use_update") {

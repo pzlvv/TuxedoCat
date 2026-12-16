@@ -34,9 +34,9 @@ webview 侧投影见 [docs/hosts/webview-ui.md 第 8 节](../hosts/webview-ui.md
   - **AC-10**（FR-003）：GIVEN 用户点击 abort WHEN webview 上行消息 THEN 载荷只有 `sessionId`，UI 不携带中止范围字段
 - 场景 6：悬停运行明细（specs/019 / specs/054，US-52）
   - **AC-11**（FR-004）：GIVEN 按钮可点（红 / 黄）且有运行中的后台任务 / 子代理 WHEN 悬停按钮满 1 秒 THEN 只读浮层逐项列出任务（描述，与命令不同时附命令）与子代理（创建时描述，递归含下层非空闲者），每条都带已执行时间；两态列出的内容与样式一致
-  - **AC-12**（FR-004）：GIVEN 悬停未满 1 秒即移出 WHEN 计时到期 THEN 浮层不出现；GIVEN 浮层已显示 WHEN 指针移出按钮 THEN 浮层保持到 0.5 秒宽限结束才隐藏，宽限内移回按钮或移入浮层则不隐藏；GIVEN 按钮转为灰色、明细清空或切换会话 WHEN 任一发生 THEN 浮层立即隐藏（不等宽限）
+  - **AC-12**（FR-004）：GIVEN 悬停未满 1 秒即移出 WHEN 计时到期 THEN 浮层不出现；GIVEN 浮层已显示 WHEN 指针移出按钮 THEN 浮层保持到 0.3 秒宽限结束才隐藏，宽限内移回按钮或移入浮层则不隐藏；GIVEN 按钮转为灰色、明细清空或切换会话 WHEN 任一发生 THEN 浮层立即隐藏（不等宽限）
   - **AC-13**（FR-004）：GIVEN 灰态或按钮可点但两组明细皆空（前台在跑没有任何后台工作） WHEN 悬停超过 1 秒 THEN 无浮层，按钮保留 native `title`
-  - **AC-14**（FR-004）：GIVEN 浮层显示中 WHEN 点击浮层条目 THEN 不产生任何上行消息；GIVEN 指针停在浮层上 WHEN 停留超过 0.5 秒 THEN 浮层保持显示；GIVEN 快照更新到达 THEN 浮层内容跟随刷新、两组皆空即关闭
+  - **AC-14**（FR-004）：GIVEN 浮层显示中 WHEN 点击浮层条目 THEN 不产生任何上行消息；GIVEN 指针停在浮层上 WHEN 停留超过 0.3 秒 THEN 浮层保持显示；GIVEN 快照更新到达 THEN 浮层内容跟随刷新、两组皆空即关闭
 - 场景 7：被取消的子代理回报创建者
   - **AC-15**（FR-002）：GIVEN 子代理运行中 WHEN 用户 abort 使其停止 THEN 创建者会话收到一条「已被用户取消、不会再 `Reply`」的自动消息（`origin='agent'`、带 From 头），创建者空闲时立刻以它拉起一轮
   - **AC-16**（FR-002）：GIVEN 创建者与其子代理一同被中止 WHEN 取消回报投递 THEN 消息进上下文与消息流，但创建者的 `cancel` 保持置位、`running` 保持假（中止不被自身回报复活）
@@ -151,8 +151,8 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
 ### FR-004：悬停运行明细（specs/019；specs/054）
 
 - 按钮可点（红 / 黄，含 spin）且两组明细不全为空时响应悬停：指针进入按钮持续满 1 秒
-  显示只读浮层；未满 1 秒移出取消。显示中指针离开按钮或浮层后等 **0.5 秒**再隐藏，
-  这 0.5 秒里移回按钮或移入浮层即取消隐藏（`src/webview/InputArea.tsx` 的 `useHoverTip`
+  显示只读浮层；未满 1 秒移出取消。显示中指针离开按钮或浮层后等 **0.3 秒**再隐藏，
+  这 0.3 秒里移回按钮或移入浮层即取消隐藏（`src/webview/InputArea.tsx` 的 `useHoverTip`
   一份实现，与任务进度浮层同一口径）；按钮转灰、明细清空或切换会话则**立即**隐藏，
   不等宽限。前台在跑（红）时后台任务与子代理通常仍在运行，明细同样展示——中止前先
   看清「点了红色会留下什么」。
@@ -166,7 +166,7 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
   （`null`，旧宿主或恢复路径）时省略时长文本，不显示占位文案。
 - 计时随浮层可见性启停：浮层可见时每秒刷新一次读数，隐藏后停止刷新；再次悬停按当时
   的开始时刻重新推算。浮层不可见时不维护常驻定时器。
-- 浮层只读，但**接收指针事件**：指针停在浮层上不关闭（走上面那条 0.5 秒宽限之外的
+- 浮层只读，但**接收指针事件**：指针停在浮层上不关闭（走上面那条 0.3 秒宽限之外的
   持续悬停），点击浮层不产生任何上行；显示期间随快照刷新，两组皆空即关闭。浮层取代
   native `title`：有明细时按钮不设 `title`，灰态与无明细（包括前台在跑但没有任何后台
   工作）维持「终止」文案。
@@ -244,4 +244,4 @@ US-52（悬停预览后台任务与子代理，
 | FR-001 | `src/host/abortButtonState.ts` 的 `resolveAbortButtonState` | `src/test/abortButtonState.test.ts`（三态 + spin 黄色）；e2e `e2e/webview/conversation.spec.ts`（三态） | 自动 |
 | FR-002 | `Core::on_abort`（`core-rs/src/engine/abort.rs`，spin 子代理范围 + 两阶段判定）、`Core::notify_creator_of_cancel`（取消回报） | `core-rs/src/engine_tests.rs` 的 `abort_request_stops_foreground_before_background` / `abort_during_running_spin_aborts_sub_agents` / `abort_does_not_exit_restored_spin_mode_of_idle_session` / `aborted_sub_agent_reports_cancel_notice_to_its_creator` / `whole_tree_abort_reports_cancel_without_resurrecting_the_creator`；整应用 e2e `e2e/electron/assistant.spec.ts`（两阶段中止、网关不回响应头时中止） | 自动 |
 | FR-003 | `UiEvent.abortRequested` 载荷（`src/shared/AssistantEventBus.ts`） | `src/test/sessionBusyLevel.test.ts`（快照根事实的宿主派生） | 自动 |
-| FR-004 | `src/webview/InputArea.tsx` 悬停浮层（显隐状态机 `useHoverTip`）+ `src/host/abortButtonState.ts` 的 `abortHoverTipEnabled`（启用判定）+ `App.tsx` 明细推导 + `src/webview/elapsedTime.ts` + 快照成员 `backgroundTasks` / `subAgentDescription` / `subAgentStartedAt` / `remoteSubAgents`（`src/shared/AssistantEventBus.ts`、`core-rs/src/engine/runtime.rs` 的 `emit_runtime`） | `src/test/abortButtonState.test.ts`（红 / 黄 / 灰 × 有无明细的浮层启用）；`core-rs/src/engine_tests.rs` 的 `runtime_snapshot_*` 用例；`src/test/sessionBusyLevel.test.ts`（`collectRunningSubAgents`）；`src/test/elapsedTime.test.ts`（时长格式）；e2e `e2e/webview/conversation.spec.ts`（US-52 悬停用例：黄色态与红色态明细、灰 / 无明细不出浮层、时长、远程行、秒级刷新与停止、0.5 秒隐藏宽限与移入浮层不关） | 自动 |
+| FR-004 | `src/webview/InputArea.tsx` 悬停浮层（显隐状态机 `useHoverTip`）+ `src/host/abortButtonState.ts` 的 `abortHoverTipEnabled`（启用判定）+ `App.tsx` 明细推导 + `src/webview/elapsedTime.ts` + 快照成员 `backgroundTasks` / `subAgentDescription` / `subAgentStartedAt` / `remoteSubAgents`（`src/shared/AssistantEventBus.ts`、`core-rs/src/engine/runtime.rs` 的 `emit_runtime`） | `src/test/abortButtonState.test.ts`（红 / 黄 / 灰 × 有无明细的浮层启用）；`core-rs/src/engine_tests.rs` 的 `runtime_snapshot_*` 用例；`src/test/sessionBusyLevel.test.ts`（`collectRunningSubAgents`）；`src/test/elapsedTime.test.ts`（时长格式）；e2e `e2e/webview/conversation.spec.ts`（US-52 悬停用例：黄色态与红色态明细、灰 / 无明细不出浮层、时长、远程行、秒级刷新与停止、0.3 秒隐藏宽限与移入浮层不关） | 自动 |

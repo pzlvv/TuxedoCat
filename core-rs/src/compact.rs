@@ -1496,7 +1496,12 @@ pub fn compact_and_apply_messages(
 ) -> bool {
     // 先取快照：`compact_conversation` 内部会锁 `state`（写 `compacting`），
     // 不能持锁调用。
-    let messages = state.lock().unwrap().messages.clone();
+    let mut messages = state.lock().unwrap().messages.clone();
+    // Edit / Write 的 diff `_meta` 只以追加的 `tool_use_update` 记录存在于会话文件，
+    // 内存消息没有这些字段；压缩的归档写盘、整文件重写与 `messagesReplaced` 都用这份
+    // 快照，不回放就会让保留区 / 归档区的卡片丢 diff
+    // （specs/defects/compact-drops-retained-edit-diff.md）。
+    history::apply_persisted_tool_use_updates(session_id, project, &mut messages);
     let provider = session_provider(state);
     let Some(result) = compact_conversation(
         core,

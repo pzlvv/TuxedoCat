@@ -77,7 +77,7 @@ const TODO_TIP_DELAY_MS = 100;
  * 指针离开按钮后等这么久才隐藏——期间移回按钮或移入浮层即保持不关，既挡住指针抖动的闪烁，
  * 也给「从按钮挪到浮层上继续看」留出时间（两个悬停浮层同一口径）。
  */
-const TIP_HIDE_DELAY_MS = 500;
+const TIP_HIDE_DELAY_MS = 300;
 
 /**
  * 悬停浮层的显隐状态机：两个悬停浮层（abort 运行明细、任务进度清单）共用这一份实现。
@@ -456,7 +456,7 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
 
   // ==================== abort 悬停明细浮层（specs/019 FR-002；specs/054 FR-004 / FR-005） ====================
 
-  // 红 / 黄两态都可点，只要有明细就起 1s 显示计时；移出后等 0.5s 宽限再隐藏，期间移回
+  // 红 / 黄两态都可点，只要有明细就起 1s 显示计时；移出后等 0.3s 宽限再隐藏，期间移回
   // 按钮或移入浮层即保持不关（显隐状态机在 useHoverTip 一份实现里）；内容随快照刷新。
   // 浮层接收指针事件（指针停在浮层上不关闭），但它是只读投影：点击不产生任何上行。
   // 启用判定走 `abortHoverTipEnabled` 这一份实现（docs/features/abort-button.md FR-004），
@@ -498,7 +498,7 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
 
   // ==================== 任务进度按钮与浮层（docs/features/todo-list.md FR-003） ====================
 
-  // 悬停 100ms 出浮层；移出后等 0.5s 宽限再隐藏，期间移回按钮或移入浮层即保持不关；
+  // 悬停 100ms 出浮层；移出后等 0.3s 宽限再隐藏，期间移回按钮或移入浮层即保持不关；
   // 切换会话复位。浮层是只读投影（点击不产生任何上行），但接收指针事件——长清单能在浮层
   // 内滚动、条目文字能选中复制，因此不再需要「点击固定」那一层状态。
   const { visible: todoTipVisible, hideNow: hideTodoTip, hoverHandlers: todoTipHover } =

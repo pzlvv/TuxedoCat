@@ -432,7 +432,7 @@ test('US-1 输入法合成期间的 Enter 不发送（模拟 composition）', as
   expect(sends).toHaveLength(0);
 });
 
-test('US-52 specs/019 abort 可点态（红 / 黄）悬停 1s 显示运行明细浮层：任务 / 子代理清单，只读，0.5s 宽限后隐', async () => {
+test('US-52 specs/019 abort 可点态（红 / 黄）悬停 1s 显示运行明细浮层：任务 / 子代理清单，只读，0.3s 宽限后隐', async () => {
   const { page, host } = handle;
   // 建会话：黄色态判定读当前会话的快照条目（与三态用例同一驱动方式）
   await host.setTurn({ text: 'ok' });
@@ -555,7 +555,7 @@ test('US-52 specs/019 abort 可点态（红 / 黄）悬停 1s 显示运行明细
   const aborts = (await host.sentAll()).filter((m) => m.type === 'abort');
   expect(aborts).toHaveLength(0);
 
-  // FR-004：移出按钮后 0.5s 宽限再隐藏——宽限内移回按钮即保持不关
+  // FR-004：移出按钮后 0.3s 宽限再隐藏——宽限内移回按钮即保持不关
   await page.mouse.move(10, 10);
   await page.waitForTimeout(150);
   await abortButton.hover();
@@ -567,7 +567,7 @@ test('US-52 specs/019 abort 可点态（红 / 黄）悬停 1s 显示运行明细
   await page.waitForTimeout(700);
   await expect(abortTip).toBeVisible();
 
-  // 离开按钮与浮层：约定 0.5s 后隐藏（计时实测落在宽限附近）；specs/054 AC-10：
+  // 离开按钮与浮层：约定 0.3s 后隐藏（计时实测落在宽限附近）；specs/054 AC-10：
   // 隐藏后 1s 定时器被清理（不留常驻刷新）
   await page.evaluate(() => { (window as any).__abortTipLeaveAt = performance.now(); });
   await page.mouse.move(10, 10);
@@ -579,7 +579,7 @@ test('US-52 specs/019 abort 可点态（红 / 黄）悬停 1s 显示运行明细
     }
     return -1;
   });
-  expect(hideDelay).toBeGreaterThanOrEqual(400);
+  expect(hideDelay).toBeGreaterThanOrEqual(250);
   expect(hideDelay).toBeLessThan(3_000);
   await expect(abortTip).toBeHidden();
   await expect
