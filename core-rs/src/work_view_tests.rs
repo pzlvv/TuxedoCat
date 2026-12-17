@@ -303,6 +303,69 @@ fn work_view_tools_and_bash_share_the_overlay() {
     });
 }
 
+/// 工作区外的读取回退到真实磁盘，写侧仍拦
+/// （`docs/core/conversation-work-view.md` 第 5 节「路径范围读写不对称」）。
+///
+/// 视图只把工作区那一个路径 bind 成叠加结果，工作区外的路径在代理命名空间里仍是真实
+/// 磁盘：读它必须给出磁盘内容而不是「路径不在工作区内」的报错；写它则仍然会被拦下，
+/// 否则改动会落在叠加层之外、磁盘上悄悄出现文件。
+#[test]
+fn work_view_read_outside_workspace_reads_real_disk() {
+    in_namespace("work-view-read-outside", |sandbox| {
+        let workspace = sandbox.workspace.to_string_lossy().to_string();
+        let session = "sess-read-outside";
+        let mut view = crate::work_view::WorkView::register(&workspace, session).expect("登记");
+        view.ensure_mounted().expect("挂载");
+        let handle = crate::work_view::WorkViewHandle::of(session).expect("句柄");
+
+        let context = crate::tools::ToolContext {
+            session_id: session.to_string(),
+            cwd: workspace.clone(),
+            tool_use_id: None,
+            on_progress: None,
+            cancel: None,
+            pause: None,
+            user_choice: None,
+            background: None,
+            subagent: None,
+            transfer: None,
+            work_view: crate::tools::WorkViewState::View(handle),
+        };
+
+        // 工作区之外（沙箱根目录，不是 workspace）放一份真实磁盘文件
+        let outside = sandbox.root.join("outside.txt");
+        std::fs::write(&outside, "real-disk\n").expect("写工作区外的文件");
+        let outside_path = outside.to_string_lossy().to_string();
+
+        let read = crate::tools::execute(
+            "Read",
+            &serde_json::json!({ "file_path": outside_path }),
+            &context,
+        );
+        let read_text = format!("{read:?}");
+        assert!(
+            read_text.contains("real-disk"),
+            "工作区外的读取必须回退到真实磁盘内容：{read_text}"
+        );
+
+        // 写侧仍是围栏：越界写入报错，磁盘上的文件一个字节都不变
+        let write = crate::tools::execute(
+            "Write",
+            &serde_json::json!({ "file_path": outside_path, "content": "escaped\n" }),
+            &context,
+        );
+        assert!(
+            matches!(write, crate::tools::ToolOutcome::Error(_)),
+            "工作区外的写入必须报错：{write:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&outside).unwrap(),
+            "real-disk\n",
+            "越界写入不得落到真实磁盘"
+        );
+    });
+}
+
 /// Bash **写文件**必须落在视图上层：`gcc -o main` 这类编译产物正是这条路径。
 ///
 /// 上面那条用例只验证 Bash 能**读到**视图内容（读走 lowerdir 也能读到）；写才区分
