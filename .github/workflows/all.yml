@@ -367,17 +367,27 @@ jobs:
       # 个 /tmp/tuxedo-e2e-home-*）。开跑前清一遍，避免跨 job 累积把 Electron 挤崩。
       # 另：宿主 /dev/shm 会被非本仓库进程占满，Electron 启动参数在 Linux 统一加了
       # --disable-dev-shm-usage（见 e2e/helpers/electronApp.ts），不依赖 /dev/shm。
-      - name: 清理自托管宿主残留（沙箱 / 临时工作区 / Chromium shm / 遗留 X / 遗留应用进程）
+      #
+      # **先杀进程再删文件**：残留 Electron 的子进程（GPU / renderer / zygote）命令行不含
+      # `dist-electron/main.cjs`，只按入口 kill 会留下仍把已删文件握在手里的孤儿；先 rm
+      # 路径只是把它们变成「不可见但仍计入 tmpfs 配额」的块，下一条启动的
+      # writeSettings 就会撞 EDQUOT（run 50025325730 的 AC-27）。整条 Electron 进程树按
+      # 二进制路径命中（主进程与 child 的 args 都带这个前缀）。
+      - name: 清理自托管宿主残留（进程 / 沙箱 / 临时工作区 / Chromium shm / 旧 X）
         run: |
-          rm -rf /tmp/tuxedo-e2e-home-* /tmp/e2e-ws-local-* /tmp/xvfb-run.* 2>/dev/null || true
-          rm -f /dev/shm/.org.chromium.Chromium.* 2>/dev/null || true
+          pkill -9 -u "$(id -u)" -f '[n]ode_modules/electron/dist/electron' 2>/dev/null || true
+          pkill -9 -u "$(id -u)" -f '[d]ist-electron/main\.cjs' 2>/dev/null || true
+          pkill -9 -u "$(id -u)" -f '[t]uxedo-cat-core' 2>/dev/null || true
           pkill -u "$(id -u)" -x Xvfb 2>/dev/null || true
           pkill -u "$(id -u)" -x openbox 2>/dev/null || true
-          # 上一轮被取消 / 超时留下的整应用与 Core 进程：它们占着内存与 CPU，本轮的
-          # Electron 启动即崩（CDP 握手 ECONNREFUSED / Target crashed，见 e2e/README.md
-          # 已知坑 20）。方括号写法避免 pkill 匹配到本步骤自己的命令行。
-          pkill -u "$(id -u)" -f '[d]ist-electron/main\.cjs' 2>/dev/null || true
-          pkill -u "$(id -u)" -f '[t]uxedo-cat-core' 2>/dev/null || true
+          rm -rf /tmp/tuxedo-e2e-home-* /tmp/tuxedo-e2e-ws-* /tmp/e2e-ws-local-* /tmp/xvfb-run.* 2>/dev/null || true
+          rm -f /tmp/.org.chromium.Chromium.* 2>/dev/null || true
+          # Core 的能力探测 / 代理自检在 /tmp 建临时目录（`mount-proxy` 按规格不读 TMPDIR）：
+          # 自己 uid 的直接删，远端账号（e2essh）建的要 root；`sudo -n` 不可用时保持 no-op。
+          rm -rf /tmp/tc-core-probe-* /tmp/tc-self-check-* 2>/dev/null || true
+          sudo -n rm -rf /tmp/tc-core-probe-* /tmp/tc-self-check-* 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP"/tuxedo-e2e-home-* "$RUNNER_TEMP"/tuxedo-e2e-ws-* "$RUNNER_TEMP"/e2e-ws-local-* "$RUNNER_TEMP"/e2e-ws-ready-* "$RUNNER_TEMP"/xvfb-run.* 2>/dev/null || true
+          rm -f /dev/shm/.org.chromium.Chromium.* 2>/dev/null || true
       # Electron 起点同 electron 车道：Linux 无显示要 xvfb，裸 X 没有 WM（最大化 / 焦点
       # 语义不成立）要 openbox。SSH 远端由用例自己经 ssh2 建链，不依赖本节点的 ssh 客户端
       #
@@ -388,6 +398,12 @@ jobs:
       - run: xvfb-run -a bash -c "openbox >/dev/null 2>&1 & exec npx playwright test -c e2e/playwright.config.ts --project=electron-ssh ${{ matrix.spec }}"
         env:
           TUXEDO_CAT_E2E_CONNECT_PROBE_MS: '20000'
+          # 自托管机器的 `/tmp` 是 tmpfs（50% RAM ≈ 1.9G），systemd 还给每个 uid 默认
+          # 80% 配额（≈ 1.45G）：本轮近 20 次整应用拉起的沙箱 home 与 Chromium 共享内存
+          # 都落在 `/tmp`，任何一次失败残留都会吃掉配额，下一条启动在 writeSettings 就撞
+          # EDQUOT（run 50025325730 的 AC-27）。`runner.temp` 在工作区同一块磁盘上，把
+          # Node / Playwright / Electron 的临时目录整体移过去，不再受 tmpfs 配额约束。
+          TMPDIR: ${{ runner.temp }}
       # 凭证闸门：trace 会记录 fill() 进密码框的明文（动作参数 / 日志 / DOM 快照三处），
       # 而仓库是 public——上传前扫一遍，命中即让 job 失败，绝不把口令带出 runner。
       # 项目配置已对 electron-ssh 关掉 trace（e2e/playwright.config.ts），这是第二道。

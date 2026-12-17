@@ -739,14 +739,41 @@ runTests('e2eCiLane', () => {
     /--disable-dev-shm-usage/.test(electronAppSource),
   );
   check(
-    'all.yml 的 ssh job 开跑前清理宿主残留（沙箱 / Chromium shm / 旧 X / 遗留应用进程）',
+    'all.yml 的 ssh job 开跑前清理宿主残留（Electron 全进程树 / Core / 沙箱 / Chromium shm / 旧 X）',
     /tuxedo-e2e-home-\*/.test(job)
+      && /tuxedo-e2e-ws-\*/.test(job)
       && /org\.chromium\.Chromium/.test(job)
+      && /tc-core-probe-\*/.test(job)
       && /pkill -u "\$\(id -u\)" -x Xvfb/.test(job)
       // 上一轮被取消 / 超时留下的整应用与 Core 进程要一并杀掉：它们占着内存，
       // 本轮 Electron 启动即崩（CDP ECONNREFUSED / Target crashed，e2e/README.md 已知坑 20）
-      && /pkill -u "\$\(id -u\)" -f '\[d\]ist-electron\/main/.test(job)
-      && /pkill -u "\$\(id -u\)" -f '\[t\]uxedo-cat-core/.test(job),
+      && /pkill -9 -u "\$\(id -u\)" -f '\[d\]ist-electron\/main/.test(job)
+      // 只按入口文件 kill 命不中 zygote / GPU / renderer：它们的命令行只有二进制路径。
+      // `--disable-dev-shm-usage` 让这些子进程的共享内存计在 /tmp，残留会把 tmpfs 配额吃满。
+      && /pkill -9 -u "\$\(id -u\)" -f '\[n\]ode_modules\/electron\/dist\/electron'/.test(job)
+      && /pkill -9 -u "\$\(id -u\)" -f '\[t\]uxedo-cat-core/.test(job),
+  );
+  // 进程必须先杀再删目录：反过来删路径只把文件变成不可见的 unlinked inode，残留进程
+  // 仍握着块、tmpfs 配额不释放，后面用例在 writeSettings 撞 EDQUOT（run 50025325730）。
+  const electronKillAt = job.indexOf("pkill -9 -u \"$(id -u)\" -f '[n]ode_modules/electron/dist/electron'");
+  const homeClearAt = job.indexOf('rm -rf /tmp/tuxedo-e2e-home-*');
+  check(
+    'all.yml 的 ssh 清场先杀 Electron 全进程树再删 /tmp 沙箱目录',
+    electronKillAt >= 0 && homeClearAt >= 0 && electronKillAt < homeClearAt,
+  );
+  // 宿主的 /tmp 是 tmpfs 且 systemd 给每个 uid 默认 80% 配额（实测 1.45G）：让 Node /
+  // Playwright / Electron 的临时目录落 runner.temp（工作区磁盘），不再受 tmpfs 配额约束。
+  check(
+    'all.yml 的 ssh 测试步骤把 TMPDIR 指到 runner.temp 并清同名自有残留',
+    /TMPDIR: \$\{\{ runner\.temp \}\}/.test(job)
+      && /\$RUNNER_TEMP"\/tuxedo-e2e-home-\*/.test(job),
+  );
+  // 启动失败时还没有 AppHandle，调用方无从关闭：spawnApp（写 settings / 等握手输出）
+  // 与 launchApp（evaluateInMain / 握手 / 等聊天视图）都必须在失败路径收尸。
+  check(
+    'electronApp 启动失败路径在 spawnApp / launchApp 内收尸（不留进程树与沙箱 home）',
+    /catch \(error\)[\s\S]{0,800}killSpawnedAppProcess\(\{ child, ownsHomeDir: createdHomeDir, homeDir \}\)/.test(electronAppSource)
+      && /const failStartup = async \(error: unknown\)[\s\S]{0,400}killSpawnedApp\(spawned\)/.test(electronAppSource),
   );
 
   // RT-16：预热脚本必须自己解析 `.npmrc` 的镜像并开 `@electron/get` 的代理开关。

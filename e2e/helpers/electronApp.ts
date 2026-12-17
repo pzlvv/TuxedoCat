@@ -216,120 +216,136 @@ async function spawnApp(options: {
   /** close 时不清理沙箱 home：第一段启动要给第二段留会话落盘（跨重启用例用） */
   keepHomeOnClose?: boolean;
 }): Promise<SpawnedApp> {
+  const createdHomeDir = !options.reuseHomeDir;
   const homeDir = options.reuseHomeDir ?? await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tuxedo-e2e-home-'));
-  writeSettings(homeDir, options.mockLlm, options.agentMode ?? 'manual');
+  let child: ReturnType<typeof spawn> | null = null;
+  try {
+    writeSettings(homeDir, options.mockLlm, options.agentMode ?? 'manual');
 
-  // 实例后缀必须与 main.ts 的过滤规则一致（[^A-Za-z0-9_-] 剔除 + 截断 32），
-  // 预置 workspace-state.json 的目录名要和它完全相同
-  const instanceId = randomUUID().replace(/-/g, '').slice(0, 12);
-  // Electron 的 appData 按平台解析：Windows 读 %APPDATA%，Linux 走 $XDG_CONFIG_HOME
-  // （下面显式钉住）或 ~/.config，不认 APPDATA——那是 Windows 专属环境变量。沙箱里
-  // 预置 / 断言的 workspace-state.json 必须落应用真正读写的那个 appData 之下
-  const roamingDir = process.platform === 'win32'
-    ? path.join(homeDir, 'AppData', 'Roaming')
-    : path.join(homeDir, '.config');
-  await fs.promises.mkdir(roamingDir, { recursive: true });
-  const userDataDir = path.join(roamingDir, `${EXTENSION_NAME}-multi-` + instanceId);
-  const stateFile = path.join(userDataDir, 'workspace-state.json');
+    // 实例后缀必须与 main.ts 的过滤规则一致（[^A-Za-z0-9_-] 剔除 + 截断 32），
+    // 预置 workspace-state.json 的目录名要和它完全相同
+    const instanceId = randomUUID().replace(/-/g, '').slice(0, 12);
+    // Electron 的 appData 按平台解析：Windows 读 %APPDATA%，Linux 走 $XDG_CONFIG_HOME
+    // （下面显式钉住）或 ~/.config，不认 APPDATA——那是 Windows 专属环境变量。沙箱里
+    // 预置 / 断言的 workspace-state.json 必须落应用真正读写的那个 appData 之下
+    const roamingDir = process.platform === 'win32'
+      ? path.join(homeDir, 'AppData', 'Roaming')
+      : path.join(homeDir, '.config');
+    await fs.promises.mkdir(roamingDir, { recursive: true });
+    const userDataDir = path.join(roamingDir, `${EXTENSION_NAME}-multi-` + instanceId);
+    const stateFile = path.join(userDataDir, 'workspace-state.json');
 
-  if ((options.openWorkspaces && options.openWorkspaces.length > 0) || options.stateOverrides) {
-    // 预置打开集合 / 额外字段：写隔离 userData 的 workspace-state.json，启动时恢复标签页。
-    // 活动项是引用对象时必须写 activeWorkspaceKey（主进程按去重键回查；旧字段
-    // activeWorkspace 只认本地路径字符串，对象会被忽略）
-    const active = options.activeWorkspace ?? options.openWorkspaces?.[options.openWorkspaces.length - 1];
-    const activeIsRef = typeof active === 'object' && active !== null;
-    await fs.promises.mkdir(userDataDir, { recursive: true });
-    await fs.promises.writeFile(stateFile, JSON.stringify({
-      windowMode: 'normal',
-      theme: 'dark',
-      ...options.stateOverrides,
-      openWorkspaces: options.openWorkspaces ?? [],
-      activeWorkspaceKey: activeIsRef
-        ? workspaceRefKey(active as SerializedWorkspaceRef as Parameters<typeof workspaceRefKey>[0])
-        : null,
-      activeWorkspace: typeof active === 'string' ? active : null,
-    }));
-  }
-
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    USERPROFILE: homeDir,
-    HOME: homeDir,
-    APPDATA: roamingDir,
-    // Electron 在 Linux 上从 XDG_CONFIG_HOME 推 appData：显式钉住，不受开发机
-    // 全局变量影响（Windows 不读它，无副作用）
-    XDG_CONFIG_HOME: path.join(homeDir, '.config'),
-    DISABLE_AUTO_COMPACT: '1',
-    // 整应用用例在开发机上跑，会话结束会触发托盘提醒音——关掉它，
-    // 免得与开发机上真实运行的应用（或用户正在听的其它声音）撞在一起
-    [TRAY_SOUND_DISABLE_ENV]: '1',
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
-
-  const args: string[] = [
-    // Chromium/Node 开关必须在入口文件之前
-    '--inspect=0',
-    '--remote-debugging-port=0',
-    '--remote-allow-origins=*',
-    // 不依赖 /dev/shm：自托管 runner 的宿主 /dev/shm 只有 1.9G 且被非 e2e 进程占到
-    // 81% 时，Chromium 共享内存分配失败会直接 CHECK 崩（实测主进程 trap invalid opcode、
-    // 渲染/线程池进程 trap int3，Playwright 报 Target crashed / Target page closed，见
-    // run 49477192061）。放到 /tmp 后不再受 /dev/shm 剩余空间影响（Linux 才需要）。
-    ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
-    path.join(options.repoRoot, 'dist-electron', 'main.cjs'),
-    '--no-sandbox',
-    `--multi-instance=${instanceId}`,
-  ];
-  // 预置了打开集合时由状态文件恢复工作区，避免 --workspace 再追加
-  if (!options.openWorkspaces || options.openWorkspaces.length === 0) {
-    args.push(`--workspace=${options.workspaceDir}`);
-  }
-
-  const child = spawn(require('electron') as unknown as string, args, {
-    env,
-    cwd: options.repoRoot,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    // POSIX：让 Electron 自成进程组，关闭时才能整组杀掉（否则 GPU / renderer / Core
-    // 子进程会变孤儿，与下一条用例争 CPU——见 specs/defects/e2e-linux-teardown-leaves-orphans.md）。
-    // Windows 上该选项会新开控制台窗口，必须排除。
-    detached: process.platform !== 'win32',
-  });
-  // 应用输出始终进环形缓冲：失败取证要能看到只打 console 的落定行
-  // （`[main] workspace unavailable` 这类），而 E2E_DEBUG 只在本地手动排查时开——
-  // CI 上默认什么都不留，失败日志里只剩 Playwright 的一行报错。
-  const outputBuffer: string[] = [];
-  const record = (chunk: Buffer, prefix: string): void => {
-    for (const line of chunk.toString('utf8').split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      outputBuffer.push(`${prefix}${line}`);
+    if ((options.openWorkspaces && options.openWorkspaces.length > 0) || options.stateOverrides) {
+      // 预置打开集合 / 额外字段：写隔离 userData 的 workspace-state.json，启动时恢复标签页。
+      // 活动项是引用对象时必须写 activeWorkspaceKey（主进程按去重键回查；旧字段
+      // activeWorkspace 只认本地路径字符串，对象会被忽略）
+      const active = options.activeWorkspace ?? options.openWorkspaces?.[options.openWorkspaces.length - 1];
+      const activeIsRef = typeof active === 'object' && active !== null;
+      await fs.promises.mkdir(userDataDir, { recursive: true });
+      await fs.promises.writeFile(stateFile, JSON.stringify({
+        windowMode: 'normal',
+        theme: 'dark',
+        ...options.stateOverrides,
+        openWorkspaces: options.openWorkspaces ?? [],
+        activeWorkspaceKey: activeIsRef
+          ? workspaceRefKey(active as SerializedWorkspaceRef as Parameters<typeof workspaceRefKey>[0])
+          : null,
+        activeWorkspace: typeof active === 'string' ? active : null,
+      }));
     }
-    if (outputBuffer.length > APP_OUTPUT_BUFFER_LINES) {
-      outputBuffer.splice(0, outputBuffer.length - APP_OUTPUT_BUFFER_LINES);
-    }
-  };
-  child.stdout.on('data', (d: Buffer) => {
-    record(d, '');
-    // E2E_DEBUG=1 时把应用主进程日志透传到测试输出（排查 core / 权限链路）
-    if (process.env.E2E_DEBUG) process.stderr.write(`[app] ${d}`);
-  });
-  child.stderr.on('data', (d: Buffer) => {
-    record(d, '[stderr] ');
-    if (process.env.E2E_DEBUG) process.stderr.write(`[app-err] ${d}`);
-  });
-  child.stderr.resume();
-  child.stdout.resume();
 
-  const nodeWs = await waitForOutput(child, /Debugger listening on (ws:\/\/\S+)/, 30_000);
-  const devtoolsWs = await waitForOutput(child, /DevTools listening on (ws:\/\/\S+)/, 30_000);
-  return {
-    child,
-    nodeWs,
-    devtoolsWs,
-    homeDir,
-    stateFile,
-    outputBuffer,
-    ownsHomeDir: !options.reuseHomeDir && !options.keepHomeOnClose,
-  };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      USERPROFILE: homeDir,
+      HOME: homeDir,
+      APPDATA: roamingDir,
+      // Electron 在 Linux 上从 XDG_CONFIG_HOME 推 appData：显式钉住，不受开发机
+      // 全局变量影响（Windows 不读它，无副作用）
+      XDG_CONFIG_HOME: path.join(homeDir, '.config'),
+      DISABLE_AUTO_COMPACT: '1',
+      // 整应用用例在开发机上跑，会话结束会触发托盘提醒音——关掉它，
+      // 免得与开发机上真实运行的应用（或用户正在听的其它声音）撞在一起
+      [TRAY_SOUND_DISABLE_ENV]: '1',
+    };
+    delete env.ELECTRON_RUN_AS_NODE;
+
+    const args: string[] = [
+      // Chromium/Node 开关必须在入口文件之前
+      '--inspect=0',
+      '--remote-debugging-port=0',
+      '--remote-allow-origins=*',
+      // 不依赖 /dev/shm：自托管 runner 的宿主 /dev/shm 只有 1.9G 且被非 e2e 进程占到
+      // 81% 时，Chromium 共享内存分配失败会直接 CHECK 崩（实测主进程 trap invalid opcode、
+      // 渲染/线程池进程 trap int3，Playwright 报 Target crashed / Target page closed，见
+      // run 49477192061）。放到 /tmp 后不再受 /dev/shm 剩余空间影响（Linux 才需要）。
+      ...(process.platform === 'linux' ? ['--disable-dev-shm-usage'] : []),
+      path.join(options.repoRoot, 'dist-electron', 'main.cjs'),
+      '--no-sandbox',
+      `--multi-instance=${instanceId}`,
+    ];
+    // 预置了打开集合时由状态文件恢复工作区，避免 --workspace 再追加
+    if (!options.openWorkspaces || options.openWorkspaces.length === 0) {
+      args.push(`--workspace=${options.workspaceDir}`);
+    }
+
+    const childProcess = spawn(require('electron') as unknown as string, args, {
+      env,
+      cwd: options.repoRoot,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // POSIX：让 Electron 自成进程组，关闭时才能整组杀掉（否则 GPU / renderer / Core
+      // 子进程会变孤儿，与下一条用例争 CPU——见 specs/defects/e2e-linux-teardown-leaves-orphans.md）。
+      // Windows 上该选项会新开控制台窗口，必须排除。
+      detached: process.platform !== 'win32',
+    });
+    child = childProcess;
+    // 应用输出始终进环形缓冲：失败取证要能看到只打 console 的落定行
+    // （`[main] workspace unavailable` 这类），而 E2E_DEBUG 只在本地手动排查时开——
+    // CI 上默认什么都不留，失败日志里只剩 Playwright 的一行报错。
+    const outputBuffer: string[] = [];
+    const record = (chunk: Buffer, prefix: string): void => {
+      for (const line of chunk.toString('utf8').split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        outputBuffer.push(`${prefix}${line}`);
+      }
+      if (outputBuffer.length > APP_OUTPUT_BUFFER_LINES) {
+        outputBuffer.splice(0, outputBuffer.length - APP_OUTPUT_BUFFER_LINES);
+      }
+    };
+    childProcess.stdout.on('data', (d: Buffer) => {
+      record(d, '');
+      // E2E_DEBUG=1 时把应用主进程日志透传到测试输出（排查 core / 权限链路）
+      if (process.env.E2E_DEBUG) process.stderr.write(`[app] ${d}`);
+    });
+    childProcess.stderr.on('data', (d: Buffer) => {
+      record(d, '[stderr] ');
+      if (process.env.E2E_DEBUG) process.stderr.write(`[app-err] ${d}`);
+    });
+    childProcess.stderr.resume();
+    childProcess.stdout.resume();
+
+    const nodeWs = await waitForOutput(childProcess, /Debugger listening on (ws:\/\/\S+)/, 30_000);
+    const devtoolsWs = await waitForOutput(childProcess, /DevTools listening on (ws:\/\/\S+)/, 30_000);
+    return {
+      child: childProcess,
+      nodeWs,
+      devtoolsWs,
+      homeDir,
+      stateFile,
+      outputBuffer,
+      ownsHomeDir: !options.reuseHomeDir && !options.keepHomeOnClose,
+    };
+  } catch (error) {
+    // 启动失败必须收尸：writeSettings / 等待握手输出 / spawn 任一步抛出时还没有 AppHandle，
+    // 调用方的 catch 无从关闭——留下的是整棵 Electron 进程树与沙箱 home
+    // （`--disable-dev-shm-usage` 下子进程占着 /tmp 的共享内存块，逐条累积会把 tmpfs
+    // 配额吃满，下一条启动在 writeSettings 就撞 EDQUOT）。
+    if (child) {
+      await killSpawnedAppProcess({ child, ownsHomeDir: createdHomeDir, homeDir });
+    } else if (createdHomeDir) {
+      await fs.promises.rm(homeDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 /** 经 Node inspector 在主进程执行表达式（拉起主窗口渲染器） */
@@ -387,17 +403,35 @@ export async function launchApp(options: {
 }): Promise<AppHandle> {
   const spawned = await spawnApp(options);
 
-  // 等主窗口创建完成再拉渲染器（窗口是 show:false 创建的，日志 showing window 后必然存在）
-  await waitForOutput(spawned.child, /showing window/, 30_000).catch(() => undefined);
-  await evaluateInMain(
-    spawned.nodeWs,
-    "(function(){try{const e=process.mainModule?process.mainModule.require('electron'):require('electron');"
-      + "const wins=e.BrowserWindow.getAllWindows();let n=0;"
-      + "for(const w of wins){if(!w.webContents.getURL()){w.webContents.loadURL('about:blank');n++;}}"
-      + "return 'kicked '+n+'/'+wins.length;}catch(err){return 'ERR '+err.message;}})()",
-  );
-  // loadURL 异步提交，给渲染器一点拉起时间再连接
-  await new Promise((r) => setTimeout(r, 800));
+  let browser: import('@playwright/test').Browser | undefined;
+  /**
+   * 拿到 AppHandle 之前的任何失败都要收尸：杀 Electron 进程树并删沙箱 home。
+   *
+   * 此前只有握手与「等聊天视图」两条显式失败路径收尸，`evaluateInMain` 等路径抛出时
+   * 整棵进程树（detached，自成进程组）连同 `--disable-dev-shm-usage` 落在 /tmp 的共享
+   * 内存块都会留下；下一条用例正常，泄漏却逐条累积，最终把宿主 /tmp 的 tmpfs 配额吃满。
+   */
+  const failStartup = async (error: unknown): Promise<unknown> => {
+    await browser?.close().catch(() => undefined);
+    await killSpawnedApp(spawned);
+    return error;
+  };
+
+  try {
+    // 等主窗口创建完成再拉渲染器（窗口是 show:false 创建的，日志 showing window 后必然存在）
+    await waitForOutput(spawned.child, /showing window/, 30_000).catch(() => undefined);
+    await evaluateInMain(
+      spawned.nodeWs,
+      "(function(){try{const e=process.mainModule?process.mainModule.require('electron'):require('electron');"
+        + "const wins=e.BrowserWindow.getAllWindows();let n=0;"
+        + "for(const w of wins){if(!w.webContents.getURL()){w.webContents.loadURL('about:blank');n++;}}"
+        + "return 'kicked '+n+'/'+wins.length;}catch(err){return 'ERR '+err.message;}})()",
+    );
+    // loadURL 异步提交，给渲染器一点拉起时间再连接
+    await new Promise((r) => setTimeout(r, 800));
+  } catch (error) {
+    throw await failStartup(error);
+  }
 
   // CDP 握手在负载下可能远超 30s（ws 已连上但 DevTools 协议层响应慢，实测超时）：
   // 连接建立是纯环境环节，超时后重连重试不掩盖任何产品缺陷，只把「慢」与「挂死」区分开。
@@ -413,7 +447,6 @@ export async function launchApp(options: {
   // 网络 + 两个渲染进程）与沙箱 home，而 `close` 的注释本身就记着「垂死的 Electron
   // 进程与下一个实例争 CPU 会让时序敏感的断言偶发超时」：泄漏会自我放大，后续用例
   // 的 CDP 握手继续超时。这里用与 `close` 同一套 taskkill / 轮询等待。
-  let browser: import('@playwright/test').Browser | undefined;
   const handshakeStartedAt = Date.now();
   try {
     for (let attempt = 1; ; attempt++) {
@@ -429,19 +462,24 @@ export async function launchApp(options: {
       }
     }
   } catch (error) {
-    await killSpawnedApp(spawned);
     // 把应用自己的最后输出贴进报错：自托管宿主上的启动即死（e2e/README.md 已知坑 20）
     // 光看 Playwright 的 `ECONNREFUSED` 分不出是进程自杀、崩在 GPU 还是被 OOM 带走。
-    throw new Error(
+    throw await failStartup(new Error(
       `应用启动失败（CDP 握手没连上）：${(error as Error).message}\n`
       + `--- 应用最后输出（缓冲 ${spawned.outputBuffer.length} 行，取末 20 行）---\n`
       + (spawned.outputBuffer.slice(-20).join('\n') || '（无输出）'),
-    );
+    ));
   }
-  const context = browser!.contexts()[0];
+  if (!browser) {
+    throw await failStartup(new Error('应用启动失败（CDP 握手没有返回浏览器连接）'));
+  }
+  const context = browser.contexts()[0];
+  if (!context) {
+    throw await failStartup(new Error('应用启动失败（CDP 已连接但没有浏览器上下文）'));
+  }
   // 失败取证的页面时间线：`page closed` 只说明目标没了，时间线才说明关的是哪个视图、
   // 活了多久、关掉前后有没有新建（被替换）或紧接着 CDP 断开（整个 app 没了）
-  const timeline = new PageTimeline(context, browser!);
+  const timeline = new PageTimeline(context, browser);
   timeline.attach();
 
   const waitForPage = (urlIncludes: string, timeout = 45_000): Promise<Page> =>
@@ -565,13 +603,11 @@ export async function launchApp(options: {
     chatPage = await waitForChatPage({}, options.startupChatWaitMs);
     await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
   } catch (error) {
-    await browser!.close().catch(() => undefined);
-    await killSpawnedApp(spawned);
-    throw new Error(
+    throw await failStartup(new Error(
       `应用启动后等聊天视图失败：${(error as Error).message}\n`
       + `--- 应用最后输出（缓冲 ${spawned.outputBuffer.length} 行，取末 20 行）---\n`
       + (spawned.outputBuffer.slice(-20).join('\n') || '（无输出）'),
-    );
+    ));
   }
 
   /** 按会话 id 等视图（`sessionPage`；判据见接口注释） */
