@@ -129,15 +129,58 @@ pub(crate) fn gate_segments(command: &str) -> Vec<String> {
         .collect()
 }
 
-/// 命令里是否含 `sleep` 命令（`restricted` 闸门，FR-005）：任一段命令名是 `sleep` 即命中，
-/// 不再区分它在首段还是后续段、后面有没有别的命令。
+/// `restricted` 闸门的 `sleep` 时长预算（毫秒）：命令里所有 `sleep` 段的总时长
+/// 不超过这个值时闸门放行，超出或无法确认时长时照常拦截
+/// （`docs/features/background-bash.md` 第 2 节 FR-005）。
+pub(crate) const BASH_RESTRICTED_SLEEP_BUDGET_MS: u64 = 8_000;
+
+/// `restricted` 闸门是否拦截该命令（`docs/features/background-bash.md` 第 2 节 FR-005）：
+/// 命令里任一段命令名是 `sleep`，且它的时长无法确认、或多个 `sleep` 段的总时长超出
+/// `BASH_RESTRICTED_SLEEP_BUDGET_MS`（8 秒）。命令里没有 `sleep` 段返回 `false`。
 ///
-/// 与 `contains_sleep_command` 的差别是口径：后者服务前台超时死线后移与兜底提醒，不认换行、
-/// 不屏蔽 heredoc 正文；本判据是闸门，必须只认真正的命令。
-pub(crate) fn has_sleep_command(command: &str) -> bool {
-    gate_segments(command)
-        .iter()
-        .any(|segment| extract_command_name(segment) == "sleep")
+/// 切段口径与 `gate_segments` / `extract_command_name` 一致（屏蔽 heredoc 正文、换行与
+/// `;` `&&` `||` `|` 都是分隔、注释段不算命令）：与 `contains_sleep_command` 的差别是后者
+/// 服务前台超时死线后移与兜底提醒，不认换行、不屏蔽 heredoc 正文。
+///
+/// 时长按 GNU `sleep` 的参数口径逐 token 解析（`parse_sleep_arg_ms`）：一个 `sleep` 段的
+/// 所有参数都要解析得出、且至少有一个参数，才算拿到时长；有任一参数解析不出（变量、
+/// 缺参、非法参数、重定向等非数值 token）就按拦截处理——宁严勿松。
+pub(crate) fn restricted_sleep_blocked(command: &str) -> bool {
+    let mut total_ms = 0u64;
+    for segment in gate_segments(command) {
+        if extract_command_name(&segment) != "sleep" {
+            continue;
+        }
+        let Some(ms) = strict_sleep_segment_ms(&segment) else {
+            return true;
+        };
+        total_ms = total_ms.saturating_add(ms);
+        if total_ms > BASH_RESTRICTED_SLEEP_BUDGET_MS {
+            return true;
+        }
+    }
+    false
+}
+
+/// 严格解析单个 `sleep` 段的时长总和（毫秒）：段内每个参数都必须是可解析的 GNU
+/// `sleep` 时长（`NUMBER[s|m|h|d]`，`s` 缺省），且至少有一个参数；否则返回 `None`
+/// （时长无法确认）。
+///
+/// 与前台超时的 `sleep_duration_ms` 口径不同：那边遇到解析不了的参数即停、取已解析的
+/// 部分（超时只负责把死线后移）；闸门要判断「等多久」，任一参数拿不到时长就无从确认
+/// 实际等待，只能拦截。
+fn strict_sleep_segment_ms(segment: &str) -> Option<u64> {
+    let mut sum = 0u64;
+    let mut parsed_any = false;
+    for token in command_arguments(segment)
+        .split(crate::util::is_js_whitespace)
+        .filter(|token| !token.is_empty())
+    {
+        let ms = parse_sleep_arg_ms(token)?;
+        parsed_any = true;
+        sum = sum.saturating_add(ms);
+    }
+    parsed_any.then_some(sum)
 }
 
 /// 把「`cd` + `sed` 读 / 改文件」的提醒挂到 Bash 工具结果上（FR-009）。

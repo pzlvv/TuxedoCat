@@ -129,9 +129,9 @@ US-66 的双实例争用——双实例场景依赖两个宿主进程（electron
 闸门文案与权限分级由 core-rs 单测（`tools_tests` / `permission_tests` 的 detach 用例）
 锁定，确认弹窗复用既有权限确认组件（US-18 的 e2e 已覆盖渲染与提交链路），不新增
 e2e 用例；US-76 的 `restricted` 闸门——判定只看命令文本（分隔符、换行、引号、
-纯注释段、heredoc 正文屏蔽），由 core-rs 单测（`tools_tests` 的
-`restricted_gate_rejects_sleep_anywhere` 与 `permission_tests` 的 `restricted_*` 用例）
-锁定三档模式一致与放行范围；US-78 的「优先用 `Read` 读文件」是提示词规则与结果之后补发的
+纯注释段、heredoc 正文屏蔽、8 秒预算与时长解析），由 core-rs 单测（`tools_tests` 的
+`restricted_gate_blocks_over_budget_or_unparsed_sleep` 与 `permission_tests` 的
+`restricted_*` 用例）锁定三档模式一致与放行范围；US-78 的「优先用 `Read` 读文件」是提示词规则与结果之后补发的
 silent Reminder 消息
 （`cat` / `sed` 都不进闸门），由 `tools_tests` 的
 `sed_read_command_runs_and_carries_the_read_reminder`、`engine_tests` 的

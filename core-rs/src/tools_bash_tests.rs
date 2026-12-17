@@ -426,33 +426,60 @@ fn contains_sleep_command_splits_on_separators() {
 }
 
 /// `restricted` 闸门的 sleep 判据（`docs/features/background-bash.md` 第 2 节 FR-005）：
-/// 任一段命令名是 `sleep` 即命中，不再区分首段 / 后续段；换行与 `;` / `&&` / `||` / `|`
-/// 一样是分隔；纯注释段、引号内的字样与 heredoc 正文都不构成命中。
+/// 任一段命令名是 `sleep` 且该段解析不出时长、或多个 sleep 段的总时长超出 8 秒预算时
+/// 命中；换行与 `;` / `&&` / `||` / `|` 一样是分隔；纯注释段、引号内的字样与 heredoc
+/// 正文都不构成命中。
 #[test]
-fn restricted_gate_rejects_sleep_anywhere() {
+fn restricted_gate_blocks_over_budget_or_unparsed_sleep() {
     for command in [
         "sleep 30 && cat a.txt",
         "sleep 10; cat a.txt",
         "sleep 10 || cat a.txt",
-        "sleep 5 | cat",
+        "sleep 9 | cat",
         "sleep 10\ncat a.txt",
-        "FOO=1 sleep 5 && x",
+        "FOO=1 sleep 9 && x",
         "sleep 30  # wait\ncat a.txt",
-        // 首段不是 sleep、只有单条 sleep 也命中（闸门收紧后的口径）
+        // 首段不是 sleep、只有单条 sleep 也命中
         "cat a.txt; sleep 30",
         "echo anything; sleep 10",
-        "npm run build && sleep 5",
+        "npm run build && sleep 9",
         "sleep 30",
-        "sleep 5 > out",
+        "sleep 9 > out",
         "sleep 10 & cat a.txt",
         // 尾随注释不影响「这一条就是 sleep」
         "sleep 10 # wait",
         // heredoc 正文被屏蔽，但命令行本身仍是 sleep
+        "sleep 9 <<EOF\ncat\nEOF",
+        // 多个 sleep 段求和超出预算
+        "sleep 5; sleep 4",
+        "sleep 8 && sleep 1",
+        // 时长解析不出来：变量、缺参、非法参数、无上限，以及参数里混着非数值
+        // （重定向、行内注释、heredoc 定界符、部分参数未知）
+        "sleep $WAIT",
+        "sleep",
+        "sleep abc",
+        "sleep 1m",
+        "sleep infinity",
+        "sleep 5 $WAIT",
+        "sleep 5 > out",
+        "sleep 5 # wait",
         "sleep 5 <<EOF\ncat\nEOF",
+        "sleep 5 2>/dev/null",
     ] {
-        assert!(has_sleep_command(command), "{command}");
+        assert!(restricted_sleep_blocked(command), "{command}");
     }
     for command in [
+        // 预算内（含恰好 8 秒、多段求和仍在预算内）放行
+        "sleep 8",
+        "sleep 0",
+        "sleep 5",
+        "sleep 5s",
+        "sleep 7.5",
+        "sleep 5 3",
+        "sleep 8 && cat a.txt",
+        "sleep 5; sleep 3",
+        "FOO=1 sleep 5 && x",
+        "npm run build && sleep 5",
         // 引号内的 sleep 字样不是子命令
         "echo 'sleep 10 && cat a.txt'",
         // 首词不是 sleep（与 contains_sleep_command 的首词口径一致：已知边界）
@@ -463,7 +490,7 @@ fn restricted_gate_rejects_sleep_anywhere() {
         "cat > a.sh <<'EOF'\nsleep 5\nEOF",
         "echo done",
     ] {
-        assert!(!has_sleep_command(command), "{command}");
+        assert!(!restricted_sleep_blocked(command), "{command}");
     }
 }
 

@@ -87,12 +87,14 @@ last_reviewed: 2026-11-29
 
 验收标准：
 
-1. `restricted` 缺省为真时，命令按 `;` / `&&` / `||` / `|` / 换行切分后任一段是 `sleep`
-   （含单条 `sleep 5`）就使 Bash 调用直接失败、不执行；失败文案说明不要用 sleep poll，
-   应改条件 poll 或结束本轮等完成通知。前台 / `run_in_background` / `detach` 三种形态
-   一致，且不弹权限确认框。
-2. 引号内的 sleep 字样、`#` 注释段、heredoc 正文都不算命令，照常执行；显式
-   `restricted: false` 时 `sleep` 回到既有权限路径。
+1. `restricted` 缺省为真时，命令按 `;` / `&&` / `||` / `|` / 换行切分后 `sleep` 段的总
+   时长超出 8 秒、或时长解析不出来，使 Bash 调用直接失败、不执行；失败文案说明不要用
+   sleep poll，应改条件 poll 或结束本轮等完成通知。前台 / `run_in_background` / `detach`
+   三种形态一致，且不弹权限确认框。
+2. 总时长不超过 8 秒（含恰好 8 秒）的 `sleep` 闸门放行，走既有权限路径判定（`sleep`
+   不在只读白名单：`manual` 询问、`risk` / `auto` 放行）；引号内的 sleep 字样、`#` 注释段、
+   heredoc 正文都不算命令，照常执行；显式 `restricted: false` 时 `sleep` 同样回到既有
+   权限路径。
 
 ### US-77 工具 shell 自带 rg / fd 并优先使用
 
