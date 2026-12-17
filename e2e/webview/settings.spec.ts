@@ -116,6 +116,8 @@ test('US-23 新增模型行与新增服务商', async () => {
   const modelInputs = page.locator('input[placeholder="model-id"]');
   await expect(modelInputs).toHaveCount(2);
   await modelInputs.nth(1).fill('extra-model');
+  // 手动新增的模型默认协议为 Completion（OpenAI Chat Completions）
+  await expect(page.locator('select[title^="该模型使用的 API 协议"]').nth(1)).toHaveValue('OpenAI');
 
   // 新增一个服务商标签页（空 tab：需补地址、Key 与至少一个模型，缺 Key 不入保存载荷）
   await page.getByText('+ 新增').click();
@@ -529,11 +531,10 @@ test('US-25 每个空间两个按钮：清除历史 / 移除，各自弹窗确�
   expect(removed).toBeTruthy();
 });
 
-test('US-23 自动获取：两个勾选项默认勾选，探测值立刻显示在弹层并可编辑', async () => {
+test('US-23 自动获取：context 项默认勾选，探测值立刻显示在弹层并可编辑', async () => {
   const { page, host } = handle;
   await host.setFetchModelResults({
     models: ['mock-model', 'probe-model'],
-    apiTypes: { 'mock-model': 'OpenAI' },
     contexts: { 'mock-model': 73728, 'probe-model': 32768 },
   });
   await openSettings(page);
@@ -541,14 +542,19 @@ test('US-23 自动获取：两个勾选项默认勾选，探测值立刻显示�
   await page.getByRole('button', { name: '自动获取', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeVisible();
 
-  // 两个勾选项并列且默认勾选（specs/060 FR-005 / AC-5）
-  const protocolBox = page.getByRole('checkbox', { name: /自动检测 API 协议/ });
+  // 协议不做自动探测：确认框里只剩 context 勾选项且默认勾选（specs/060 FR-005 / AC-5）
+  await expect(page.getByText('自动检测 API 协议')).toHaveCount(0);
   const contextBox = page.getByRole('checkbox', { name: /尝试获取 context 大小/ });
-  await expect(protocolBox).toBeChecked();
   await expect(contextBox).toBeChecked();
 
   await page.getByRole('button', { name: '确定', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeHidden();
+
+  // 新增模型协议默认 Completion（OpenAI Chat Completions），不靠探测写入
+  const apiTypeSelects = page.locator('select[title^="该模型使用的 API 协议"]');
+  await expect(apiTypeSelects).toHaveCount(2);
+  await expect(apiTypeSelects.nth(0)).toHaveValue('OpenAI');
+  await expect(apiTypeSelects.nth(1)).toHaveValue('OpenAI');
 
   // 探测值立刻可见（specs/061 AC-1）：打开第一个模型（mock-model）的弹层，
   // context 是探测到的 73728，output 是按窗口 0.15 派生的 11059
@@ -574,7 +580,6 @@ test('US-23 自动获取：没有探测候选时弹层显示注册表解析值',
   // 服务商没返回任何窗口 → 探测派生对为 null，弹层只能显示解析值
   await host.setFetchModelResults({
     models: ['mock-model', 'probe-model'],
-    apiTypes: { 'mock-model': 'OpenAI', 'probe-model': 'OpenAI' },
     contexts: {},
     limits: {
       'mock-model': { context: 1024000, output: 128000, probed: null },
@@ -600,7 +605,6 @@ test('US-23 自动获取：取消勾选 context 时用解析值覆盖探测回�
   // 带上一个新增模型：模型列表发生变化才会让保存带上 provider 表
   await host.setFetchModelResults({
     models: ['mock-model', 'probe-model'],
-    apiTypes: { 'mock-model': 'OpenAI', 'probe-model': 'OpenAI' },
     contexts: { 'mock-model': 73728 },
   });
   await openSettings(page);
@@ -608,8 +612,7 @@ test('US-23 自动获取：取消勾选 context 时用解析值覆盖探测回�
   await page.getByRole('button', { name: '自动获取', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeVisible();
 
-  // 协议项无待探测模型 → 置灰；context 项有候选 → 可取消勾选
-  await expect(page.getByRole('checkbox', { name: /自动检测 API 协议/ })).toBeDisabled();
+  // context 项有候选 → 默认勾选，可取消勾选
   const contextBox = page.getByRole('checkbox', { name: /尝试获取 context 大小/ });
   await expect(contextBox).toBeChecked();
   await contextBox.uncheck();
@@ -633,12 +636,11 @@ test('US-23 自动获取：取消勾选 context 时用解析值覆盖探测回�
   expect(saved.providers[0].modelContexts).toBeUndefined();
 });
 
-test('US-23 自动获取：协议项按待探测数置灰，context 项按候选数置灰', async () => {
+test('US-23 自动获取：context 项按候选数置灰', async () => {
   const { page, host } = handle;
-  // 全部模型都已有协议 + 服务商未返回上下文窗口 → 两个勾选项都不可用
+  // 服务商未返回上下文窗口 → context 勾选项不可用
   await host.setFetchModelResults({
     models: ['mock-model'],
-    apiTypes: { 'mock-model': 'OpenAI' },
     contexts: {},
   });
   await openSettings(page);
@@ -646,13 +648,10 @@ test('US-23 自动获取：协议项按待探测数置灰，context 项按候选
   await page.getByRole('button', { name: '自动获取', exact: true }).click();
   await expect(page.getByText('模型列表已更新')).toBeVisible();
 
-  const protocolBox = page.getByRole('checkbox', { name: /自动检测 API 协议/ });
+  await expect(page.getByText('自动检测 API 协议')).toHaveCount(0);
   const contextBox = page.getByRole('checkbox', { name: /尝试获取 context 大小/ });
-  await expect(protocolBox).toBeDisabled();
-  await expect(protocolBox).not.toBeChecked();
   await expect(contextBox).toBeDisabled();
   await expect(contextBox).not.toBeChecked();
-  await expect(page.getByText('所有模型都已有协议，无需检测')).toBeVisible();
   await expect(page.getByText('服务商未返回上下文窗口，现有值保持不变')).toBeVisible();
 });
 

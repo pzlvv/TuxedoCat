@@ -20,13 +20,12 @@ import { getInputStyle } from '../components/inputStyle';
 import {
   buildModelDrafts,
   createEmptyProviderDraft,
+  DEFAULT_MODEL_API_TYPE,
   mergeFetchedModels,
   normalizeModelList,
   providerKeyOf,
-  sanitizeApiTypeMap,
   sanitizeModelContextMap,
   sanitizeModelLimitFacts,
-  UNCONFIGURED_MODEL_API_TYPE,
   type ConversationSpaceItem,
   type ModelDraft,
   type ProviderDraft,
@@ -163,19 +162,15 @@ export function useLLMConfigPanel({
   const [fetchModelsError, setFetchModelsError] = useState<string | null>(null);
   const pendingFetchProviderIdRef = useRef<string | null>(null);
   /**
-   * 模型列表已拉取、等待用户在确认对话框里选两个动作（specs/060 FR-005）：
-   * 协议探测（只对未设置协议的模型）与 context 尝试（对全部模型）。
+   * 模型列表已拉取、等待用户在确认对话框里决定是否采用 context 探测派生值（specs/060 FR-005）。
    */
   const [pendingDetection, setPendingDetection] = useState<{
     models: string[];
-    modelApiTypes: Record<string, string>;
-    needDetect: string[];
     /** 本次响应里取到的上下文候选（模型名 -> token 数）；空映射 = 一个都没取到 */
     modelContexts: Record<string, number>;
     /** 本次响应里每个模型的限值事实（specs/061 FR-001），与候选一起进回填 */
     modelLimits: Record<string, ModelLimitFacts>;
-    /** 两个勾选项：默认都勾选，置灰时以未勾选呈现 */
-    detectApiType: boolean;
+    /** context 勾选项：默认勾选，无候选时以未勾选呈现 */
     fetchContext: boolean;
   } | null>(null);
   /** 对话空间管理 */
@@ -336,7 +331,7 @@ export function useLLMConfigPanel({
   const handleAddModel = () => {
     if (!activeProvider) return;
     updateProvider(activeProvider.id, {
-      models: [...activeProvider.models, { name: '', apiType: UNCONFIGURED_MODEL_API_TYPE, multimodal: true }],
+      models: [...activeProvider.models, { name: '', apiType: DEFAULT_MODEL_API_TYPE, multimodal: true }],
     });
     setModelError(null);
   };
@@ -412,19 +407,6 @@ export function useLLMConfigPanel({
     updateProvider(activeProvider.id, { defaultModel: model.trim() });
   };
 
-  /**
-   * 收集草稿里「已显式配置协议」的模型，供扩展端跳过重复探测。
-   * 未探测过的模型（apiType 为空串）不在此列，会在自动获取时被探测。
-   */
-  const knownApiTypesOf = (provider: ProviderDraft): Record<string, string> => {
-    const map: Record<string, string> = {};
-    for (const m of provider.models) {
-      const name = m.name.trim();
-      if (name && m.apiType) map[name] = m.apiType;
-    }
-    return map;
-  };
-
   const handleFetchModels = () => {
     if (!activeProvider) return;
     const baseURL = activeProvider.baseURL.trim();
@@ -441,20 +423,13 @@ export function useLLMConfigPanel({
       type: 'fetchProviderModels',
       baseURL,
       apiKey,
-      // 已配置协议的模型：扩展端据此跳过重复探测
-      knownApiTypes: knownApiTypesOf(activeProvider),
     });
   };
 
   /**
-   * 确认对话框的两个勾选项（specs/060 FR-005）。
+   * 确认对话框的 context 勾选项（specs/060 FR-005）。
    * 置灰的项按未勾选处理：勾选状态与可操作性同源，不出现「勾着但不可用」的中间态。
    */
-  const togglePendingDetectApiType = () => {
-    setPendingDetection((prev) => (prev && prev.needDetect.length > 0
-      ? { ...prev, detectApiType: !prev.detectApiType }
-      : prev));
-  };
   const togglePendingFetchContext = () => {
     setPendingDetection((prev) => (prev && Object.keys(prev.modelContexts).length > 0
       ? { ...prev, fetchContext: !prev.fetchContext }
@@ -462,47 +437,29 @@ export function useLLMConfigPanel({
   };
 
   /**
-   * 对话框确定：按两个勾选项组合执行（specs/060 FR-005 / specs/061 FR-001）。
+   * 对话框确定：按 context 勾选项执行（specs/060 FR-005 / specs/061 FR-001）。
    *
-   * context 项决定限值事实里的探测派生对是否生效：勾选时探测值覆盖草稿显式值；
-   * 未勾选时用解析值覆盖（阶段一已按「勾选」写入探测值，此处必须撤回）。
-   * 确认框是模态的，覆盖期间用户不可能编辑，因此不会误伤手填值。
+   * 勾选时探测派生对覆盖草稿显式值；未勾选时用解析值覆盖（回包到达时已按「勾选」
+   * 写入探测值，此处必须撤回）。确认框是模态的，覆盖期间用户不可能编辑，因此不会
+   * 误伤手填值。
    */
   const handleConfirmPendingActions = () => {
     const providerId = pendingFetchProviderIdRef.current;
     const pending = pendingDetection;
     if (!providerId || !pending) return;
-    const provider = providers.find((p) => p.id === providerId);
-    if (!provider) return;
     setPendingDetection(null);
-    const probeContexts = pending.fetchContext ? pending.modelContexts : {};
     setProviders((prev) => mergeFetchedModels(
-      prev, providerId, pending.models, pending.modelApiTypes, pending.modelLimits,
+      prev, providerId, pending.models, pending.modelLimits,
       pending.fetchContext ? 'apply' : 'revert',
     ));
-    setFetchModelsError(null);
-    setModelError(null);
-
-    if (pending.detectApiType && pending.needDetect.length > 0) {
-      // 保持 fetching 状态，按钮继续显示「获取中...」，等阶段二回包
-      postMessage({
-        type: 'detectProviderModelApiTypes',
-        baseURL: provider.baseURL.trim(),
-        apiKey: provider.apiKey.trim(),
-        models: pending.needDetect,
-        knownApiTypes: pending.modelApiTypes,
-        modelContexts: probeContexts,
-        modelLimits: pending.modelLimits,
-      });
-      return;
-    }
-    // 不探测协议：合并模型列表即收尾（协议留空，运行时回退到默认协议）
     setFetchingProviderId(null);
     pendingFetchProviderIdRef.current = null;
+    setFetchModelsError(null);
+    setModelError(null);
   };
 
-  /** 跳过 / 点遮罩：等同「两个都不勾」——只合并模型列表，不探测、不应用探测派生对 */
-  const handleSkipDetectApiType = () => {
+  /** 跳过 / 点遮罩：等同「不勾 context」——只合并模型列表，不应用探测派生对 */
+  const handleSkipPendingActions = () => {
     const providerId = pendingFetchProviderIdRef.current;
     const pending = pendingDetection;
     setPendingDetection(null);
@@ -510,7 +467,7 @@ export function useLLMConfigPanel({
     pendingFetchProviderIdRef.current = null;
     if (!providerId || !pending) return;
     setProviders((prev) => mergeFetchedModels(
-      prev, providerId, pending.models, pending.modelApiTypes, pending.modelLimits, 'revert',
+      prev, providerId, pending.models, pending.modelLimits, 'revert',
     ));
     setFetchModelsError(null);
     setModelError(null);
@@ -556,7 +513,7 @@ export function useLLMConfigPanel({
         const name = m.name.trim();
         if (!name || models.includes(name)) continue;
         models.push(name);
-        // 只有显式配置/探测出协议的模型才写入；未探测的留空，下次自动获取继续探测
+        // 协议随模型上送（新建 / 自动获取新增的模型预置为默认协议 Completion）
         if (m.apiType) modelApiTypes[name] = m.apiType;
         // 多模态勾选每个模型都显式上送（默认勾选，取消勾选后保存 false）
         modelMultimodal[name] = m.multimodal;
@@ -770,7 +727,7 @@ export function useLLMConfigPanel({
     onClose();
   };
 
-  /** 放弃进行中的「自动获取 / 协议检测」状态（切换服务商、增删服务商时调用） */
+  /** 放弃进行中的「自动获取」状态（切换服务商、增删服务商时调用） */
   const resetFetchState = () => {
     setFetchingProviderId(null);
     pendingFetchProviderIdRef.current = null;
@@ -858,69 +815,40 @@ export function useLLMConfigPanel({
     return () => window.removeEventListener('message', handler);
   }, [onClose]);
 
-  // 监听自动获取模型的阶段一 / 阶段二结果
+  // 监听自动获取模型的回包
   useEffect(() => {
     const handler = (event: MessageEvent) => {
       const msg = event.data;
 
-      // 阶段一：模型列表已拉到，但存在未设置协议的模型 → 先请用户确认是否自动检测
-      if (msg.type === 'providerModelsFetched') {
-        const providerId = pendingFetchProviderIdRef.current;
-        if (!providerId) return;
-        const models = normalizeModelList(msg.models);
-        if (models.length === 0) {
-          setFetchingProviderId(null);
-          pendingFetchProviderIdRef.current = null;
-          setPendingDetection(null);
-          setFetchModelsError(t('llmConfig.fetchModelsFailed'));
-          return;
-        }
-        const known = sanitizeApiTypeMap(msg.modelApiTypes);
-        const needDetect = normalizeModelList(msg.needDetect).filter((m) => models.includes(m));
-        // 上下文候选只认本次列表里的模型（specs/060 FR-006）
-        const modelContexts = sanitizeModelContextMap(msg.modelContexts, models);
-        // 限值事实只认本次列表里的模型（specs/061 FR-001）
-        const modelLimits = sanitizeModelLimitFacts(msg.modelLimits, models);
-        // 先刷新模型列表并回填限值显式值（让用户立即看到可编辑的数值），再弹确认对话框。
-        // 未探测出协议的模型 apiType 保持为空，UI 暂按默认协议展示。
-        // 阶段一先按「勾选」写入探测值：确认框默认勾选 context 项，未勾选时由确认/跳过
-        // 分支以 `revert` 撤回。
-        setProviders((prev) => mergeFetchedModels(prev, providerId, models, known, modelLimits, 'apply'));
-        setFetchModelsError(null);
-        setModelError(null);
-        // 对话框总会弹出（specs/060 FR-005）：协议项与 context 项各自按可用性置灰
-        setPendingDetection({
-          models,
-          modelApiTypes: known,
-          needDetect,
-          modelContexts,
-          modelLimits,
-          detectApiType: needDetect.length > 0,
-          fetchContext: Object.keys(modelContexts).length > 0,
-        });
-        return;
-      }
-
-      // 阶段二：探测完成（或用户跳过后由扩展端直接返回）
-      if (msg.type !== 'providerModelsResult') return;
+      if (msg.type !== 'providerModelsFetched') return;
       const providerId = pendingFetchProviderIdRef.current;
       if (!providerId) return;
-      setFetchingProviderId(null);
-      pendingFetchProviderIdRef.current = null;
-      setPendingDetection(null);
       const models = normalizeModelList(msg.models);
-      if (models.length > 0) {
-        // 限值在阶段一已按勾选状态写过；阶段二只补协议，限值按 `keep` 重放——
-        // 用户在确认之后可能已经改过输入框，不能被回包冲掉。
-        const modelLimits = sanitizeModelLimitFacts(msg.modelLimits, models);
-        setProviders((prev) => mergeFetchedModels(
-          prev, providerId, models, sanitizeApiTypeMap(msg.modelApiTypes), modelLimits, 'keep',
-        ));
-        setFetchModelsError(null);
-        setModelError(null);
-      } else {
+      if (models.length === 0) {
+        setFetchingProviderId(null);
+        pendingFetchProviderIdRef.current = null;
+        setPendingDetection(null);
         setFetchModelsError(t('llmConfig.fetchModelsFailed'));
+        return;
       }
+      // 上下文候选只认本次列表里的模型（specs/060 FR-006）
+      const modelContexts = sanitizeModelContextMap(msg.modelContexts, models);
+      // 限值事实只认本次列表里的模型（specs/061 FR-001）
+      const modelLimits = sanitizeModelLimitFacts(msg.modelLimits, models);
+      // 先刷新模型列表并回填限值显式值（让用户立即看到可编辑的数值），再弹确认对话框。
+      // 新增模型协议取默认协议 Completion（不做自动探测）。
+      // 先按「勾选」写入探测值：确认框默认勾选 context 项，未勾选时由确认/跳过分支以
+      // `revert` 撤回。
+      setProviders((prev) => mergeFetchedModels(prev, providerId, models, modelLimits, 'apply'));
+      setFetchModelsError(null);
+      setModelError(null);
+      // 对话框总会弹出（specs/060 FR-005）：context 项按候选数置灰
+      setPendingDetection({
+        models,
+        modelContexts,
+        modelLimits,
+        fetchContext: Object.keys(modelContexts).length > 0,
+      });
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
@@ -1064,7 +992,7 @@ export function useLLMConfigPanel({
     handleRequestClose,
     handleSave,
     handleSetDefaultModel,
-    handleSkipDetectApiType,
+    handleSkipPendingActions,
     handleUseProvider,
     inputStyle,
     isDark,
@@ -1099,7 +1027,6 @@ export function useLLMConfigPanel({
     showDiscardConfirm,
     thinkingAnimation,
     thinkingEffort,
-    togglePendingDetectApiType,
     togglePendingFetchContext,
     webSearch,
   };

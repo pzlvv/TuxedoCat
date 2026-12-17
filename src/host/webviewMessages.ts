@@ -748,17 +748,13 @@ export type HostToWebviewMessage = {
   /** 全局默认启用的 MCP 列表（设置面板「默认配置」编辑用） */
   mcpServers?: McpServerInfo[];
 } | {
-  type: 'providerModelsResult';
-  /** 自动获取到的模型列表；为空表示获取失败 */
+  /** 自动获取模型的结果：拉取到的模型列表、上下文候选与限值事实。 */
+  type: 'providerModelsFetched';
+  /** 拉取到的模型列表；为空表示获取失败 */
   models?: string[];
-  /** 自动探测出的模型协议：模型名 -> apiType（Responses | OpenAI | Anthropic） */
-  modelApiTypes?: Record<string, string>;
   /**
    * 本次模型列表响应里取到的上下文窗口：模型名 -> token 数（specs/060）。
-   * 取不到的模型不出现在映射里；映射为空表示本次一个都没取到。
-   *
-   * 只用于确认框的置灰判据与宿主侧组装 `modelLimits` 的探测派生对，不再是保存载荷
-   * （specs/061 FR-004：探测值经弹层显式值落盘，保存链只有一条）。
+   * 取不到的模型不出现在映射里；空映射 = 本次未取到。
    */
   modelContexts?: Record<string, number>;
   /**
@@ -768,27 +764,6 @@ export type HostToWebviewMessage = {
    * `probed` 是本次探测派生对（没取到窗口时为 `null`）。面板据此把两个输入框填成
    * 实际值——解析发生在宿主侧，面板不做模型名匹配与限值推导。
    */
-  modelLimits?: Record<string, ModelLimitFacts>;
-  /** 错误信息（可选） */
-  error?: string;
-} | {
-  /**
-   * 阶段一结果：模型列表已拉取，但协议探测需要用户确认（可能消耗少量 token）。
-   * 面板据此弹出确认条，用户确认后再发 detectProviderModelApiTypes。
-   */
-  type: 'providerModelsFetched';
-  /** 拉取到的完整模型列表 */
-  models?: string[];
-  /** 本次列表里已有协议的模型：模型名 -> apiType */
-  modelApiTypes?: Record<string, string>;
-  /** 尚未设置协议、需要用户确认后探测的模型 */
-  needDetect?: string[];
-  /**
-   * 本次模型列表响应里取到的上下文窗口：模型名 -> token 数（specs/060）。
-   * 与阶段二的 `providerModelsResult` 携带同一份内容；空映射 = 本次未取到。
-   */
-  modelContexts?: Record<string, number>;
-  /** 每个模型的限值事实（specs/061 FR-001），与阶段二携带同一份内容 */
   modelLimits?: Record<string, ModelLimitFacts>;
 } | {
   type: 'conversationSpacesData';
@@ -1105,29 +1080,10 @@ export type WebviewToHostMessage = (
 } | {
   type: 'requestSessionRuntimeStates';
 } | {
-  /** 阶段一：只拉取模型列表；协议探测需用户确认后另发 detectProviderModelApiTypes */
+  /** 拉取模型列表，并在同一次响应里顺路取回上下文窗口与限值事实 */
   type: 'fetchProviderModels';
   baseURL: string;
   apiKey: string;
-  /** 面板已知的模型协议：已有值的不需要再探测 */
-  knownApiTypes?: Record<string, string>;
-} | {
-  /** 阶段二：对未设置协议的模型执行探测（可能消耗少量 token，用户已确认） */
-  type: 'detectProviderModelApiTypes';
-  baseURL: string;
-  apiKey: string;
-  models: string[];
-  knownApiTypes?: Record<string, string>;
-  /**
-   * 阶段一取回的上下文候选，原样带回 `providerModelsResult`（specs/060 FR-006）。
-   * 阶段二不重新拉模型列表，宿主也不在两次消息之间缓存候选。
-   */
-  modelContexts?: Record<string, number>;
-  /**
-   * 阶段一取回的限值事实，原样带回 `providerModelsResult`（specs/061 FR-001）。
-   * 与 `modelContexts` 同理：宿主不重算、不缓存，同一事实只留面板一份。
-   */
-  modelLimits?: Record<string, ModelLimitFacts>;
 } | {
   /** 保存 LLM 配置：宿主整段并入 settings.json（`applyLlmConfigSave` 逐字段校验） */
   type: 'saveLLMConfig';

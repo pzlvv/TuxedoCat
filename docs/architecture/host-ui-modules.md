@@ -26,7 +26,7 @@ last_reviewed: 2026-11-16
 
 | 协作类 | 文件 | 职责 |
 | --- | --- | --- |
-| `ProviderModelProbe` | `src/host/ui/providerModelProbe.ts` | 主界面模型菜单的数据源（只读 `settings.json`）、设置页「自动获取模型」两阶段（拉列表与上下文窗口 → 用户确认后探测协议）、限流退避重试 |
+| `ProviderModelProbe` | `src/host/ui/providerModelProbe.ts` | 主界面模型菜单的数据源（只读 `settings.json`）、设置页「自动获取模型」（拉列表并在同一次响应里取回上下文窗口与限值事实） |
 | `MountProxyDeploy` | `src/host/ui/mountProxyDeploy.ts` | Overlay 部署闸门（specs/051）：拦截 → 确认框 → 三条部署通道 → 重查能力 → 按原载荷续跑；续跑回受理回执（发消息，webview 消费载体后按提交快照上行）或继续打开对话经注入的回调回到 handler |
 
 **隔离规则**：子模块拿不到 `WebViewUI` 的事件处理方法（`onMessage` / `onQueryBegin` / …），
@@ -126,14 +126,14 @@ UI 侧提前弹框会造成双重确认。
 | `setActiveSessionId(sessionId)` | 宿主切换前台会话时同步「当前活跃会话」。多视图宿主（Electron）切到**已打开**的视图不会再走 `loadConversation` / `startNewConversation`，必须由宿主在活动视图变化时显式同步（`ChatViewManager.show` → `onActiveSessionChanged` → `WebViewUI.setActiveSessionId`）；否则 `trackedActiveSessionId` 停在旧视图，按会话解析的数据（project skills / MCP 启用列表）会取到别的标签页的工作目录 |
 | `dropTrackedSession(sessionId)` | 会话关闭 / 删除时清掉 `trackedActiveSessionId`（若指向该会话） |
 | `emitUiEvent(event)` | `requireEventBus().emitToCore(event)`——**改 core 状态的唯一出口** |
-| `buildMessageHandlers()` | 55 个消息类型 → 处理器（见下）；其中 `submitMessage` 是用户按下发送的唯一入口（`handleSubmitMessage`：三态裁决，不消费载体），`sendMessage` 是**已受理消息**的上行（宿主重投排队项、webview 收到受理回执后按提交快照上行——含部署成功后的受理 → `handleUserMessage`）；wire 类型不区分「新消息 / 排队消息」：是否登记排队项由宿主按 core 的会话运行时快照决定（第 4 节 `onQueuedMessage`） |
+| `buildMessageHandlers()` | 54 个消息类型 → 处理器（见下）；其中 `submitMessage` 是用户按下发送的唯一入口（`handleSubmitMessage`：三态裁决，不消费载体），`sendMessage` 是**已受理消息**的上行（宿主重投排队项、webview 收到受理回执后按提交快照上行——含部署成功后的受理 → `handleUserMessage`）；wire 类型不区分「新消息 / 排队消息」：是否登记排队项由宿主按 core 的会话运行时快照决定（第 4 节 `onQueuedMessage`） |
 
 **消息分发表**（`buildMessageHandlers`，按代码注释分区）：
 
 | 分区 | 内容 |
 | --- | --- |
 | 纯宿主操作 | `openFile` / `requestToolMeta` / `showVirtualDocument` / `openMermaidPreview` / `openSpinDesign` / `openUrl` / `debugLog` |
-| 无副作用查询 | `requestModels` / `fetchProviderModels` / `detectProviderModelApiTypes` / `requestLLMConfig` / `requestSettingsDefaults` / `requestSkills` / `requestWorkspaces` / `requestConversationSpaces` / `requestMcpServers` / `requestSessionRuntimeStates` / `requestStorageCapabilities` / `getConversations`。`requestSkills` / `requestSessionRuntimeStates` / `requestStorageCapabilities` 的回包按 `ctx.sender` 定向投递（`sender` 为 `null` 走默认路由）：多视图宿主下请求方不一定是活动视图，后台预热视图只能靠直发收到应答。`requestStorageCapabilities` 连**取数**也按来源定向：请求带 `ctx.sender` 所属视图的工作区（`getWorkspaceRefForView`），能力是逐 Core 的事实，落到活动连接会让预热视图拿到另一个 Core 的答案（[docs/core/conversation-work-view.md 第 1 节](../core/conversation-work-view.md#1-能力)） |
+| 无副作用查询 | `requestModels` / `fetchProviderModels` / `requestLLMConfig` / `requestSettingsDefaults` / `requestSkills` / `requestWorkspaces` / `requestConversationSpaces` / `requestMcpServers` / `requestSessionRuntimeStates` / `requestStorageCapabilities` / `getConversations`。`requestSkills` / `requestSessionRuntimeStates` / `requestStorageCapabilities` 的回包按 `ctx.sender` 定向投递（`sender` 为 `null` 走默认路由）：多视图宿主下请求方不一定是活动视图，后台预热视图只能靠直发收到应答。`requestStorageCapabilities` 连**取数**也按来源定向：请求带 `ctx.sender` 所属视图的工作区（`getWorkspaceRefForView`），能力是逐 Core 的事实，落到活动连接会让预热视图拿到另一个 Core 的答案（[docs/core/conversation-work-view.md 第 1 节](../core/conversation-work-view.md#1-能力)） |
 | 环境查询 | `requestTheme`（→ `host.onThemeChanged(ctx.sender)`）/ `requestContextLimit`（→ `pushContextLimit(ctx.sender, modelRefOf(msg.provider, msg.model))`：读该模型身份（provider + model）的上下文配置，经 `sendToWebviewView` / `sendToWebview` 回包 `contextLimitUpdated`；`ref` 为 `undefined` 时按 active provider 的默认模型算，视图加载初始化推送即走这条）；`pushContextLimit` 也是 `WebViewUI` 的对外方法，供宿主在视图加载时主动推同一份内容 |
 | 请求响应 / 显示 | `respondUserChoice` / `expandCompact` / `rollbackEdit`（→ `UiEvent`） |
 | Overlay 发布 | `requestWorkViewPublishState`（→ Core `workViewPublishStateRequested`，回 `setWorkViewPublishState`）/ `publishWorkViewBranch`（→ Core `workViewPublishRequested`，回 `setWorkViewPublishResult`）。两者按 `msg.sessionId` 回包（`postToWebview`），宿主不计算 git 事实；失败也回可渲染的 blocked / failed |
@@ -152,7 +152,7 @@ UI 侧提前弹框会造成双重确认。
 `hasActiveProviderSetting` / `readMcpServersForDefaults`），wire message 的组装与投递在 UI 层
 （[第 1 节](#1-userchoicemanager)）。三条触发路径共用同一份面板载荷（含 MCP 默认启用列表），差异只在守卫。
 
-**自动获取模型的两阶段**：`fetchProviderModels` 拉模型列表，并在**同一次响应体**里顺路取回
+**自动获取模型**：`fetchProviderModels` 拉模型列表，并在**同一次响应体**里顺路取回
 上下文窗口——不新增请求、不另探端点，取不到的模型不出现在回包的 `modelContexts` 里
 （`fetchModelsFromProvider`：字段优先级 `meta.n_ctx` → `context_length` → `max_model_len` →
 `max_context_length`，`meta.n_ctx_train` 是训练上下文，不参与）。回包同时带每个模型的
@@ -160,11 +160,10 @@ UI 侧提前弹框会造成双重确认。
 （已有显式值 > 注册表 > 兜底，由 `resolveModelLimitFacts` 在宿主侧算），`probed` 是本次探测
 派生对（没取到窗口时为 `null`）。面板把这对值直接写进弹层的两个输入框，因此自动获取后限值
 立刻可见可编辑；解析与推导不落在 webview（[docs/hosts/webview-facts.md 第 7 节](../hosts/webview-facts.md#7-不允许的做法)）。
-面板拿到阶段一结果后弹确认对话框（协议探测 / context 尝试两个勾选项），协议探测只对
-`apiType` 为空的模型，context 尝试决定探测派生对是否生效（取消勾选时草稿里的探测值被解析值
-撤回）。阶段二的 `detectProviderModelApiTypes` 不重新拉模型列表：面板把阶段一的
-`modelContexts` 与 `modelLimits` 随请求回传，宿主原样带回 `providerModelsResult`（宿主不在
-两次消息之间缓存、也不重算，同一事实只留面板一份）。
+面板拿到回包后弹确认对话框（「尝试获取 context 大小」一个勾选项，按候选数置灰），勾选决定
+探测派生对是否生效（取消勾选或跳过时草稿里的探测值被解析值撤回）。协议不做自动探测：新增
+模型与没有显式协议的模型默认 Completion（`OpenAI`，Chat Completions），模型行的协议下拉仍
+可手动改选。
 
 **留在模块内的两处例外**：
 - `handleExpandCompact`：只读归档文件，按 `generationStarts` 分段转换成显示消息后随

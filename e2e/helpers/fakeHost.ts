@@ -140,19 +140,16 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     // 「受理回执到达」挪到挂载后 500ms 启动定时器之后，确定性复现「提交在途跨越定时器」
     submitAcceptHold: false,
     // ── 自动获取模型（specs/060）──
-    // 阶段一回包的模型列表与已知协议（用例可改写；缺省两个模型、都未设协议）
+    // 回包的模型列表（用例可改写；缺省两个模型，协议按默认 Completion 展示）
     fetchModelResults: ['probe-model', 'probe-model-pro'],
-    fetchModelApiTypes: {},
-    // 阶段一回包的上下文候选：模型名 -> token 数（空对象 = 服务商未返回，context 勾选项置灰）
+    // 回包的上下文候选：模型名 -> token 数（空对象 = 服务商未返回，context 勾选项置灰）
     fetchModelContexts: {},
-    // 阶段一回包的限值事实（specs/061）：模型名 -> { context, output, probed }。
+    // 回包的限值事实（specs/061）：模型名 -> { context, output, probed }。
     // 真实宿主在回包里给出解析值，这里由用例按需改写；缺省按「已保存值 > 注册表兜底
     // + 探测派生对」生成（已保存值在 requestLLMConfig 回包时写入 settingsModelConfigs）。
     fetchModelLimits: {},
     /** 面板载荷里的 modelConfigs（= 磁盘上的已保存值），供 buildModelLimits 解析 */
     settingsModelConfigs: {},
-    // 阶段二探测出的协议（与 fetchModelApiTypes 合并后回包）
-    fetchDetectedApiTypes: {},
   };
   // 注入期预置：挂载时只问一次的请求（能力查询）必须在启动前就位
   state.mountProxyCapabilities = ${JSON.stringify(init.storageCapabilities ?? null)};
@@ -550,28 +547,15 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         });
         break;
       case 'fetchProviderModels':
-        // 「自动获取」阶段一（specs/060 / specs/061）：模型列表 + 上下文候选 + 限值事实
+        // 「自动获取」（specs/060 / specs/061）：模型列表 + 上下文候选 + 限值事实
         // 同一份回包。候选来自 state.fetchModelContexts（空对象 = 服务商没返回窗口）；
         // 限值事实按真实宿主的解析口径组装：state.fetchModelLimits 里给了就用它
-        // （用例按需改写），否则用「注册表兜底 + 探测派生对」。
+        // （用例按需改写），否则用「注册表兜底 + 探测派生对」。协议不做自动探测。
         send({
           type: 'providerModelsFetched',
           models: state.fetchModelResults,
-          modelApiTypes: state.fetchModelApiTypes,
-          needDetect: state.fetchModelResults.filter((m) => !state.fetchModelApiTypes[m]),
           modelContexts: state.fetchModelContexts,
           modelLimits: buildModelLimits(state.fetchModelResults),
-        });
-        break;
-      case 'detectProviderModelApiTypes':
-        // 阶段二：把请求里的候选与限值事实原样带回（真实宿主同口径，specs/060 FR-006 /
-        // specs/061 FR-001）
-        send({
-          type: 'providerModelsResult',
-          models: msg.models,
-          modelApiTypes: { ...state.fetchModelApiTypes, ...(state.fetchDetectedApiTypes || {}) },
-          modelContexts: msg.modelContexts || {},
-          modelLimits: msg.modelLimits || {},
         });
         break;
       case 'requestSettingsDefaults':
@@ -1030,25 +1014,21 @@ export class FakeHostDriver {
   }
 
   /**
-   * 设定「自动获取模型」阶段一的回包内容（specs/060）：
-   * 模型列表、已知协议与上下文候选。`contexts` 为空 = 服务商未返回窗口，
+   * 设定「自动获取模型」回包内容（specs/060）：
+   * 模型列表与上下文候选。`contexts` 为空 = 服务商未返回窗口，
    * 面板据此把「尝试获取 context 大小」置灰。
    */
   async setFetchModelResults(args: {
     models: string[];
-    apiTypes?: Record<string, string>;
     contexts?: Record<string, number>;
-    detectedApiTypes?: Record<string, string>;
     /** 限值事实覆盖（specs/061）：给了就原样回包，缺省按「注册表兜底 + 探测派生对」生成 */
     limits?: Record<string, { context: number; output: number; probed: { context: number; output: number } | null }>;
   }): Promise<void> {
     await this.page.evaluate((a) => {
       const host = (window as any).__fakeHost;
       host.state.fetchModelResults = a.models;
-      host.state.fetchModelApiTypes = a.apiTypes || {};
       host.state.fetchModelContexts = a.contexts || {};
       host.state.fetchModelLimits = a.limits || {};
-      host.state.fetchDetectedApiTypes = a.detectedApiTypes || {};
     }, args);
   }
 

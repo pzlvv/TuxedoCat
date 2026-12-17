@@ -254,13 +254,6 @@ export function handleConfigSettingsDefaults(
           }
 }
 
-export function handleConfigProviderModelsResult(
-  _msg: Extract<HostToWebviewWire, { type: 'providerModelsResult' }>,
-  _ctx: HandlerContext,
-): void {
-          // 由 LLMConfigPanel 内部监听处理，这里只需要避免 Unknown message 日志
-}
-
 export function handleConfigSetNewConversationDefaults(
   msg: Extract<HostToWebviewWire, { type: 'setNewConversationDefaults' }>,
   ctx: HandlerContext,

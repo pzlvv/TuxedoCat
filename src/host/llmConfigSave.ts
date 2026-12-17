@@ -114,8 +114,8 @@ export function applyLlmConfigSave(cfg: Record<string, any>, payload: LlmConfigS
               .map((m) => m.trim()),
           ))
         : [];
-      // 面板传来的「模型 -> 协议」映射（手动选择或自动探测结果）；
-      // 未出现在映射中的模型保持原状（不写入 apiType），以便下次自动获取时继续探测
+      // 面板传来的「模型 -> 协议」映射（用户手动选择；新建模型预置 Completion）；
+      // 未出现在映射中的模型保持原状（不写入 apiType，快照解析取默认协议 Completion）
       const apiTypeOverrides: Record<string, 'Responses' | 'OpenAI' | 'Anthropic'> = {};
       if (raw?.modelApiTypes && typeof raw.modelApiTypes === 'object' && !Array.isArray(raw.modelApiTypes)) {
         for (const [model, apiType] of Object.entries(raw.modelApiTypes as Record<string, unknown>)) {
@@ -155,7 +155,7 @@ export function applyLlmConfigSave(cfg: Record<string, any>, payload: LlmConfigS
         }
       }
       // modelConfigs：保留已有 context/output/apiType/multimodal，缺失的 context/output
-      // 从内置注册表匹配补齐；apiType 来自面板（手动选择或自动探测结果），
+      // 从内置注册表匹配补齐；apiType 来自面板的手动选择（新增模型预置 Completion），
       // multimodal 来自面板 checkbox，context/output 来自面板的显式值
       const oldProvider = findStoredProvider(cfg.llm.providers, key, providerBaseURL);
       const oldModelConfigs: Record<string, ModelTokenLimits> = oldProvider?.modelConfigs

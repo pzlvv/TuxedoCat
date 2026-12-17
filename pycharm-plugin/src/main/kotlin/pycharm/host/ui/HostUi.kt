@@ -463,7 +463,6 @@ class HostUi(
                 }
                 "saveLLMConfig" -> pycharm.host.llm.LlmConfigSave.handleSave(settingsStore, message, log) { sendToWebview(it) }
                 "fetchProviderModels" -> pycharm.host.llm.ProviderProbe.fetch(message) { sendToWebview(it) }
-                "detectProviderModelApiTypes" -> pycharm.host.llm.ProviderProbe.detect(message) { sendToWebview(it) }
                 "requestSmartNaming" -> busRequestToWebview(
                     buildJsonObject { put("type", "smartNamingRequested"); put("sessionId", str(message, "sessionId")) },
                 ) { buildJsonObject { put("type", "smartNamingResult"); put("sessionId", str(message, "sessionId")) } }

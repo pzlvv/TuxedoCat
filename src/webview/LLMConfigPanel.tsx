@@ -131,7 +131,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
     handleRequestClose,
     handleSave,
     handleSetDefaultModel,
-    handleSkipDetectApiType,
+    handleSkipPendingActions,
     handleUseProvider,
     inputStyle,
     isDark,
@@ -166,7 +166,6 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
     showDiscardConfirm,
     thinkingAnimation,
     thinkingEffort,
-    togglePendingDetectApiType,
     togglePendingFetchContext,
     webSearch,
   } = useLLMConfigPanel(props);
@@ -999,7 +998,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
       </div>
       {/* /限宽内容列 */}
 
-      {/* 自动获取后的确认对话框（specs/060 FR-005）：协议探测与 context 尝试两个勾选项 */}
+      {/* 自动获取后的确认对话框（specs/060 FR-005）：context 尝试勾选项 */}
       {pendingDetection && (
         <div
           style={{
@@ -1011,8 +1010,8 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
             justifyContent: 'center',
             backgroundColor: 'rgba(0, 0, 0, 0.45)',
           }}
-          // 点击遮罩等同于「跳过」：两个动作都不做
-          onClick={handleSkipDetectApiType}
+          // 点击遮罩等同于「跳过」：不应用探测派生对
+          onClick={handleSkipPendingActions}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1033,36 +1032,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
               {t('llmConfig.fetchModelsDoneHint', { count: pendingDetection.models.length })}
             </div>
 
-            {/* 勾选项一：协议探测（只对未设置协议的模型） */}
-            <label
-              className="ui-fs-12 mb-2 leading-snug"
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '6px',
-                color: pendingDetection.needDetect.length > 0 ? colors.textPrimary : colors.textSystem,
-                opacity: pendingDetection.needDetect.length > 0 ? 1 : 0.6,
-                cursor: pendingDetection.needDetect.length > 0 ? 'pointer' : 'not-allowed',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={pendingDetection.detectApiType}
-                onChange={togglePendingDetectApiType}
-                disabled={pendingDetection.needDetect.length === 0}
-                style={{ marginTop: '2px' }}
-              />
-              <span>
-                {t('llmConfig.detectApiTypeOption')}
-                <span style={{ display: 'block', color: colors.textSystem }}>
-                  {pendingDetection.needDetect.length > 0
-                    ? t('llmConfig.detectApiTypeOptionDetail', { count: pendingDetection.needDetect.length })
-                    : t('llmConfig.detectApiTypeOptionNone')}
-                </span>
-              </span>
-            </label>
-
-            {/* 勾选项二：context 大小（对本次列表里的全部模型） */}
+            {/* 勾选项：context 大小（对本次列表里的全部模型） */}
             <label
               className="ui-fs-12 mb-3 leading-snug"
               style={{
@@ -1091,13 +1061,10 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
               </span>
             </label>
 
-            <div className="ui-fs-12 mb-4 leading-snug" style={{ color: colors.textSystem }}>
-              {t('llmConfig.detectApiTypeWarning')}
-            </div>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={handleSkipDetectApiType}
+                onClick={handleSkipPendingActions}
                 className="px-3 py-1.5 rounded ui-fs-12 transition-colors"
                 style={{
                   backgroundColor: 'transparent',
@@ -1105,7 +1072,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
                   border: `1px solid ${colors.border}`,
                 }}
               >
-                {t('llmConfig.detectApiTypeSkipBtn')}
+                {t('llmConfig.fetchModelsDoneSkipBtn')}
               </button>
               <button
                 type="button"
@@ -1115,7 +1082,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
                   backgroundColor: colors.harness,
                 }}
               >
-                {t('llmConfig.detectApiTypeConfirmBtn')}
+                {t('llmConfig.fetchModelsDoneConfirmBtn')}
               </button>
             </div>
           </div>
