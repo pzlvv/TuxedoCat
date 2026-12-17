@@ -734,7 +734,6 @@ const PUBLISH_REASON_TEXT: Record<string, string> = {
   'not-a-git-workspace': '当前工作区不是 git 仓库，无法发布。',
   'unsupported-git-layout': '当前仓库布局不支持发布。',
   'shallow-repository': '当前仓库是 shallow 仓库，无法发布。',
-  submodule: '当前仓库包含子模块，无法发布。',
   'detached-head': '真实仓库或 Overlay 视图处于 detached HEAD，无法发布。',
   'branch-mismatch': '真实仓库分支与 Overlay 视图分支不同名，请先切回同名分支。',
   'no-commits': 'Overlay 视图还没有提交，无法发布。',

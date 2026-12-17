@@ -406,7 +406,8 @@ last_reviewed: 2026-12-12
    仍留在原地。
 5. 同名再次发布返回 `branch-exists`；下一次发布需要新的分支名。发布不记录「上次发布的分支」，
    分支直接在真实仓库里用 git 查看。
-6. 非 git、`.git` 文件（worktree / submodule）、bare、shallow、子模块、owner 组忙、视图不可用时
-   返回对应 blocked reason，不创建分支；使用 Git LFS 不阻塞，发布时补齐真实仓库缺失的 LFS
-   对象。对象传输 / ref 创建失败时目标 ref 不存在，错误在弹框内可见。远端 Core 的分支建在
+6. 非 git、`.git` 文件（worktree / submodule）、bare、shallow、owner 组忙、视图不可用时
+   返回对应 blocked reason，不创建分支；使用 Git LFS 或工作区包含子模块不阻塞：发布时补齐真实
+   仓库缺失的 LFS 对象，子模块只随超级项目提交携带 gitlink，子模块仓库与其对象、refs、工作树
+   不参与发布。对象传输 / ref 创建失败时目标 ref 不存在，错误在弹框内可见。远端 Core 的分支建在
    Core 所在机器。

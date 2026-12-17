@@ -6,7 +6,7 @@
 //! - base / 视图当前分支同名才 ready，tip 不同（前进 / 分歧）仍 ready；
 //! - 目标必须全新、原子 create、同名再次发布报 branch-exists；
 //! - 发布只新增 ref + 对象，真实仓库工作树 / HEAD 与视图 HEAD 都不动；
-//! - `.git` 文件（worktree）、LFS、submodule、non-git 的 blocked 判据。
+//! - `.git` 文件（worktree）、LFS、子模块、non-git 的形态判据与子模块发布的 gitlink 携带。
 
 use super::*;
 use crate::work_view::PublishFacts;
@@ -460,7 +460,7 @@ fn atomic_create_ref_rejects_existing_ref_without_moving_it() {
 }
 
 #[test]
-fn repo_shape_classifies_non_git_worktree_and_submodule_and_allows_lfs() {
+fn repo_shape_classifies_non_git_worktree_and_allows_lfs_and_submodules() {
     let non_git = TempDir::new("non-git");
     assert_eq!(
         DiskGit::new(non_git.path()).repo_shape().unwrap(),
@@ -513,10 +513,7 @@ fn repo_shape_classifies_non_git_worktree_and_submodule_and_allows_lfs() {
     .unwrap();
     git_ok(&sub, &["add", ".gitmodules"]);
     git_ok(&sub, &["commit", "-q", "-m", "submodule"]);
-    assert_eq!(
-        DiskGit::new(&sub).repo_shape().unwrap(),
-        RepoShape::Submodule
-    );
+    assert_eq!(DiskGit::new(&sub).repo_shape().unwrap(), RepoShape::Ready);
 }
 
 #[test]
@@ -573,6 +570,74 @@ fn publish_copies_missing_lfs_objects_and_keeps_worktree_unchanged() {
         status_porcelain(&base).trim().is_empty(),
         "{:?}",
         status_porcelain(&base)
+    );
+}
+
+#[test]
+fn publish_with_submodule_carries_gitlink_and_leaves_both_worktrees_untouched() {
+    let temp = TempDir::new("submodule-publish");
+    let sub = temp.path().join("sub");
+    init_repo(&sub);
+    let old_sub = commit_file(&sub, "s.txt", "sub-1\n", "S1");
+    let new_sub = commit_file(&sub, "s.txt", "sub-2\n", "S2");
+
+    let base = temp.path().join("base");
+    init_repo(&base);
+    commit_file(&base, "a.txt", "base\n", "A");
+    fs::write(
+        base.join(".gitmodules"),
+        "[submodule \"lib\"]\n\tpath = lib\n\turl = ./sub\n",
+    )
+    .unwrap();
+    git_ok(&base, &["add", ".gitmodules"]);
+    let old_gitlink = format!("160000,{old_sub},lib");
+    git_ok(
+        &base,
+        &["update-index", "--add", "--cacheinfo", &old_gitlink],
+    );
+    git_ok(&base, &["commit", "-q", "-m", "add submodule"]);
+
+    let view = temp.path().join("view");
+    clone_repo(&base, &view);
+    // 视图里把子模块指针前移到子模块的新提交，再提交超级项目。
+    let new_gitlink = format!("160000,{new_sub},lib");
+    git_ok(
+        &view,
+        &["update-index", "--add", "--cacheinfo", &new_gitlink],
+    );
+    git_ok(&view, &["commit", "-q", "-m", "bump submodule"]);
+    let view_commit = head_commit(&view);
+    let base_head = head_commit(&base);
+    let base_status = status_porcelain(&base);
+    let view_status = status_porcelain(&view);
+
+    let disk = DiskGit::new(&base);
+    let state = state(&DiskViewGit::new(&view), &disk, "session-submodule");
+    assert_eq!(state.kind, "ready", "{state:?}");
+
+    let outcome = publish(
+        &DiskViewGit::new(&view),
+        &disk,
+        "session-submodule",
+        "overlay/submodule",
+        &temp.path().join("submodule.bundle"),
+    );
+    assert!(outcome.ok, "{outcome:?}");
+    assert_eq!(
+        branch_tip(&base, "overlay/submodule"),
+        Some(view_commit.clone())
+    );
+    assert_eq!(head_commit(&base), base_head);
+    assert_eq!(head_commit(&view), view_commit);
+    assert_eq!(status_porcelain(&base), base_status);
+    assert_eq!(status_porcelain(&view), view_status);
+
+    // 目标分支里的 gitlink 原样指向视图里的子模块提交；子模块仓库本身不参与发布。
+    let (code, tree, stderr) = git(&base, &["ls-tree", "overlay/submodule", "lib"]);
+    assert_eq!(code, 0, "git ls-tree 失败：{stderr}");
+    assert!(
+        tree.starts_with("160000 commit ") && tree.contains(&new_sub),
+        "{tree}"
     );
 }
 

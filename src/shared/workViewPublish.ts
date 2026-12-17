@@ -12,7 +12,6 @@ export type WorkViewPublishReason =
   | 'not-a-git-workspace'
   | 'unsupported-git-layout'
   | 'shallow-repository'
-  | 'submodule'
   | 'detached-head'
   | 'branch-mismatch'
   | 'no-commits'

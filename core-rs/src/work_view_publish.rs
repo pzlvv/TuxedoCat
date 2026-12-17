@@ -28,13 +28,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// 真实仓库的形态判据（specs/065 FR-007）。
+///
+/// 工作区包含子模块属于 `Ready`：bundle 只打包超级项目对象，树里的 gitlink 随提交进入
+/// 目标分支，子模块仓库本身不参与发布（`docs/core/overlay-publish.md` 第 6 节）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepoShape {
     Ready,
     NotGit,
     UnsupportedLayout,
     Shallow,
-    Submodule,
 }
 
 /// 发布状态：`kind` 为 `ready` / `blocked`，其余字段全必选，「没有」用 `null`。
@@ -276,9 +278,6 @@ impl DiskGit {
         if code == 0 && stdout.trim() == "true" {
             return Ok(RepoShape::Shallow);
         }
-        if root.join(".gitmodules").exists() {
-            return Ok(RepoShape::Submodule);
-        }
         Ok(RepoShape::Ready)
     }
 
@@ -515,7 +514,6 @@ fn shape_blocked(shape: RepoShape) -> Option<PublishState> {
             "工作区的 .git 不是普通目录（worktree / submodule / bare），暂不支持发布",
         ),
         RepoShape::Shallow => ("shallow-repository", "浅克隆仓库暂不支持发布"),
-        RepoShape::Submodule => ("submodule", "工作区包含子模块，暂不支持发布"),
     };
     Some(PublishState::blocked(reason, message))
 }

@@ -21,7 +21,7 @@ base 前进、落后、分叉——不由 publish 判断，也不自动 rebase /
 | 视图 refs / index / 工作树 | 不变 | 不变 |
 | 真实仓库当前分支 / index / 工作树 | 不变 | 不变 |
 | 真实仓库 refs | 目标分支不存在 | 只多一个 `refs/heads/<name>` |
-| 真实仓库对象 | 不含视图新增提交 | 含视图提交（bundle 解包）与缺失的 LFS 对象 |
+| 真实仓库对象 | 不含视图新增提交 | 含视图提交（bundle 解包）与缺失的 LFS 对象；子模块仓库的对象不随发布同步 |
 
 publish 与 git commit 是两个动作：需要发布的内容先在视图里 `git commit`；publish 没有提交信息
 输入，也不跑 hooks / 签名。目标分支不会被 checkout，也不会推送远端。
@@ -69,6 +69,9 @@ HEAD，未提交改动（含 ignored）留在原地」。发布不写视图的 H
 4. `git update-ref --stdin` 的 `create refs/heads/<name> <view-head>` 原子创建目标分支。
 5. 校验目标 ref 指向视图 HEAD，清理 bundle。
 
+bundle 只打包超级项目的提交、树与 blob；树里的 gitlink（mode `160000` 的子模块指针）随提交
+原样进入目标分支。子模块是独立仓库，它的对象、refs 与工作树不参与发布。
+
 对象传输与 ref 创建分离：传输失败发生在 ref 创建之前，目标 ref 不存在（对象可能残留，无害）；
 原子创建失败时目标 ref 不存在或保持原值。bundle 写在视图外的 `git-scratch`，不进 upper。
 
@@ -105,10 +108,10 @@ Electron 原生侧栏的弹框经 `sidebar:work-view-publish` IPC 直接转成 C
 | 情形 | 预期 |
 | --- | --- |
 | 非 git 工作区 | blocked `not-a-git-workspace`；无发布出口 |
-| `.git` 是文件（worktree / submodule）/ bare | blocked `unsupported-git-layout` |
-| 使用 Git LFS | 允许；bundle 解包后补齐真实仓库缺失的 LFS 对象 |
+| 工作区本身是 worktree / 子模块（`.git` 是文件）或 bare | blocked `unsupported-git-layout` |
+| 超级项目使用 Git LFS | 允许；bundle 解包后补齐真实仓库缺失的 LFS 对象（子模块的 LFS 对象不在同步范围） |
 | shallow 仓库 | blocked `shallow-repository` |
-| 工作区包含子模块 | blocked `submodule` |
+| 工作区包含子模块（`.gitmodules` / gitlink） | 允许；只同步超级项目分支，子模块仓库与其对象不参与 |
 | base / 视图 HEAD detached | blocked `detached-head` |
 | base 与视图当前分支不同名 | blocked `branch-mismatch` |
 | 视图 HEAD 没有提交 | blocked `no-commits` |
