@@ -437,11 +437,12 @@ export class ElectronUIHost implements UIHost {
       return;
     }
     // 远程工作区的文件链接（Read 工具卡片等）：路径是远端机上的 POSIX 绝对路径，
-    // 本地盘读不到（ENOENT → 空编辑器）——先按打开集合里的远程工作区做前缀匹配，
-    // 命中就走 SFTP 读出内容，进与本地同一套内置窗口；未命中（工作区外路径）按
-    // 来源视图所属工作区解析（specs/defects/remote-open-file-outside-workspace.md）。
-    // 无来源视图不做活动工作区兜底：机器归属无法判定，侧栏 openLocalFile 等
-    // 本地调用点不能被误判成远程
+    // 本地盘读不到（ENOENT → 空编辑器）——机器归属由来源视图所属工作区决定
+    // （specs/defects/remote-open-file-outside-workspace.md、
+    // specs/defects/multi-ssh-read-link-resolves-wrong-workspace-host.md）：同机的
+    // 已打开工作区按前缀匹配挑工作区根（活动项优先），工作区外路径用来源工作区
+    // 自身 root，再经 SFTP 读出内容进与本地同一套内置窗口。无来源视图不做活动工作区
+    // 兜底：机器归属无法判定，侧栏 openLocalFile 等本地调用点不能被误判成远程
     const viewRef = view ? this.getWorkspaceRefForView(view) : undefined;
     const remote = resolveRemoteFileWorkspace(filePath, this.openRemoteRefsByActivity(), viewRef);
     if (remote) {
