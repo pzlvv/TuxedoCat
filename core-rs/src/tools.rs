@@ -437,6 +437,23 @@ impl WorkViewState {
         }
     }
 
+    /// 读侧路径（`docs/core/conversation-work-view.md` 第 5 节）。
+    ///
+    /// 视图只把工作区那一个路径 bind 成叠加结果，工作区外的路径在代理的命名空间里仍是
+    /// 真实磁盘，因此读**不**按工作区校验：恒等放行，读到的是真实磁盘内容而不是报错。
+    ///
+    /// 写侧仍走 `io_path`：越界写入会落到真实磁盘、逃出叠加层，必须在路径解析处拦住。
+    /// `ViewUnavailable` 下读同样报错——那不是范围问题，而是「这个会话看到的内容」没有
+    /// 可信来源（`docs/architecture/principles.md` 铁律 4.1）。
+    pub fn read_path(&self, real: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        match self {
+            WorkViewState::Workspace | WorkViewState::View(_) => Ok(real.to_path_buf()),
+            WorkViewState::ViewUnavailable(reason) => Err(format!(
+                "该对话的 Overlay 视图不可用：{reason}；请先修好挂载代理"
+            )),
+        }
+    }
+
     /// 该对话的代理（隔离会话且有视图时）；其余情形 `None`。
     pub fn proxy(&self) -> Option<&std::sync::Arc<crate::mount_proxy::SessionProxy>> {
         match self {
@@ -456,7 +473,8 @@ impl WorkViewState {
         &self,
         real: &std::path::Path,
     ) -> Result<crate::mount_proxy::PathFacts, String> {
-        let io_path = self.io_path(real)?;
+        // 只读事实：读侧不按工作区校验（`read_path`）
+        let io_path = self.read_path(real)?;
         match self.proxy() {
             Some(proxy) => proxy.stat(&io_path),
             None => match std::fs::symlink_metadata(&io_path) {
@@ -483,7 +501,7 @@ impl WorkViewState {
 
     /// 读一个文件：隔离会话经代理，其余走 `std::fs`。
     pub fn read_bytes(&self, real: &std::path::Path) -> Result<Vec<u8>, String> {
-        let io_path = self.io_path(real)?;
+        let io_path = self.read_path(real)?;
         match self.proxy() {
             Some(proxy) => proxy.read_file(&io_path, None),
             None => std::fs::read(&io_path).map_err(|error| error.to_string()),
@@ -492,16 +510,21 @@ impl WorkViewState {
 }
 
 impl ToolContext {
-    /// 把工具要访问的真实路径换成实际读写路径（specs/051：视图已 bind 到真实路径，
+    /// 把工具要访问的真实路径换成**写入**路径（specs/051：视图已 bind 到真实路径，
     /// 因此这里是恒等；它仍校验路径落在工作区内）。
     ///
-    /// 所有工具都用它解析「该读哪个文件」，因此视图对工具是透明的：路径字符串对用户
-    /// 仍是真实工作区路径。
+    /// 写工具与 `Transfer` 的范围校验用它；读侧用 `read_path`（工作区外退到真实磁盘）。
     ///
     /// 越界 / 视图不可用都返回错误而不是退回真实路径：静默降级会让隔离对话的工具绕过
     /// 视图直接写磁盘，而调用方毫不知情（`docs/architecture/principles.md` 铁律 4.1）。
     pub fn io_path(&self, real: &std::path::Path) -> Result<std::path::PathBuf, String> {
         self.work_view.io_path(real)
+    }
+
+    /// 把要读的真实路径换成实际读取路径：工作区外恒等放行
+    /// （`docs/core/conversation-work-view.md` 第 5 节）。
+    pub fn read_path(&self, real: &std::path::Path) -> Result<std::path::PathBuf, String> {
+        self.work_view.read_path(real)
     }
 
     /// 该对话的代理（隔离会话且有视图时）；其余情形 `None`。
@@ -523,7 +546,7 @@ impl ToolContext {
         path: &std::path::Path,
         max_bytes: u64,
     ) -> Result<Vec<u8>, String> {
-        let io_path = self.io_path(path)?;
+        let io_path = self.read_path(path)?;
         match self.proxy() {
             Some(proxy) => proxy.read_file(&io_path, Some(max_bytes)),
             None => {

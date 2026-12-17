@@ -768,8 +768,9 @@ pub(crate) fn run_read(input: &Value, ctx: &ToolContext) -> ToolOutcome {
     };
     // 真实路径（对用户可见、用于输出与 diff）与 IO 路径（隔离视图里是视图内路径）
     let path = expand_path(&ctx.cwd, &file_path);
-    // 路径解析只为校验它落在工作区内；真正的 IO 走下面的 `ctx.*` 原语
-    if let Err(reason) = ctx.io_path(&path) {
+    // 读侧解析只挡「视图不可用」：工作区外的路径回退到真实磁盘内容，不作范围校验
+    // （`docs/core/conversation-work-view.md` 第 5 节）；真正的 IO 走下面的 `ctx.*` 原语
+    if let Err(reason) = ctx.read_path(&path) {
         return ToolOutcome::Error(format!("Read: {reason}"));
     }
 

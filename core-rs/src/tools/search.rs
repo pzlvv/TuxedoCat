@@ -269,13 +269,14 @@ pub(crate) fn run_grep(input: &Value, ctx: &ToolContext) -> ToolOutcome {
     let search_path = match input_str(input, "path") {
         Some(path) => {
             let real = expand_path(&ctx.cwd, &path);
-            match ctx.io_path(&real) {
+            // 搜索是只读：工作区外的目录按真实磁盘走（`read_path`）
+            match ctx.read_path(&real) {
                 Ok(path) => path.to_string_lossy().to_string(),
                 Err(reason) => return ToolOutcome::Error(format!("Grep: {reason}")),
             }
         }
-        // 缺省在当前工作区搜索：`cwd` 也要经视图映射，否则隔离对话搜的是磁盘
-        None => match ctx.io_path(std::path::Path::new(&ctx.cwd)) {
+        // 缺省在当前工作区搜索：`cwd` 也要经视图解析，否则隔离对话搜的是磁盘
+        None => match ctx.read_path(std::path::Path::new(&ctx.cwd)) {
             Ok(path) => path.to_string_lossy().to_string(),
             Err(reason) => return ToolOutcome::Error(format!("Grep: {reason}")),
         },
@@ -482,17 +483,17 @@ pub(crate) fn run_glob(input: &Value, ctx: &ToolContext) -> ToolOutcome {
     let Some(pattern) = input_str(input, "pattern").filter(|value| !value.is_empty()) else {
         return ToolOutcome::Error("pattern is required and must be a string".to_string());
     };
-    // 搜索目录经视图映射：隔离对话的基线来自磁盘、改动在上层，只看磁盘会漏掉
+    // 搜索目录经视图解析：隔离对话的基线来自磁盘、改动在上层，只看磁盘会漏掉
     // 本对话刚写出的文件（`docs/architecture/principles.md` 铁律 4.4）。
     let mut search_dir = match input_str(input, "path") {
         Some(path) => {
             let real = expand_path(&ctx.cwd, &path);
-            match ctx.io_path(&real) {
+            match ctx.read_path(&real) {
                 Ok(path) => path.to_string_lossy().to_string(),
                 Err(reason) => return ToolOutcome::Error(format!("Glob: {reason}")),
             }
         }
-        None => match ctx.io_path(std::path::Path::new(&ctx.cwd)) {
+        None => match ctx.read_path(std::path::Path::new(&ctx.cwd)) {
             Ok(path) => path.to_string_lossy().to_string(),
             Err(reason) => return ToolOutcome::Error(format!("Glob: {reason}")),
         },
