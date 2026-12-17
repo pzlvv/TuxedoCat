@@ -169,3 +169,5 @@ last_reviewed: 2026-11-29
 4. 本会话从未读过的已存在文件被 Edit 时返回错误并要求先 Read；Write 新建文件照常成功。
 5. 只读了文件片段（`offset` / `limit`）也算读过：文件未变时窗口内编辑成功，变动落在窗口
    之外同样按第 1 条拒绝。
+6. 被拒的 Edit 不弹权限确认框、卡片不出现 diff 预览（守卫在权限层前置拒绝，见
+   [docs/core/tool-read-guard.md 第 3 节](../../core/tool-read-guard.md#3-拒绝时机与错误文案)）。

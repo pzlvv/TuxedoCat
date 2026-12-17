@@ -544,7 +544,8 @@ fn allowed_tool_still_emits_the_permission_request() {
 fn edit_permission_request_carries_the_diff_preview() {
     let sandbox = Sandbox::new("engine-edit-permission-preview");
     std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
-    // 权限阶段只看 Edit 的 diff 预览；执行阶段的读后失效守卫（specs/038）要求先读过
+    // 权限层前置的读后失效守卫（docs/core/tool-read-guard.md 第 3 节）要求先读过，
+    // 登记读取后才进入 diff 预览路径
     sandbox.seed_read("s1", "a.txt");
     let llm = FakeLlm::start(|index, _| {
         if index == 0 {
@@ -596,13 +597,77 @@ fn edit_permission_request_carries_the_diff_preview() {
     );
 }
 
+/// 未读过的既有文件被 Edit：读后失效守卫在权限层前置拒绝
+/// （docs/core/tool-read-guard.md 第 3 节）——`toolPermissionRequested` 的 deny
+/// 结果不带 diff（宿主不打开 diff 窗口、webview 卡片无 diff）、不弹确认框，
+/// 该次调用以工具错误收尾、磁盘不变。
+#[test]
+fn edit_without_prior_read_is_denied_before_the_diff_preview() {
+    let sandbox = Sandbox::new("engine-edit-unread-denied");
+    std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\n").unwrap();
+    let llm = FakeLlm::start(|index, _| {
+        if index == 0 {
+            openai_tool_sse(
+                "call_1",
+                "Edit",
+                r#"{"file_path":"a.txt","old_string":"beta","new_string":"BETA"}"#,
+            )
+        } else {
+            openai_text_sse(&["好的"])
+        }
+    });
+    prepare(&sandbox, &llm.base_url, "manual");
+
+    let harness = EngineHarness::allow_all();
+    submit(&harness, "s1", "改一下", "u-1");
+    assert!(harness.wait_query_end());
+
+    let requests = harness.sink.requests_of("toolPermissionRequested");
+    assert_eq!(requests.len(), 1, "卡片仍要上架（失败卡）");
+    let perm = &requests[0]["permResult"];
+    assert_eq!(perm["behavior"], "deny", "{perm}");
+    let message = perm["message"].as_str().unwrap_or("");
+    assert!(
+        message.starts_with("Please read the file before editing it: a.txt"),
+        "got {message}"
+    );
+    assert!(
+        perm.get("beforeContent").is_none() && perm.get("afterContent").is_none(),
+        "deny 不得携带 diff：{perm}"
+    );
+    let display = &requests[0]["displayArgs"];
+    assert!(
+        display.get("beforeContent").is_none() && display.get("afterContent").is_none(),
+        "displayArgs 不得携带 diff：{display}"
+    );
+    assert!(
+        harness.sink.requests_of("userChoice").is_empty(),
+        "前置拒绝不弹确认框"
+    );
+
+    let result = harness.sink.event_of("toolResult").expect("toolResult");
+    assert_eq!(result["status"], "error");
+    assert!(
+        result["output"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Please read the file before editing it: a.txt"),
+        "got {}",
+        result["output"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(sandbox.workspace.join("a.txt")).unwrap(),
+        "alpha\nbeta\n"
+    );
+}
+
 /// auto 模式把 Edit 的 ask 自动放行为 allow，但 diff 字段必须保留
 /// （否则「无授权流程」的用户看不到自动应用的改动）。
 #[test]
 fn auto_mode_edit_keeps_the_diff_in_the_allowed_permission_result() {
     let sandbox = Sandbox::new("engine-edit-auto-diff");
     std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\n").unwrap();
-    // 执行阶段过读后失效守卫（specs/038）：先登记一次读取
+    // 权限层前置的读后失效守卫（docs/core/tool-read-guard.md 第 3 节）要求先读过
     sandbox.seed_read("s1", "a.txt");
     let llm = FakeLlm::start(|index, _| {
         if index == 0 {
@@ -700,6 +765,8 @@ fn write_permission_request_carries_the_preview_fields() {
 fn edit_diff_meta_is_persisted_by_core() {
     let sandbox = Sandbox::new("engine-edit-diff-meta");
     std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    // 权限层前置的读后失效守卫（docs/core/tool-read-guard.md 第 3 节）要求先读过
+    sandbox.seed_read("s1", "a.txt");
     let llm = FakeLlm::start(|index, _| {
         if index == 0 {
             openai_tool_sse(

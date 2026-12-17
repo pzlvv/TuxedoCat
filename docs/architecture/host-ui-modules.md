@@ -104,6 +104,9 @@ UI 侧提前弹框会造成双重确认。
 | 权限确认后 | 卡片保留 diff 渲染（失败时清空，见 `onToolResult`） | 标签保持打开（仅 manual） |
 | 无授权流程（`allow`，即 auto / risk 自动放行） | 同上，只是没有等待 | 不打开宿主 diff（`agentMode !== 'manual'`） |
 
+`permResult` 与 `displayArgs` 都不带 diff 字段时（权限层的 `deny` 分支，含[读后失效守卫前置拒绝](../core/tool-read-guard.md#3-拒绝时机与错误文案)）
+上表的 diff 渲染三处都不出现：卡片只有工具参数、宿主不打开 diff 标签、确认框不弹。
+
 两个渲染的数据源是同一份：core 的 `PermissionPolicy` 把改动展开进
 `CoreRequest.toolPermissionRequested.displayArgs`（`diffHunks` 供卡片）与 `permResult`
 （`beforeContent` / `afterContent` 供宿主 diff），`ToolHandler` 一次读取后分别投给两处。

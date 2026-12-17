@@ -582,6 +582,122 @@ fn edit_existing_file_is_ask() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 读后失效守卫的前置判定（`docs/core/tool-read-guard.md` 第 3 节）：
+/// 本会话没读过的既有文件，`Edit` / `Write` 在权限层直接 deny，`permResult` 与
+/// `displayArgs` 都不带 diff 字段（宿主因此不打开 diff 窗口、webview 卡片没有 diff）。
+#[test]
+fn edit_and_write_before_read_are_denied_without_diff() {
+    let dir =
+        std::env::temp_dir().join(format!("permission-guard-{}", crate::util::random_suffix()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "hello world\n").unwrap();
+    let cwd = dir.to_string_lossy().to_string();
+    let session = format!("permission-guard-{}", crate::util::random_suffix());
+    let files = crate::tools::WorkViewState::workspace();
+    let absolute = file.to_string_lossy().to_string();
+
+    // Edit：从未读过 → deny，文案与执行侧逐字同源，且不带任何 diff 字段
+    let (perm_result, display_args) = resolve_tool_permission(
+        "Edit",
+        &json!({ "file_path": "a.txt", "old_string": "hello", "new_string": "hi" }),
+        "manual",
+        &cwd,
+        &session,
+        &files,
+    );
+    assert_eq!(perm_result["behavior"], "deny");
+    let message = perm_result["message"].as_str().unwrap_or("");
+    assert!(
+        message.starts_with("Please read the file before editing it: a.txt"),
+        "got {message}"
+    );
+    assert!(
+        message.contains(&absolute),
+        "文案要点名解析后的路径：{message}"
+    );
+    assert!(
+        perm_result.get("beforeContent").is_none() && perm_result.get("afterContent").is_none(),
+        "deny 结果不得带 diff：{perm_result}"
+    );
+    assert!(
+        display_args.get("beforeContent").is_none() && display_args.get("afterContent").is_none(),
+        "displayArgs 不得带 diff：{display_args}"
+    );
+    assert_eq!(display_args["file_path"], absolute);
+
+    // Write 覆盖既有文件：同样前置 deny（新建不受守卫约束，见下一个断言）
+    let (perm_result, _) = resolve_tool_permission(
+        "Write",
+        &json!({ "file_path": "a.txt", "content": "x\n" }),
+        "manual",
+        &cwd,
+        &session,
+        &files,
+    );
+    assert_eq!(perm_result["behavior"], "deny", "{perm_result}");
+    assert!(
+        perm_result["message"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Please read the file before editing it: a.txt"),
+        "got {perm_result}"
+    );
+    let (perm_result, _) = resolve_tool_permission(
+        "Write",
+        &json!({ "file_path": "brand-new.txt", "content": "x\n" }),
+        "manual",
+        &cwd,
+        &session,
+        &files,
+    );
+    assert_eq!(
+        perm_result["behavior"], "ask",
+        "Write 新建没有可踩的旧内容：{perm_result}"
+    );
+
+    // 登记读取后放行到 diff 预览（ask）
+    let bytes = std::fs::read(&file).unwrap();
+    crate::read_guard::record_read(&session, &cwd, &file, &bytes);
+    let (perm_result, _) = resolve_tool_permission(
+        "Edit",
+        &json!({ "file_path": "a.txt", "old_string": "hello", "new_string": "hi" }),
+        "manual",
+        &cwd,
+        &session,
+        &files,
+    );
+    assert_eq!(perm_result["behavior"], "ask", "{perm_result}");
+    assert_eq!(perm_result["beforeContent"], "hello world\n");
+
+    // 外部改写后同样前置 deny（指纹不等分支），且 auto 模式也不放行
+    std::fs::write(&file, "changed\n").unwrap();
+    for mode in ["manual", "auto"] {
+        let (perm_result, display_args) = resolve_tool_permission(
+            "Edit",
+            &json!({ "file_path": "a.txt", "old_string": "changed", "new_string": "hi" }),
+            mode,
+            &cwd,
+            &session,
+            &files,
+        );
+        assert_eq!(perm_result["behavior"], "deny", "{mode}: {perm_result}");
+        assert!(
+            perm_result["message"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("File has been modified since it was last read: a.txt"),
+            "{mode}: got {perm_result}"
+        );
+        assert!(
+            display_args.get("beforeContent").is_none(),
+            "{mode}: {display_args}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// 读文件后先跑 `computeEdit` 的匹配校验，
 /// `old_string` 找不到 / 多处匹配且未 `replace_all` 时**直接 deny**——不弹确认框，
 /// 因此 `auto` / `risk` 也不会把它放行（旧实现会先 ask 再在执行阶段报错）。
@@ -793,6 +909,10 @@ fn permission_policy_matches_the_fixture() {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
+        let session_id = case
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .unwrap_or(SESSION);
         if let Some(files) = case.get("files").and_then(Value::as_object) {
             for (relative, content) in files {
                 let target = dir.join(relative);
@@ -800,6 +920,10 @@ fn permission_policy_matches_the_fixture() {
                     let _ = std::fs::create_dir_all(parent);
                 }
                 let _ = std::fs::write(&target, content.as_str().unwrap_or(""));
+                // 权限层在 diff / 确认框之前跑读后失效守卫（docs/core/tool-read-guard.md 第 3 节）：
+                // 对照表里的「既有文件」视为该会话已读过，否则会走守卫拒绝。
+                let bytes = std::fs::read(&target).unwrap_or_default();
+                crate::read_guard::record_read(session_id, &cwd, &target, &bytes);
             }
         }
 
@@ -813,10 +937,6 @@ fn permission_policy_matches_the_fixture() {
                 display_args_for_unknown(tool, &args, &cwd),
             )
         } else {
-            let session_id = case
-                .get("sessionId")
-                .and_then(Value::as_str)
-                .unwrap_or(SESSION);
             resolve_tool_permission(
                 tool,
                 &args,

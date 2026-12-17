@@ -284,6 +284,9 @@ test('US-14+US-15 Edit 卡片的回滚确认框', async () => {
  *
  * 两轮独立对话把「外部改写」放在两次工具调用之间：第一轮 Read，测试进程改写磁盘，
  * 第二轮 Edit 必须被拒且不写盘；第三轮重新 Read 后同一 Edit 成功。
+ *
+ * 读后失效守卫在权限层前置拒绝（docs/core/tool-read-guard.md 第 3 节）：
+ * 被拒的 Edit 不弹确认框、卡片不渲染 diff（守卫不能先亮出 diff 再被撤回）。
  */
 test('US-74 读后失效：外部改写后 Edit 被拒，重新 Read 后成功', async () => {
   const target = path.join(workspaceDir, 'guard-target.md');
@@ -347,11 +350,28 @@ test('US-74 读后失效：外部改写后 Edit 被拒，重新 Read 后成功',
   // 外部改写（模拟别的编辑器）
   fs.writeFileSync(target, '第一行\n外部改过的第二行\n', 'utf8');
 
-  // 第二轮：Edit 必须被拒，终轮文本反映「文件已变」
+  // 第二轮：Edit 必须被拒，终轮文本反映「文件已变」。
+  // 用 MutationObserver 记录「曾经出现」的确认框 / diff 预览：前置拒绝下两者
+  // 一次都不能出现（包括一闪而过）。
+  await chatPage.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __guardSeen: string[] }).__guardSeen = seen;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.user-choice-overlay') && !seen.includes('choice')) seen.push('choice');
+      if (document.querySelector('.code-preview') && !seen.includes('diff')) seen.push('diff');
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    (window as unknown as { __guardObserver: MutationObserver }).__guardObserver = observer;
+  });
   await chatPage.fill('textarea.input-textarea', '改文件 guard-target.md');
   await chatPage.press('textarea.input-textarea', 'Enter');
-  await allowEdit();
   await expect(chatPage.getByText('文件已变，需要重读。').first()).toBeVisible({ timeout: 30_000 });
+  const guardSeen = await chatPage.evaluate(() => {
+    const w = window as unknown as { __guardObserver?: MutationObserver; __guardSeen?: string[] };
+    w.__guardObserver?.disconnect();
+    return w.__guardSeen ?? [];
+  });
+  expect(guardSeen, '前置拒绝不得出现确认框或 diff 预览').toEqual([]);
   expect(fs.readFileSync(target, 'utf8'), '被拒的 Edit 不应写盘').toBe(
     '第一行\n外部改过的第二行\n',
   );

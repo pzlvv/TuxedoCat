@@ -1515,6 +1515,8 @@ fn compact_keeps_edit_diff_of_retained_messages() {
     let sandbox = Sandbox::new("engine-compact-keeps-edit-diff");
     crate::compact::reset_for_test();
     std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    // 权限层前置的读后失效守卫（docs/core/tool-read-guard.md 第 3 节）要求先读过
+    sandbox.seed_read("s1", "a.txt");
     let llm = FakeLlm::start(|index, _| {
         if index == 0 {
             openai_tool_sse(
@@ -1616,6 +1618,8 @@ fn compact_keeps_edit_diff_of_archived_messages() {
     let sandbox = Sandbox::new("engine-compact-keeps-archived-edit-diff");
     crate::compact::reset_for_test();
     std::fs::write(sandbox.workspace.join("a.txt"), "alpha\nbeta\ngamma\n").unwrap();
+    // 权限层前置的读后失效守卫（docs/core/tool-read-guard.md 第 3 节）要求先读过
+    sandbox.seed_read("s1", "a.txt");
     let llm = FakeLlm::start(|index, _| {
         if index == 0 {
             openai_tool_sse(
