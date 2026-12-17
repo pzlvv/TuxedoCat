@@ -602,9 +602,24 @@ e2e/
       `connectOverCDP` 三次 `ECONNREFUSED`，另一轮是 `Target crashed`，前 17 次拉起全部正常
       ——单 job 内串行起近 20 次整应用，残留进程占的内存是唯一随次数累积的量）；
     - `overlayMountProxyRemote` 的启动入口对「启动瞬间崩」重试一次（半成品先收尾再重来），
-      确定性启动失败两次都会炸、仍然红；`launchApp` 的握手失败与「连上后等不到聊天视图」
-      两条失败路径都补齐收尸（此前后者会把进程树与沙箱 home 留到下一条用例），并把应用
-      最后 20 行输出贴进报错——`ECONNREFUSED` 本身分不出自杀、崩溃还是 OOM；
+      确定性启动失败两次都会炸、仍然红；`spawnApp` 与 `launchApp` 的**每条失败路径**
+      （写 settings / 等 inspector 与 DevTools 输出 / `evaluateInMain` / CDP 握手 /
+      等聊天视图）都收尸并清沙箱 home，任一环抛出都杀掉进程树并删 home；两条启动失败
+      报错仍带应用最后 20 行输出——`ECONNREFUSED` 本身分不出自杀、崩溃还是 OOM；
+   - **`/tmp` 的 tmpfs 配额也会被泄漏吃满**：自托管机器的 `/tmp` 是 50% RAM 的 tmpfs
+      （实测 1.9G），systemd 给每个 uid 默认 80% 配额（实测 1.45G）。泄漏的 Electron 树
+      被 `pkill -f '[d]ist-electron/main\.cjs'` 只命中主进程——zygote / GPU / renderer 的
+      命令行不含入口文件，且 `--disable-dev-shm-usage` 让它们的共享内存块计在 `/tmp`：
+      路径被删后块仍被进程握着、照占配额，下一条用例在 `writeSettings` 就撞 `EDQUOT`
+      （run `50025325730` 的 AC-27，`Unknown system error -122`）。收口三处：
+      - ssh 清场步骤**先杀进程再删文件**，Electron 按二进制路径
+        `[n]ode_modules/electron/dist/electron` 连 Zygote / GPU / renderer 一起杀；
+      - 用例步骤设 `TMPDIR=${{ runner.temp }}`：Node / Playwright / Electron 的临时目录
+        与共享内存整体落到工作区所在磁盘（`runner.temp`），不受 tmpfs 配额约束，清场
+        同时清 `$RUNNER_TEMP` 下的自有前缀目录；
+      - 清场补上 `/tmp/tuxedo-e2e-ws-*`、`/tmp/.org.chromium.Chromium.*`（`/tmp` 与
+        `/dev/shm` 的 Chromium 残留都清）与 Core / 代理在 `/tmp` 落的
+        `tc-core-probe-*` / `tc-self-check-*` 空目录（远端账号建的那份用 `sudo -n` 删）。
     - 同文件的下一条偶发是**反向隧道**：run `49515822850` 的 AC-31 判据「45s 内没等到切
       工具结果回投、模型请求 0 条」，而 mock 的 SSH 反向隧道 keepalive 是 15s × 3 = 45s
       ——等它判死，用例窗口正好走完，注释里承诺的「Core 拿到 connection refused 后重试
