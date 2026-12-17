@@ -354,4 +354,15 @@ impl SessionState {
     pub fn is_sub_agent_session(&self) -> bool {
         self.parent_session_id.is_some() || matches!(self.creator, SessionCreator::Agent { .. })
     }
+
+    /// 子代理会话是否已收尾（`Reply` 已调用或驱动已退出）。
+    ///
+    /// 收尾判据的唯一入口（`docs/features/user-message-pipeline.md` FR-008：收尾即
+    /// 对话已结束，队列不再投递）：用户输入（`on_user_message` / `on_query_retry_requested`）
+    /// 与后台自动入口（`enqueue_agent_message` / `deliver_background_reminder`）同口径拒收。
+    /// 普通会话恒为假：`sub_agent_reply_called` / `sub_agent_driver_done` 只对子代理会话置位
+    /// （specs/defects/finished-subagent-revived-by-background-notice.md）。
+    pub fn is_finished_sub_agent(&self) -> bool {
+        self.is_sub_agent_session() && (self.sub_agent_reply_called || self.sub_agent_driver_done)
+    }
 }

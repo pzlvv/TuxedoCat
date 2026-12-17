@@ -511,3 +511,132 @@ test('US-56 从发起方 Agent 卡片跳转到 dst 对话后切标签页再切�
   await expect(backRow).toHaveClass(/active/, { timeout: 15_000 });
   await expect(sidebarB2.locator(`${SIDEBAR_ITEM}.active`)).toHaveCount(1);
 });
+
+test('US-56 跨工作区子代理 Reply 收尾后，后台任务自动入口不得再拉起它（specs/defects/finished-subagent-revived-by-background-notice RT-4）', async () => {
+  const repoRoot = process.cwd().replace(/[\\/]e2e$/, '');
+  app = await launchApp({
+    repoRoot,
+    mockLlm,
+    workspaceDir: workspaceA,
+    openWorkspaces: [workspaceA, workspaceB],
+    activeWorkspace: workspaceA,
+    agentMode: 'auto',
+  });
+
+  const SUB_TASK = '在 B 里做点事并留个后台任务';
+  const PROGRESS = '进度：后台任务已起，先汇报一次。';
+  const SUB_DONE_TEXT = '进度已回报。';
+  // 旧缺陷形态才会出现的应答：后台完成通知把已收尾的 B 侧对话重新拉起后，模型继续应答
+  const RESURRECTED = '后台完成通知把已收尾的子代理又拉起来了。';
+
+  mockLlm.setHandler((req): ScriptDecision => {
+    const payload = JSON.stringify(req.body.messages);
+    const last = req.body.messages[req.body.messages.length - 1] as
+      | { role?: string; content?: unknown }
+      | undefined;
+    // 后台完成通知是落盘为 user 消息的自动消息（`bash_task::build_completion_notification`）：
+    // 文案首行固定为 `Background task completed`，只出现在通知里，工具描述不含该整句
+    const backgroundNotice = payload.includes('Background task completed');
+    // 目标工作区 B 的跨工作区对话：上下文含任务 prompt，但不含发起方的首条用户消息
+    if (payload.includes(SUB_TASK) && !payload.includes('派给另一个工作区')) {
+      if (backgroundNotice) {
+        return { kind: 'text', text: RESURRECTED };
+      }
+      // 查询结束兜底提醒（`bash_task::qualifies_fallback_reminder`：含 sleep 的任务兜底一次）：
+      // 这是子代理仍在运行时的合法轮次边界提醒，给终轮文本让本轮收口
+      if (payload.includes('background bash command(s) running')) {
+        return { kind: 'text', text: '先等后台任务完成通知。' };
+      }
+      // Reply 成功的 tool_result（内容即 message 原文）→ 收尾轮文本
+      if (last?.role === 'tool' && String(last.content).includes(PROGRESS)) {
+        return { kind: 'text', text: SUB_DONE_TEXT };
+      }
+      // 后台 Bash 已启动的 tool_result → 调 Reply 做进度回报
+      if (payload.includes('Command running in background')) {
+        return { kind: 'tool', name: 'Reply', args: { message: PROGRESS } };
+      }
+      // 首轮：起一个真实后台 Bash 任务（完成通知 + 周期提醒的触发源）
+      return {
+        kind: 'tool',
+        name: 'Bash',
+        args: {
+          command: 'sleep 4',
+          description: '后台等待',
+          run_in_background: true,
+          restricted: false,
+        },
+      };
+    }
+    if (payload.includes('派给另一个工作区')) {
+      if (payload.includes('Sub-agent created with ID')) {
+        return { kind: 'text', text: '已经派给 B。' };
+      }
+      return {
+        kind: 'tool',
+        name: 'Agent',
+        args: {
+          prompt: SUB_TASK,
+          agentRole: 'Master',
+          description: '跨工作区后台任务',
+          target: agentId(workspaceB),
+        },
+      };
+    }
+    return { kind: 'text', text: `收到：${lastUserText(req.body.messages).slice(0, 40)}` };
+  });
+
+  /** B 侧（跨工作区子代理）发起的 LLM 请求：含任务 prompt、不含发起方首条用户消息 */
+  const subRequests = () => mockLlm.requests.filter((req) => {
+    const payload = JSON.stringify(req.body.messages);
+    return payload.includes(SUB_TASK) && !payload.includes('派给另一个工作区');
+  });
+  /** 失败时附带的请求摘要：每轮的最后一条消息与两条自动入口特征 */
+  const requestSummary = () => subRequests().map((req) => {
+    const payload = JSON.stringify(req.body.messages);
+    const last = req.body.messages[req.body.messages.length - 1] as
+      | { role?: string; content?: unknown }
+      | undefined;
+    return {
+      role: last?.role,
+      tail: String(last?.content ?? '').slice(0, 100),
+      bgCompleted: payload.includes('Background task completed'),
+      bgRunning: payload.includes('Command running in background'),
+    };
+  });
+
+  const titlebar = await app.titlebarPage();
+  const tabs = titlebar.locator('#workspaceTabs [role="tab"]');
+  await expect(tabs).toHaveCount(2, { timeout: 20_000 });
+
+  const chatA = await app.chatPage();
+  await chatA.fill('textarea.input-textarea', '派给另一个工作区');
+  await chatA.press('textarea.input-textarea', 'Enter');
+
+  // 进度回投到达发起方：B 侧已调用 Reply（其本轮结束后驱动收尾并发出跨工作区结束事件）
+  await expect(chatA.getByText(PROGRESS).first()).toBeVisible({ timeout: 30_000 });
+
+  // 切到 B 打开跨工作区对话：收尾轮文本落定，后台任务仍在跑
+  await tabs.nth(1).click();
+  const sidebarB = await app.sidebarPage();
+  const row = sidebarB.locator(SIDEBAR_ITEM).filter({ hasText: '跨工作区后台任务' });
+  await expect(row).toHaveCount(1, { timeout: 30_000 });
+  const rowSid = await row.getAttribute('data-session-id');
+  await row.click();
+  const chatB = await app.chatPage({ sessionIncludes: rowSid ?? '' });
+  await expect(chatB.getByText(SUB_DONE_TEXT).first()).toBeVisible({ timeout: 20_000 });
+
+  // 后台任务完成、会话回到空闲：abort 按钮落回 none（后台任务在跑时是 background）
+  const abortButton = chatB.locator('button[data-abort-state]');
+  await expect(abortButton).toHaveAttribute('data-abort-state', 'none', { timeout: 40_000 });
+
+  // 收尾后不再有任何 LLM 请求：后台完成通知不得把已收尾的跨工作区对话重新拉起
+  // （运行中合法的兜底提醒轮次不在此列——它发生在收尾之前）
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  const resurrectedRequests = subRequests().filter((req) =>
+    JSON.stringify(req.body.messages).includes('Background task completed'));
+  expect(
+    resurrectedRequests.length,
+    `后台完成通知不得进入任何新的 B 侧 LLM 请求；实际：${JSON.stringify(requestSummary())}`,
+  ).toBe(0);
+  await expect(chatB.getByText(RESURRECTED)).toHaveCount(0);
+});

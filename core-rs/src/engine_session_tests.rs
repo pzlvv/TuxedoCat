@@ -687,6 +687,98 @@ fn finished_sub_agent_rejects_user_message() {
     }
 }
 
+/// 收尾守卫同样覆盖后台自动入口（`specs/defects/finished-subagent-revived-by-background-notice.md`
+/// RT-1）：全部 `Reply` 已调用（`sub_agent_reply_called`）的子代理会话收到后台 Bash
+/// 完成通知后，通知既不入队也不得把会话重新拉起——否则已发结束信号的跨工作区子代理
+/// 会在发起方注销远程登记之后继续运行（`docs/features/user-message-pipeline.md` FR-008：
+/// 收尾即对话已结束，队列不再投递）。
+#[test]
+fn finished_sub_agent_ignores_background_completion_notice() {
+    let sandbox = Sandbox::new("engine-sub-finished-bg-notice");
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    sandbox.write_llm_settings("http://127.0.0.1:9/fake", "risk");
+    config::set_test_default_workspace(Some(project.clone()));
+    let harness = EngineHarness::allow_all();
+    history::create_conversation("sub1", &project, json!({ "sessionId": "sub1" })).unwrap();
+    {
+        let state = harness.core.session("sub1");
+        let mut state = state.lock().unwrap();
+        state.parent_session_id = Some("p1".to_string());
+        state.sub_agent_reply_called = true;
+    }
+    harness.sink.clear();
+
+    harness
+        .core
+        .enqueue_bash_notification("sub1", "Background task completed (exit code 0)");
+
+    // 断言前先放锁：修复前失败时避免毒化 Mutex 让用例清理路径二次 panic
+    let (has_agent_messages, running, message_count) = {
+        let state = harness.core.session("sub1");
+        let state = state.lock().unwrap();
+        (
+            !state.agent_messages.is_empty(),
+            state.running,
+            state.messages.len(),
+        )
+    };
+    assert!(!has_agent_messages, "收尾后的子代理不得接收后台完成通知");
+    assert!(!running, "收尾后的子代理不得被后台完成通知拉起消费循环");
+    assert_eq!(message_count, 0, "被丢弃的通知不得进上下文");
+    assert!(
+        harness.core.is_session_idle("sub1"),
+        "收尾后的子代理应保持空闲"
+    );
+    assert!(
+        harness.sink.events_of("queryBegin").is_empty(),
+        "不得由后台完成通知新起消费循环"
+    );
+}
+
+/// 收尾守卫覆盖后台任务周期提醒（`specs/defects/finished-subagent-revived-by-background-notice.md`
+/// RT-2）：驱动已收尾（`sub_agent_driver_done`）的子代理会话不得被
+/// `deliver_background_reminder` 重新拉起——周期提醒与完成通知是同一类自动入口。
+#[test]
+fn finished_sub_agent_ignores_background_reminder() {
+    let sandbox = Sandbox::new("engine-sub-finished-bg-reminder");
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    sandbox.write_llm_settings("http://127.0.0.1:9/fake", "risk");
+    config::set_test_default_workspace(Some(project.clone()));
+    let harness = EngineHarness::allow_all();
+    history::create_conversation("sub1", &project, json!({ "sessionId": "sub1" })).unwrap();
+    {
+        let state = harness.core.session("sub1");
+        let mut state = state.lock().unwrap();
+        state.parent_session_id = Some("p1".to_string());
+        state.sub_agent_driver_done = true;
+    }
+    harness.sink.clear();
+
+    harness
+        .core
+        .deliver_background_reminder("sub1", "Background task task_1 is still running.");
+
+    // 断言前先放锁：修复前失败时避免毒化 Mutex 让用例清理路径二次 panic
+    let (has_pending_reminder, running) = {
+        let state = harness.core.session("sub1");
+        let state = state.lock().unwrap();
+        (state.pending_reminder.is_some(), state.running)
+    };
+    assert!(
+        !has_pending_reminder,
+        "收尾后的子代理不得写入后台任务周期提醒"
+    );
+    assert!(!running, "收尾后的子代理不得被周期提醒拉起消费循环");
+    assert!(
+        harness.core.is_session_idle("sub1"),
+        "收尾后的子代理应保持空闲"
+    );
+    assert!(
+        harness.sink.events_of("queryBegin").is_empty(),
+        "不得由周期提醒新起消费循环"
+    );
+}
+
 /// abort 两阶段：
 /// 前台有工作时只置 `cancel`，后台 Bash 任务保留；前台停下后再次 abort 才中止后台。
 #[test]

@@ -212,9 +212,7 @@ impl Core {
         {
             let state = self.session(&session_id);
             let state = state.lock().unwrap();
-            if state.is_sub_agent_session()
-                && (state.sub_agent_reply_called || state.sub_agent_driver_done)
-            {
+            if state.is_finished_sub_agent() {
                 drop(state);
                 self.log("userMessageSubmitted to a finished sub-agent; dropped");
                 return;
@@ -336,9 +334,7 @@ impl Core {
         {
             let state = self.session(&session_id);
             let state = state.lock().unwrap();
-            if state.is_sub_agent_session()
-                && (state.sub_agent_reply_called || state.sub_agent_driver_done)
-            {
+            if state.is_finished_sub_agent() {
                 drop(state);
                 self.log("queryRetryRequested to a finished sub-agent; dropped");
                 return;
