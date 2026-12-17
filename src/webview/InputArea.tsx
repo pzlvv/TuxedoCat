@@ -585,6 +585,13 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
   };
   const disabledReason = resolveInputDisabledReason(disableFacts);
   const isInputDisabled = disabledReason !== null;
+  // 提交未决是瞬时等待态（等宿主裁决，远程 SSH 下能力查询要走网络往返），投成只读
+  // 而不是禁用：聚焦中的 textarea 被置 `disabled` 时 Chromium 会把焦点挪到 body，
+  // 裁决返回撤掉 `disabled` 后焦点也不会自己回来（specs/defects/submit-pending-drops-input-focus.md）。
+  // 只读同样满足「未决期间输入区只读」的语义（不可编辑、不可再发），且键盘焦点留在输入框。
+  const inputReadOnly = disabledReason === 'submitPending';
+  /** 真正不可输入的禁用态（不含提交未决的瞬时只读） */
+  const inputDisabled = isInputDisabled && !inputReadOnly;
   const inputPlaceholder = resolveInputPlaceholderText(disabledReason, {
     default: t('inputArea.placeholder'),
     spin: t('inputArea.placeholderSpinMode'),
@@ -717,6 +724,12 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
   }, []);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // 提交未决的只读窗口：键盘不改输入框内容（历史回填 / 补全提交都会改 state），
+    // 也不触发第二次发送。Enter 仍阻止默认，其余按键交给只读 textarea 自行忽略。
+    if (inputReadOnly) {
+      if (e.key === 'Enter' && !e.shiftKey) e.preventDefault();
+      return;
+    }
     // @ 工作区补全与 "/" 同口径的键盘操作（specs/023 FR-007）
     if (showMention && filteredWorkspaces.length > 0) {
       if (e.key === 'ArrowDown' || (e.ctrlKey && (e.key === 'n' || e.key === 'N'))) {
@@ -828,7 +841,7 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
     // 依赖必须含 mention 四件套：漏掉 mentionIndex 时闭包停留在旧值，
     // ArrowDown 后 Enter 仍按第 0 项插入（specs/023 FR-007 的键盘导航，
     // 由 e2e/webview/workspaceMention.spec.ts 锁定）
-  }, [showMention, filteredWorkspaces, mentionIndex, commitMention, showSlash, filteredSkills, slashIndex, commitSlash, onSend, commandHistory, input, savedInput, mcpConnecting]);
+  }, [inputReadOnly, showMention, filteredWorkspaces, mentionIndex, commitMention, showSlash, filteredSkills, slashIndex, commitSlash, onSend, commandHistory, input, savedInput, mcpConnecting]);
 
   // 记录主输入框当前是否聚焦 + 最后一次获得焦点的时间戳，
   // 用于在 blur 的延迟回调中判断是否存在更晚的 focus 事件
@@ -871,6 +884,9 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
   }, [setInputFocused, mainInputRef]);
 
   const handlePaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    // 提交未决的只读窗口：自定义粘贴（图片 + 文本）会绕过 readOnly 直接改 state，
+    // 必须在载体快照等待裁决期间拦住（specs/defects/submit-pending-drops-input-focus.md）。
+    if (inputReadOnly) return;
     const clipboardItems = Array.from(e.clipboardData?.items ?? []);
     const imageFiles = clipboardItems
       .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
@@ -905,7 +921,7 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
       };
       reader.readAsDataURL(file);
     }
-  }, [input]);
+  }, [input, inputReadOnly]);
 
   const handleModeChange = useCallback((mode: AgentMode) => {
     setAgentMode(mode);
@@ -1095,12 +1111,13 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
           className="w-full resize-none focus:outline-none ui-fs-13 input-textarea"
           style={{
             backgroundColor: 'transparent',
-            color: isInputDisabled ? colors.placeholder : colors.textPrimary,
+            color: inputDisabled ? colors.placeholder : colors.textPrimary,
             padding: '0',
           }}
           minRows={1}
           maxRows={12}
-          disabled={isInputDisabled}
+          disabled={inputDisabled}
+          readOnly={inputReadOnly}
         />
         {isProviderConfigured === false && (
           <div
