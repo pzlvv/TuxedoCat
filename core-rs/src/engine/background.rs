@@ -63,6 +63,17 @@ impl Core {
             if state.work_mode == WorkMode::Spin {
                 return;
             }
+            // 已收尾子代理（Reply 已调用 / 驱动已退出）不再受理自动消息：后台完成通知 /
+            // 追加消息会把「对话已结束」的会话重新拉起；跨工作区时发起方已按结束事件注销
+            // 远程登记，主对话会停在 idle
+            // （specs/defects/finished-subagent-revived-by-background-notice.md）。
+            if state.is_finished_sub_agent() {
+                drop(state);
+                self.log(&format!(
+                    "agentMessage to a finished sub-agent; dropped (session={session_id})"
+                ));
+                return;
+            }
             state.agent_messages.push(AgentMessage {
                 content: content.to_string(),
                 origin: origin.to_string(),
@@ -193,6 +204,15 @@ impl Core {
             }
             // 压缩会整体替换消息数组，此时注入会被覆盖；交给下一轮调度。
             if guard.compacting {
+                return;
+            }
+            // 已收尾子代理不再被周期提醒拉起（与 `enqueue_agent_message` 同一守卫，
+            // specs/defects/finished-subagent-revived-by-background-notice.md）。
+            if guard.is_finished_sub_agent() {
+                drop(guard);
+                self.log(&format!(
+                    "backgroundReminder to a finished sub-agent; dropped (session={session_id})"
+                ));
                 return;
             }
             // 同一 tick 可能有多个任务同时到点：追加而不是覆盖，否则先到点的会被顶掉。

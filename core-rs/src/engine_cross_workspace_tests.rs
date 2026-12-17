@@ -207,6 +207,61 @@ fn cross_workspace_reply_routes_to_origin() {
     assert_eq!(event["content"], "做完了");
 }
 
+/// 已收尾的跨工作区对话不再被发起方追加消息重新拉起
+/// （`specs/defects/finished-subagent-revived-by-background-notice.md` RT-3）：
+/// 追加消息沿用自动消息入队路径（`deliver_agent_reply` → `enqueue_agent_message`），
+/// 收尾守卫必须一并拦住——否则目标工作区 Core 会把已收尾的跨工作区对话重新置运行态，
+/// 而发起方按结束事件已注销远程登记（主对话停在 idle）。
+#[test]
+fn finished_cross_workspace_subagent_discards_append_message() {
+    let sandbox = Sandbox::new("engine-cross-workspace-append-finished");
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    sandbox.write_llm_settings("http://127.0.0.1:9/fake", "risk");
+    crate::subagent::reset_for_test();
+    let harness = EngineHarness::allow_all();
+    {
+        let state = harness.core.session("sub_cross_done");
+        let mut state = state.lock().unwrap();
+        state.creator = SessionCreator::Agent {
+            workspace_id: Some("HOST:/a".to_string()),
+            session_id: "origin-1".to_string(),
+        };
+        state.project = Some(project);
+        state.sub_agent_reply_called = true;
+    }
+    harness.sink.clear();
+
+    harness
+        .core
+        .on_agent_reply_received("sub_cross_done", "origin-1", "收尾后再追加一件事");
+
+    // 断言前先放锁：修复前失败时避免毒化 Mutex 让用例清理路径二次 panic
+    let (has_agent_messages, running, message_count) = {
+        let state = harness.core.session("sub_cross_done");
+        let state = state.lock().unwrap();
+        (
+            !state.agent_messages.is_empty(),
+            state.running,
+            state.messages.len(),
+        )
+    };
+    assert!(
+        !has_agent_messages,
+        "已收尾的跨工作区对话不得接收发起方追加消息"
+    );
+    assert!(!running, "已收尾的跨工作区对话不得被追加消息拉起消费循环");
+    assert_eq!(message_count, 0, "被丢弃的追加消息不得进上下文");
+    assert!(
+        harness.core.is_session_idle("sub_cross_done"),
+        "已收尾的跨工作区对话应保持空闲"
+    );
+    assert!(
+        harness.sink.events_of("queryBegin").is_empty(),
+        "不得由追加消息新起消费循环"
+    );
+    crate::subagent::reset_for_test();
+}
+
 /// RT-1（`specs/063` FR-001）：跨工作区子代理作 `Reply` 目标时，发起方 Core 只有远程
 /// 登记、没有本地会话状态（`spawn_remote_agent` 不建 `SessionState`）——登记在册即发出
 /// 追加消息事件交宿主路由，不再报「本机无法直接投递」。
