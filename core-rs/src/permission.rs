@@ -519,12 +519,15 @@ fn base_check(
                 }
             };
             // `restricted` 闸门（`docs/features/background-bash.md` 第 2 节 FR-005）：
-            // 缺省为真时拒绝「用 sleep poll」这一类写法。
+            // 缺省为真时拒绝「用 sleep poll」这一类写法——`sleep` 总时长在 8 秒预算内
+            // 放行（走下面的既有权限路径），超出或无法确认时长时拒绝。
             // 必须在 `is_read_only_command` 之前、且用 deny 而不是 ask——ask 在 auto 模式
             // 会被放行，三档模式的一致性就没了（FR-005）。
             // `sed` 不在这里拦：拿它读 / 改文件的写法照常执行，由工具结果里的提醒引导
             // 改用 `Read` / `Edit`（FR-009），权限层只按既有只读口径判定。
-            if crate::tools::bash_restricted(args) && crate::tools::has_sleep_command(&command) {
+            if crate::tools::bash_restricted(args)
+                && crate::tools::restricted_sleep_blocked(&command)
+            {
                 return CheckResult::deny(crate::tools::BASH_RESTRICTED_SLEEP_MESSAGE.to_string());
             }
             if is_read_only_command(&command) {

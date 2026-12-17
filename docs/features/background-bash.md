@@ -8,8 +8,9 @@ last_reviewed: 2026-11-29
 本规格界定 Bash 任务后台化的四组语义：**手工转后台**（FR-001 / FR-002——用户把正在
 前台运行的命令转入后台继续执行时，工具结果如何进入上下文、本轮 agent 循环如何暂停、
 暂停后由谁接续）、**后台任务提醒**（FR-003 / FR-004——查询结束兜底提醒与周期性进度
-提醒的调度与文案）、**`restricted` 闸门**（FR-005 ～ FR-007——缺省为真时拒绝 `sleep`
-轮询，说明该字段的默认值，并给出误拦截的逃生口）、**读文件口径**（FR-008 提示词里的
+提醒的调度与文案）、**`restricted` 闸门**（FR-005 ～ FR-007——缺省为真时拒绝超过 8 秒
+预算或时长解析不出的 `sleep`，8 秒以内（含 8 秒）的短等待放行，说明该字段的默认值，
+并给出误拦截的逃生口）、**读文件口径**（FR-008 提示词里的
 `Read` / `Grep` / `Glob` 优先规则与 FR-009 的 `sed` Reminder——把 `sed` 当读 / 改文件器
 用时，在工具结果之后补一条 silent 消息引导改用 `Read` / `Edit`）。后台任务的注册 /
 完成通知 / 中止不在本规格内；运行时事实（`backgroundRunning`）的归属见
@@ -39,7 +40,7 @@ last_reviewed: 2026-11-29
   - **AC-10**（FR-004）：GIVEN 同一 tick 多个任务同时到点 WHEN 投递 THEN 追加到 `pendingReminder`（空行分隔）而不是覆盖
   - **AC-11**（FR-004）：GIVEN 压缩进行中 WHEN 时钟到点 THEN 不投递，调度线程下一轮再发
 - 场景 4：`restricted` 闸门
-  - **AC-12**（FR-005）：GIVEN Bash 调用（前台 / `run_in_background` / `detach` 任一形态，`restricted` 缺省或为真）WHEN 命令按 `;` / `&&` / `||` / `|` / 换行切分后任一段命令名是 `sleep`（含单条 `sleep 5`）THEN 工具结果失败，命令不执行
+  - **AC-12**（FR-005）：GIVEN Bash 调用（前台 / `run_in_background` / `detach` 任一形态，`restricted` 缺省或为真）WHEN 命令按 `;` / `&&` / `||` / `|` / 换行切分后命令名为 `sleep` 的段总时长超出 8 秒或解析不出时长 THEN 工具结果失败，命令不执行；WHEN 总时长不超过 8 秒（含恰好 8 秒的 `sleep 8`、多段求和仍在预算内）THEN 闸门放行，命令按既有权限路径判定（`sleep` 不在只读白名单：`manual` 询问、`risk` / `auto` 放行）并照常执行
   - **AC-13**（FR-005）：GIVEN 调用被拦 WHEN 观察本轮 THEN 不弹权限确认框、不产生后台任务与 taskId、不发完成通知与提醒，且 `manual` / `risk` / `auto` 三档的文案与行为完全相同
   - **AC-14**（FR-005）：GIVEN `restricted: true` WHEN 命令是 `echo 'sleep 10 && cat a.txt'`、`cat > a.sh <<'EOF'` 的 heredoc 正文里出现 `sleep`、`/usr/bin/sleep 10 && x`、`timeout 30 sleep 5 && x` THEN 都不被拦
   - **AC-15**（FR-005）：GIVEN 命令是 `sleep 10 && nohup x &`（后台化构造与本闸门都命中） WHEN 调用 THEN 报本闸门的文案
@@ -176,8 +177,10 @@ sleep 豁免都不再命中，因此查询收尾的兜底提醒（FR-003）不�
 ### FR-005：`restricted` 闸门（`sleep`）
 
 Bash 的每次调用在执行前过一道闸门：`restricted` 参数（布尔、缺省 `true`）为真时，
-命令里出现 `sleep` 命令，工具直接失败、命令不执行——用计时器等结果时，完成时 core 会
-注入通知并接续消费循环，模型不必自己轮询。`restricted: false` 时这条限制不生效，这是
+命令中 `sleep` 段的总时长超出 8 秒预算、或时长解析不出来，工具直接失败、命令不执行——
+用计时器等结果时，完成时 core 会注入通知并接续消费循环，模型不必自己轮询。8 秒以内
+（含恰好 8 秒）的短等待在闸门下放行，命令回到既有权限路径判定（`sleep` 不在只读白名单：
+`manual` 询问、`risk` / `auto` 放行）。`restricted: false` 时这条限制不生效，这是
 唯一的开关。闸门只覆盖 `sleep` 一类：`cat` 是只读命令、还有 `cat > f <<EOF` 这类写形态，
 「优先用 `Read` / `Grep` 代替 `cat` / `sed` / `rg` 看内容」是系统提示词的规则（FR-008）；
 `sed` 读 / 改文件走结果之后补发的 Reminder 消息（FR-009），不产生工具失败
@@ -192,9 +195,16 @@ Bash 的每次调用在执行前过一道闸门：`restricted` 参数（布尔�
 - 段首词判定复用 `extract_command_name`（剥环境变量前缀、剥首尾各至多一个引号后取首词），
   与 `contains_sleep_command` / `sleep_duration_ms` 同一口径；`/usr/bin/sleep 10` 与
   `timeout 30 sleep 5` 这类绝对路径 / 包裹写法不命中，是既有已知边界。
-- `sleep`：任一段命令名是 `sleep` 即命中，不区分首段还是后续段，单条 `sleep 5` 同样失败。
+- `sleep` 时长：每段命令名是 `sleep` 时，从该段参数里按 GNU `sleep` 的
+  `NUMBER[s|m|h|d]`（`s` 缺省）解析时长，多个 `sleep` 段求和后与预算
+  `BASH_RESTRICTED_SLEEP_BUDGET_MS`（8 秒）比较——不超过预算（含恰好 8 秒）放行，超出
+  即命中。一个 `sleep` 段的参数必须全部可解析且至少有一个，才算拿到时长：
+  解析不出来（变量、缺参、非法参数、`infinity` 视为无上限）或参数里混着非数值
+  （重定向、行内注释、`$VAR`）同样命中——闸门宁严勿松。不区分首段还是后续段。
+  这一步不与前台超时的 `sleep_duration_ms` 共用「遇错即停」口径：那条只负责把死线后移，
+  闸门要判断实际等待时长，拿不到完整时长就只能拦截。
 - 判定只看命令文本，不看 `run_in_background` / `detach` / `timeout`：三种调用形态一视同仁。
-  不读文件系统、不识别 sleep 时长、不解析后续命令是否引用了某个后台任务的输出路径。
+  不读文件系统、不解析后续命令是否引用了某个后台任务的输出路径。
 
 闸门落点：`permission.rs` 的 `base_check` Bash 分支在只读判定之前返回
 `Decision::Deny`（`check` 的 `deny` 分支，不是 `ask`）——`ask` 在 auto 模式会被放行，
@@ -212,8 +222,9 @@ LLM 面失败文案（逐字锁定，不插值）：
 文案以逃生口收尾：模型确认这是误拦截时，把同一个命令带上 `restricted: false` 重跑即可
 （FR-007），不必改写命令、也不必向用户提问。
 
-放行范围：`restricted: false` 的任意命令、引号内 / 注释里的 `sleep` 字样、heredoc 正文、
-首词不是 `sleep` 的写法（绝对路径、`timeout` 包裹、`nosleep`）。
+放行范围：`restricted: false` 的任意命令、总时长不超过 8 秒预算的 `sleep`、引号内 /
+注释里的 `sleep` 字样、heredoc 正文、首词不是 `sleep` 的写法（绝对路径、`timeout` 包裹、
+`nosleep`）。
 说明面的最小披露口径（schema 与系统提示词各一句、不展开用法与案例）见
 [FR-006](#fr-006restricted-的说明面)。
 
@@ -284,7 +295,7 @@ tool_result 之后落盘 + 进上下文——模型读得到，UI 消息流与�
 | core 分发 | `ui_event.rs` 的 `dispatch_ui_event` → `Core::on_bash_background_requested` |
 | 注册表 | `tools.rs` 的 `MANUAL_BG`（`tool_use_id` → 请求标记） |
 | 暂停信号 | `tools.rs` 的 `LoopPauseSignal`（`paused` + `source_task`）挂在 `SessionState.pause_loop` |
-| `restricted` 闸门 | `permission.rs` 的 `base_check` Bash 分支（只读判定之前 deny）；纯函数 `tools.rs` 的 `has_sleep_command`（共用 `gate_segments`），文案 `BASH_RESTRICTED_SLEEP_MESSAGE` |
+| `restricted` 闸门 | `permission.rs` 的 `base_check` Bash 分支（只读判定之前 deny）；纯函数 `tools.rs` 的 `restricted_sleep_blocked`（共用 `gate_segments`，逐段严格解析 `strict_sleep_segment_ms`，预算常量 `BASH_RESTRICTED_SLEEP_BUDGET_MS`），文案 `BASH_RESTRICTED_SLEEP_MESSAGE` |
 | 读文件 / 搜索口径（FR-008） | `core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 `**Prefer the Read tool**` / `**Prefer the Grep and Glob tools**` 块；对照表 `core-rs/fixtures/systemPrompt.json` |
 | `sed` 读 / 改文件 Reminder（FR-009） | `tools.rs` 的 `with_sed_read_reminder`（判据 `is_cd_sed_only_command`）挂成 `SuccessWithMessages`，消息形态 `engine/command.rs` 的 `build_reminder_message`，正文 `BASH_SED_READ_REMINDER`；注入通道同 Skill 正文（`engine/query_loop.rs` 批末 `new_messages` 落盘） |
 | 兜底抑制 | 暂停出口消费 `source_task` → `ReminderEntry.fallback_reminded` |
@@ -383,7 +394,7 @@ Read 工具），见 [user-stories/tools.md](user-stories/tools.md#us-76-后台�
 | FR-002 | `core-rs/src/engine/query_loop.rs` 的 `run_query_loop` | `core-rs/src/engine_turn_tests.rs` 的 `manual_background_pauses_the_loop_until_a_queued_message_arrives`；e2e `e2e/electron/backgroundBash.spec.ts` | 自动 |
 | FR-003 | `core-rs/src/engine/command.rs` 的 `background_reminder`（门槛与刷新，`core-rs/src/bash_task.rs` 的 `qualifies_fallback_reminder`） | `core-rs/src/engine_context_reminder_tests.rs` 的 `fallback_reminder_gate`；`core-rs/src/tools_bash_tests.rs` 的 `contains_sleep_command_splits_on_separators` | 自动 |
 | FR-004 | `core-rs/src/engine/command.rs` 的 `tick_background_reminders`（纯函数 `core-rs/src/bash_task.rs` 的 `advance_reminder_clock` / `build_background_reminder_text`） | `core-rs/src/bash_task_tests.rs` 的 `background_reminder_parity`；事件序列对照表 `core-rs/fixtures/eventTypes.json` | 自动 |
-| FR-005 | `core-rs/src/permission.rs` 的 `base_check` Bash 分支；纯函数 `core-rs/src/tools/bash.rs` 的 `has_sleep_command`（共用 `gate_segments`）与 `bash_restricted`，文案 `BASH_RESTRICTED_SLEEP_MESSAGE` | `core-rs/src/tools_bash_tests.rs` 的 `restricted_gate_rejects_sleep_anywhere`；`core-rs/src/permission_tests.rs` 的 `restricted_sleep_gate_denies_in_every_agent_mode` / `restricted_gate_ignores_quoted_comment_and_heredoc_sleep` / `sed_read_commands_follow_the_existing_permission_path` / `restricted_false_lifts_the_sleep_gate_only` / `restricted_false_keeps_detach_gate` / `restricted_gate_is_not_lifted_by_detach` / `restricted_gate_wins_over_detach_gate` / `restricted_defaults_to_true`；对照表 `core-rs/fixtures/permission.json` | 自动 |
+| FR-005 | `core-rs/src/permission.rs` 的 `base_check` Bash 分支；纯函数 `core-rs/src/tools/bash.rs` 的 `restricted_sleep_blocked`（共用 `gate_segments`，逐段严格解析 `strict_sleep_segment_ms`，预算常量 `BASH_RESTRICTED_SLEEP_BUDGET_MS`）与 `bash_restricted`，文案 `BASH_RESTRICTED_SLEEP_MESSAGE` | `core-rs/src/tools_bash_tests.rs` 的 `restricted_gate_blocks_over_budget_or_unparsed_sleep`；`core-rs/src/permission_tests.rs` 的 `restricted_sleep_gate_denies_in_every_agent_mode` / `restricted_sleep_gate_allows_sleep_within_budget` / `restricted_sleep_gate_blocks_over_budget_and_unparsed_sleep` / `restricted_gate_ignores_quoted_comment_and_heredoc_sleep` / `sed_read_commands_follow_the_existing_permission_path` / `restricted_false_lifts_the_sleep_gate_only` / `restricted_false_keeps_detach_gate` / `restricted_gate_is_not_lifted_by_detach` / `restricted_gate_wins_over_detach_gate` / `restricted_defaults_to_true`；对照表 `core-rs/fixtures/permission.json` | 自动 |
 | FR-006 | `core-rs/src/tools.rs` 的 `BASH_RESTRICTED_FIELD`；`core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 | `core-rs/src/prompt_tests.rs` 的 `system_prompt_static_text_matches_the_shared_table`；`core-rs/src/tools_parity_tests.rs` 的 `schema_parity_tests`；对照表 `core-rs/fixtures/toolSchema.json` / `systemPrompt.json` | 自动 |
 | FR-007 | `core-rs/src/tools.rs` 的 `BASH_RESTRICTED_SLEEP_MESSAGE` 末行 | `core-rs/src/permission_tests.rs` 的 `restricted_messages_name_the_escape_hatch` / `restricted_false_lifts_the_sleep_gate_only` | 自动 |
 | FR-008 | `core-rs/src/prompt.rs` 的 `TOOL_DETAILS_BEFORE_TRANSFER` Bash 段 `**Prefer the Read tool**` / `**Prefer the Grep and Glob tools**` 块 | `core-rs/src/prompt_tests.rs` 的 `tool_details_prefer_read_over_cat_and_sed` / `tool_details_prefer_grep_and_glob_tools` / `system_prompt_static_text_matches_the_shared_table`；对照表 `core-rs/fixtures/systemPrompt.json`（`cat` 不进闸门的口径由 `permission_tests` 的既有 `restricted_*` 放行用例覆盖） | 自动 |

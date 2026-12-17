@@ -48,8 +48,9 @@ Bash 工具的 `detach` 字段是**管辖豁免开关**：命令的进程需要�
 后台等既有行为照旧（转后台后按既有后台任务事实处理）。`detach: true` 但命令不含
 任何构造时字段惰性，正常执行。
 
-豁免只覆盖后台化构造闸门，**不解除** `restricted` 闸门：`detach: true` 且命令含
-`sleep` 时同样失败；反过来 `restricted: false` 也不豁免本闸门——两个字段互不豁免
+豁免只覆盖后台化构造闸门，**不解除** `restricted` 闸门：`detach: true` 且命令里的
+`sleep` 被闸门拦下（总时长超出 8 秒预算或解析不出时长）时同样失败；反过来
+`restricted: false` 也不豁免本闸门——两个字段互不豁免
 （判据与文案见
 [background-bash.md FR-005](background-bash.md#fr-005restricted-闸门sleep)）。
 `sleep` 之外的读 / 改文件写法（`cd` + `sed`）不参与闸门：命令照常执行，改用

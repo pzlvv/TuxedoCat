@@ -99,6 +99,60 @@ fn restricted_sleep_gate_denies_in_every_agent_mode() {
     }
 }
 
+/// ≤8 秒（含恰好 8 秒）的 `sleep` 在 `restricted` 闸门下放行，回到既有权限路径：
+/// `sleep` 不在只读白名单，因此 `manual` 询问、`risk` / `auto` 放行。多个 sleep 段
+/// 按总时长判定。
+#[test]
+fn restricted_sleep_gate_allows_sleep_within_budget() {
+    for command in [
+        "sleep 8",
+        "sleep 5",
+        "sleep 7.5s",
+        "sleep 5; sleep 3",
+        "cat a.txt && sleep 8",
+    ] {
+        let args = bash(command);
+        assert_eq!(
+            decide("Bash", &args, "manual", CWD),
+            Decision::Ask,
+            "command={command}"
+        );
+        assert_eq!(
+            decide("Bash", &args, "risk", CWD),
+            Decision::Allow,
+            "command={command}"
+        );
+        assert_eq!(
+            decide("Bash", &args, "auto", CWD),
+            Decision::Allow,
+            "command={command}"
+        );
+    }
+}
+
+/// 超出 8 秒预算或时长解析不出来的 `sleep` 照常被闸门拦下（FR-005）：三档同一个 deny。
+#[test]
+fn restricted_sleep_gate_blocks_over_budget_and_unparsed_sleep() {
+    for command in [
+        "sleep 9",
+        "sleep 8.5",
+        "sleep 5; sleep 4",
+        "sleep 1m",
+        "sleep $WAIT",
+        "sleep",
+        "sleep abc",
+    ] {
+        let args = bash(command);
+        for mode in ["manual", "risk", "auto"] {
+            assert_eq!(
+                decide("Bash", &args, mode, CWD),
+                Decision::Deny(crate::tools::BASH_RESTRICTED_SLEEP_MESSAGE.to_string()),
+                "command={command} mode={mode}"
+            );
+        }
+    }
+}
+
 /// 失败文案以「误拦截逃生口」收尾（FR-007）：模型能照着把同一个命令带
 /// `restricted: false` 重跑，而不需要去猜这一句的措辞。
 #[test]

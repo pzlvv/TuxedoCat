@@ -35,7 +35,8 @@ use self::{bash::*, edit::*, read::*, search::*, todo_ask::*, transfer::*};
 #[allow(unused_imports)]
 pub(crate) use self::bash::{
     bash_restricted, contains_sleep_command, find_detach_construct, gate_segments,
-    has_sleep_command, is_cd_sed_only_command, js_coerce_bool,
+    is_cd_sed_only_command, js_coerce_bool, restricted_sleep_blocked,
+    BASH_RESTRICTED_SLEEP_BUDGET_MS,
 };
 #[allow(unused_imports)]
 pub(crate) use self::edit::{
