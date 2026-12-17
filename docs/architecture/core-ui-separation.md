@@ -211,6 +211,7 @@ Core 的日志出口在 Core 侧。UI 需要展示日志时经 `CoreEvent` 接�
 - `provider.modelLimits` 是**按 provider 预解析**的模型限值表，条目含 `context` /
   `output` / `apiType` / `thinkingTokenBudget` / `multimodal`。**内置模型注册表归 UI**：
   合并规则在 UI 侧执行，Core 只做「查表，查不到用兜底」，不持有注册表、不做模型名匹配。
+  `apiType` 缺省取默认协议 Completion（`OpenAI`，Chat Completions）；协议不做自动探测。
   `multimodal` 为 `false` 的模型，Core 发送 LLM 请求前过滤全部图片内容
   （用户消息与工具结果，三种协议一致；过滤只作用于请求副本，落盘记录保留完整图片）。
   context / output 的合并优先级只有一条链：**面板「设置」弹层的显式值** > 已有

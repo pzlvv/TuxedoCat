@@ -7,7 +7,7 @@
  * 这里全部是无副作用的解析 / 合并 / 归一函数，状态与副作用同样在那个 hook。
  */
 import { providerKeyFromBaseURL } from '../shared/utils/providerKey.js';
-import { DEFAULT_API_TYPE as DEFAULT_MODEL_API_TYPE } from '../shared/utils/modelConfig.js';
+import { DEFAULT_API_TYPE as DEFAULT_API_TYPE_IMPORT } from '../shared/utils/modelConfig.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 
 /** 一个模型的草稿（模型名 + 该模型使用的 API 协议 + 多模态开关 + 限值显式值） */
@@ -61,22 +61,17 @@ export const createEmptyProviderDraft = (baseURL: string = ''): ProviderDraft =>
 });
 
 /**
- * 规范化协议值；非法值返回空串。
- *
- * 空串表示「尚未探测/未显式配置」——UI 上按默认协议展示，
- * 保存时不写入 modelConfigs，下次自动获取时会重新探测。
+ * 默认协议：Completion（OpenAI Chat Completions，兼容性最广）。
+ * 手动新增、自动获取新增以及缺省 / 非法的 `apiType` 都落到这里，与快照对缺省
+ * `apiType` 的解析同值。协议不做自动探测。
  */
-export const normalizeModelApiType = (value: unknown): string =>
-  value === 'Responses' || value === 'Anthropic' || value === 'OpenAI' ? value : '';
+export const DEFAULT_MODEL_API_TYPE = DEFAULT_API_TYPE_IMPORT;
 
-/**
- * 协议下拉框在「该模型尚未配置协议」时的展示值：v1 chat completions（兼容性最广）。
- *
- * 这不是配置字段的默认值——协议本身由宿主解析（`initialProviders[].modelConfigs`），
- * 这里只是「用户正在新增 / 尚未探测」时的预置选项，与 `DEFAULT_BASE_URL` 同类：
- * 用户不改它就按空值保存，由扩展端下次自动探测后写入真实协议。
- */
-export const UNCONFIGURED_MODEL_API_TYPE = DEFAULT_MODEL_API_TYPE;
+/** 规范化协议值；非法值取默认协议 Completion */
+export const normalizeModelApiType = (value: unknown): string =>
+  value === 'Responses' || value === 'Anthropic' || value === 'OpenAI'
+    ? value
+    : DEFAULT_MODEL_API_TYPE;
 
 /** 规范化扩展端回传的模型列表（去空、去重、trim） */
 export const normalizeModelList = (raw: unknown): string[] => {
@@ -86,17 +81,6 @@ export const normalizeModelList = (raw: unknown): string[] => {
       .filter((m): m is string => typeof m === 'string' && !!m.trim())
       .map((m) => m.trim()),
   ));
-};
-
-/** 只保留合法的协议值（非法值返回空串 = 未探测） */
-export const sanitizeApiTypeMap = (raw: unknown): Record<string, string> => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [model, apiType] of Object.entries(raw as Record<string, unknown>)) {
-    const normalized = normalizeModelApiType(apiType);
-    if (normalized) out[model] = normalized;
-  }
-  return out;
 };
 
 /**
@@ -144,18 +128,17 @@ export const sanitizeModelLimitFacts = (raw: unknown, models: string[]): Record<
 /**
  * 限值回填策略（specs/061 FR-001）。
  *
- * 三个阶段对同一份限值事实的处理不同，用一个显式策略而不是隐式规则区分：
- * - `apply`：探测派生对覆盖草稿已有值（阶段一与确认框里勾选 context 时）；
- * - `revert`：用解析值覆盖草稿（确认框里取消勾选 context 时——阶段一已写入的探测值
- *   必须撤掉，此时确认框是模态的、用户不可能编辑，覆盖是安全的）；
- * - `keep`：只填空位，不动已有值（阶段二重放，用户可能在确认后已经改过）。
+ * 回包到达与确认框两个时点对同一份限值事实的处理不同，用一个显式策略而不是隐式规则区分：
+ * - `apply`：探测派生对覆盖草稿已有值（回包到达时与确认框里勾选 context 时）；
+ * - `revert`：用解析值覆盖草稿（确认框里取消勾选 context 或跳过时——回包到达时已写入的
+ *   探测值必须撤掉，此时确认框是模态的、用户不可能编辑，覆盖是安全的）。
  */
-export type LimitFillPolicy = 'apply' | 'revert' | 'keep';
+export type LimitFillPolicy = 'apply' | 'revert';
 
 /**
  * 把自动获取到的模型合并进指定 provider 草稿：
  * - 已有模型的协议保持不变（不覆盖用户手动选择的结果）
- * - 新增模型使用探测结果；没有结果时留空（= 未探测，UI 显示默认协议）
+ * - 新增模型使用默认协议 Completion（不自动探测）
  * - 限值按回包的限值事实写进**显式值**（specs/061 FR-001），写入规则由 `policy` 决定
  * - 默认模型若仍在列表中则保留，否则取第一个
  */
@@ -163,7 +146,6 @@ export const mergeFetchedModels = (
   prev: ProviderDraft[],
   providerId: string,
   models: string[],
-  detected: Record<string, string>,
   modelLimits: Record<string, ModelLimitFacts>,
   policy: LimitFillPolicy,
 ): ProviderDraft[] => prev.map((p) => {
@@ -188,23 +170,21 @@ export const mergeFetchedModels = (
       draft.outputText = String(facts.probed.output);
       return;
     }
-    if (policy === 'keep' && draft.contextText !== undefined && draft.outputText !== undefined) return;
     draft.contextText = String(facts.context);
     draft.outputText = String(facts.output);
   };
   for (const name of models) {
-    const detectedType = detected[name] || '';
     const facts = modelLimits[name];
     const existing = byName.get(name);
     if (!existing) {
-      // 自动获取的新模型默认勾选「多模态」
-      const draft: ModelDraft = { name, apiType: detectedType, multimodal: true };
+      // 自动获取的新模型默认勾选「多模态」，协议取默认协议 Completion
+      const draft: ModelDraft = { name, apiType: DEFAULT_MODEL_API_TYPE, multimodal: true };
       applyLimits(draft, facts);
       byName.set(name, draft);
     } else {
-      // 既有模型：只补协议（空才补）与限值显式值
+      // 既有模型：只补缺失协议（空才补）与限值显式值
       const next: ModelDraft = { ...existing };
-      if (!existing.apiType && detectedType) next.apiType = detectedType;
+      if (!existing.apiType) next.apiType = DEFAULT_MODEL_API_TYPE;
       applyLimits(next, facts);
       byName.set(name, next);
     }

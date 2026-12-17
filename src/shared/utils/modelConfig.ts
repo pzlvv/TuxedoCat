@@ -49,15 +49,10 @@ export type ApiType = 'Anthropic' | 'Responses' | 'OpenAI';
 
 /**
  * 模型未显式配置协议时使用的默认协议。
- * 取 OpenAI Chat Completions：它是绝大多数服务商都兼容的接口，
- * 手动添加的模型默认走这里（自动获取的模型会探测后写入真实协议）。
+ * 取 OpenAI Chat Completions（UI 显示为 Completion）：它是绝大多数服务商都兼容的
+ * 接口，手动添加与自动获取的模型默认走这里；协议不做自动探测。
  */
 export const DEFAULT_API_TYPE: ApiType = 'OpenAI';
-
-/**
- * 自动探测协议时的优先级由 llm/apiTypes 的协议注册表决定
- * （每个协议类自带 probePriority，数值越小越优先）。
- */
 
 /** 把任意输入规范化为合法的 ApiType，非法值回退到 DEFAULT_API_TYPE */
 export function normalizeApiType(value: unknown): ApiType {
@@ -286,8 +281,8 @@ export function resolveModelLimitFacts(
  * - 已有且合法的 context/output/apiType/multimodal 保留，不做覆盖；
  * - 缺失的 context/output 从内置 MODEL_CONFIGS 注册表按模型名匹配补齐，
  *   匹配不到时回退到 FALLBACK_MODEL_PARAMS；
- * - apiType 不会被自动填默认值，只来自 apiTypeOverrides（设置面板）或已有值，
- *   保证「未探测过协议」的模型在下次自动获取时仍会被探测；
+ * - apiType 只来自 apiTypeOverrides（设置面板）或已有值；缺省时不写该字段，
+ *   由快照解析取默认协议（Completion / OpenAI）；
  * - multimodal 按 multimodalOverrides（设置面板）> 已有值 > 默认开启写入；
  * - context/output 按 limitOverrides（设置弹层显式值，specs/013 / specs/061）> 已有值 >
  *   注册表写入；override 为 `null`（清空）时跳过已有值直接取注册表——与「从未设置」的
@@ -326,8 +321,8 @@ export function normalizeModelTokenLimits(
   }
 
   // 2. 为 models 列表中的每个模型补齐缺失的 context/output
-  // apiType 只接受显式来源（面板传值 > 已有值），不会自动填充默认值：
-  // 未配置 apiType 的模型需要由「自动获取」探测后写入，否则探测会被跳过。
+  // apiType 只接受显式来源（面板传值 > 已有值），缺省时不写该字段——快照解析按
+  // DEFAULT_API_TYPE（Completion / OpenAI）取值，不在磁盘上强制补一份。
   // multimodal 多一级兜底：面板未传且已有值缺失时按默认开启写入。
   for (const rawModel of models) {
     const model = typeof rawModel === 'string' ? rawModel.trim() : '';

@@ -62,7 +62,7 @@ import {
 } from '../settingsRead.js';
 // 挂载代理部署（specs/051 FR-003 / FR-004）：闸门编排整块在 mountProxyDeploy.ts
 import { MountProxyDeploy } from './mountProxyDeploy.js';
-// 服务商模型目录与协议探测（设置页「自动获取模型」两阶段）整块在 providerModelProbe.ts
+// 服务商模型目录与上下文窗口（设置页「自动获取模型」）整块在 providerModelProbe.ts
 import { ProviderModelProbe } from './providerModelProbe.js';
 
 
@@ -185,7 +185,7 @@ export class WebviewMessageHandler {
   /** 消息类型 -> 处理器分发表（构造函数中构建一次） */
   private messageHandlers: Map<string, (msg: WebviewToHostMessage, ctx: WebviewRequestContext) => Promise<void> | void>;
 
-  /** 服务商模型目录与协议探测：三个入口对应 requestModels / fetchProviderModels / detectProviderModelApiTypes */
+  /** 服务商模型目录与上下文窗口：两个入口对应 requestModels / fetchProviderModels */
   private modelProbe: ProviderModelProbe;
 
   /** Overlay 部署闸门（specs/051）：拦截 / 部署 / 续跑整块在它里面 */
@@ -305,7 +305,6 @@ export class WebviewMessageHandler {
       // ===== 无副作用查询（直接调 core 查询函数并回推）=====
       entry('requestModels', () => this.modelProbe.requestModels()),
       entry('fetchProviderModels', (msg) => this.modelProbe.fetchProviderModels(msg)),
-      entry('detectProviderModelApiTypes', (msg) => this.modelProbe.detectProviderModelApiTypes(msg)),
       entry('requestLLMConfig', (msg) => this.handleRequestLLMConfig(msg)),
       entry('requestSettingsDefaults', () => this.handleRequestSettingsDefaults()),
       entry('requestSkills', (_msg, ctx) => this.handleRequestSkills(ctx)),

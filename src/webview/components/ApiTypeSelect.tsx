@@ -2,7 +2,7 @@ import React from 'react';
 import type { Colors } from '../types';
 import { t } from '../i18n';
 import { uiFontSizePx } from '../fontSize';
-import { UNCONFIGURED_MODEL_API_TYPE } from '../llmConfigDrafts';
+import { DEFAULT_MODEL_API_TYPE } from '../llmConfigDrafts';
 
 /** 模型协议可选项（顺序即优先级展示顺序） */
 const MODEL_API_TYPE_OPTIONS: Array<{ value: string; labelKey: string }> = [
@@ -44,7 +44,7 @@ export const ApiTypeSelect = React.memo(function ApiTypeSelect({
 }) {
   return (
     <select
-      value={value || UNCONFIGURED_MODEL_API_TYPE}
+      value={value || DEFAULT_MODEL_API_TYPE}
       onChange={(e) => onChange(providerId, index, e.target.value)}
       title={t('llmConfig.modelApiTypeTitle')}
       style={{
