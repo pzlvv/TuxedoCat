@@ -28,11 +28,22 @@ Edit / Write 拒绝**基于过期内容**的改动：文件在本会话最后一
 | 自己的写入 | Edit / Write 成功后把**从磁盘读回**的内容记成新指纹，同一会话里连续的多次 Edit 不需要插一次 Read |
 | 记录的生命周期 | 按会话隔离（子代理与跨工作区会话各自独立）；会话关闭 / 删除时清除；**不跨进程持久化**——Core 重启后第一次 Edit 会要求先 Read（保守方向） |
 | 不叠加守卫的边界 | Read 之后文件被删除：Edit 仍返回既有 `ENOENT` 文案；被改成不可解码内容：`Edit: read failed`。Write 新建（记录缺失 + 文件不存在）放行——新建没有可踩的旧内容 |
+| 判定时机 | 权限层（`permission.rs` 的 `base_check`，生成 diff 预览与确认框之前）与执行侧（`run_edit` / `run_write`）各判一次，共用 `read_guard::verify` |
 
 路径经同一个 `normalize` 处理（`canonicalize` 成功即取，失败退化为 `expand_path` 产物），
 `a.ts`、`./a.ts`、`sub/../a.ts` 落到同一条记录。
 
-## 3. 错误文案
+## 3. 拒绝时机与错误文案
+
+判定逻辑只有 `read_guard::verify` 一处，调用时机有前后两道：
+
+- **权限层前置**（`core-rs/src/permission.rs` 的 `base_check`）：`Edit` / `Write` 在生成
+  diff 预览与确认框之前先判一次。命中时权限结果是 `deny`、`message` 即下表文案，
+  且不携带 `beforeContent` / `afterContent` / 上下文 / 行号——`toolPermissionRequested`
+  照常下发（UI 借此上架失败卡片），宿主不打开 diff 窗口、webview 卡片没有 diff、
+  不弹确认框；该次调用以 `error` 收尾，文案原样交回模型。
+- **执行前最后一道闸**（`run_edit` / `run_write`）：权限判定与执行之间文件可能又被改，
+  执行侧仍跑同一个判定，命中时返回工具错误（`ToolOutcome::Error`）。
 
 两条文案在 `core-rs/src/read_guard.rs` 定义、单测逐字锁定：
 
@@ -40,11 +51,6 @@ Edit / Write 拒绝**基于过期内容**的改动：文件在本会话最后一
 | --- | --- |
 | 指纹不等 | `File has been modified since it was last read: <file_path>` + 展开后的绝对路径 + `Read the file again before editing it.` |
 | 从未读过且文件存在 | `Please read the file before editing it: <file_path>` + 绝对路径 + 要求先读取 |
-
-拒绝是**工具错误**（`ToolOutcome::Error`），不是权限拒绝：不走 `userChoice`、不弹确认框，
-因此 `manual` 模式下的 Edit 卡片 diff 照常展示。守卫只在 `run_edit` / `run_write` 一处判定，
-权限层（`permission.rs`）不复刻——权限层在授权前跑，在那里拒绝会让「确认框都不弹」与「工具执行
-报错」两种观感混在一起。
 
 ## 4. 事实归属
 
@@ -54,7 +60,7 @@ Edit / Write 拒绝**基于过期内容**的改动：文件在本会话最后一
 | --- | --- | --- |
 | 读取记录表 | Core（`core-rs/src/read_guard.rs`） | 不进总线、不落盘；宿主侧不读取 |
 | 记录写入 | `record_read` / `record_write` / `clear_session` 三个函数 | `run_read` / `run_edit` / `run_write` 只做接入点，不各自维护状态 |
-| 失效判定 | `read_guard::verify` | 判定矩阵只有这一处 |
+| 失效判定 | `read_guard::verify` | 判定矩阵只有这一处（权限层前置与执行前最后一道闸共用） |
 | 会话释放 | `Core::drop_session` | 与压缩标记、子代理注销同一处收口 |
 
 ## 5. 测试落点
@@ -63,5 +69,6 @@ Edit / Write 拒绝**基于过期内容**的改动：文件在本会话最后一
 | --- | --- |
 | 判定矩阵四行、路径归一、非法 UTF-8 指纹、两条文案 | `core-rs/src/read_guard_tests.rs` |
 | 外部改写后 Edit / Write 被拒且磁盘不变、重读后放行、连续两次 Edit、从未读过的已存在文件、Write 新建、片段 Read、会话隔离 | `core-rs/src/tools_write_edit_tests.rs` 的守卫专项组 |
+| 权限层前置拒绝（deny 且不带 diff、不弹确认框） | `core-rs/src/permission_tests.rs`、`core-rs/src/engine_tool_result_tests.rs` |
 | 会话释放清理 | `core-rs/src/engine_session_tests.rs` 的 `drop_session_clears_the_read_guard_records_of_that_session` |
-| 端到端（Read → 外部改写 → 拒绝 → 重读 → 成功） | `e2e/electron/assistant.spec.ts`（US-74） |
+| 端到端（Read → 外部改写 → 权限层直接拒绝（无确认框 / 无 diff）→ 重读 → 成功） | `e2e/electron/assistant.spec.ts`（US-74） |

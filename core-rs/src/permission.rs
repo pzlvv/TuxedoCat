@@ -446,6 +446,23 @@ fn normalize_tool_args(args: &Value) -> Value {
     }
 }
 
+/// 读后失效守卫的权限层前置判定（`docs/core/tool-read-guard.md` 第 3 节）。
+///
+/// 判定逻辑仍只有 `read_guard::verify` 一处；这里只负责把「该会话看到的当前字节」
+/// 交过去——`current` 与执行侧同口径（`Edit` 传 lossy 文本后的字节，`Write` 传原始
+/// 字节；文件不存在传 `None`）。`guard_session` 为 `None` 时不做判定（`decide`
+/// 的纯策略对照表口径）。
+fn read_guard_denial(
+    guard_session: Option<&str>,
+    cwd: &str,
+    path: &std::path::Path,
+    file_path: &str,
+    current: Option<&[u8]>,
+) -> Option<String> {
+    let session_id = guard_session?;
+    crate::read_guard::verify(session_id, cwd, path, file_path, current)
+}
+
 /// 工具自身的判定（相当于各工具的 `checkPermissions`）
 ///
 /// `cwd` 只在需要读盘的判定里使用（`Edit` / `Write` 的文件检查），
@@ -456,12 +473,17 @@ fn normalize_tool_args(args: &Value) -> Value {
 /// （`docs/core/conversation-work-view.md` 第 5 节）。权限层因此**不直接读盘**——
 /// 否则对话内新建的文件会被判成「不存在」，`Edit` 在授权前就被拒绝
 /// （`specs/defects/overlay-edit-and-card-links-read-real-disk.md`）。
+///
+/// `guard_session` 为 `Some(会话 id)` 时，`Edit` / `Write` 在生成 diff 预览与
+/// 确认框之前先跑读后失效守卫（`docs/core/tool-read-guard.md` 第 3 节）；
+/// `None` 表示只做纯权限策略判定（`decide` 的对照表口径）。
 fn base_check(
     tool_name: &str,
     args: &Value,
     cwd: &str,
     session_id: &str,
     files: &crate::tools::WorkViewState,
+    guard_session: Option<&str>,
 ) -> CheckResult {
     match tool_name {
         "Read" | "Grep" | "Glob" | "TodoWrite" | "WebSearch" | "WebFetch" => {
@@ -584,13 +606,29 @@ fn base_check(
             // `String(...)` 文本化（见 `diff_texts`）。
             let content_value = args.get("content").cloned().unwrap_or(Value::Null);
             let path = crate::tools::expand_path(cwd, file_path);
-            let before_content = if write_target_exists(cwd, file_path, files) {
+            let before_bytes = if write_target_exists(cwd, file_path, files) {
                 match files.read_bytes(&path) {
-                    Ok(bytes) => Value::String(String::from_utf8_lossy(&bytes).to_string()),
+                    Ok(bytes) => Some(bytes),
                     Err(err) => return CheckResult::deny(format!("权限检查失败: {err}")),
                 }
             } else {
-                Value::Null
+                None
+            };
+            // 读后失效守卫前置（`docs/core/tool-read-guard.md` 第 3 节）：注定被拒的
+            // 覆盖写不再生成 diff 预览与确认框（否则 UI 会先亮出一份马上被撤回的 diff）。
+            // `None`（新建）放行——新建没有可踩的旧内容。
+            if let Some(message) = read_guard_denial(
+                guard_session,
+                cwd,
+                &path,
+                file_path,
+                before_bytes.as_deref(),
+            ) {
+                return CheckResult::deny(message);
+            }
+            let before_content = match before_bytes {
+                Some(bytes) => Value::String(String::from_utf8_lossy(&bytes).to_string()),
+                None => Value::Null,
             };
             let diff = json!({
                 "beforeContent": before_content,
@@ -640,6 +678,20 @@ fn base_check(
                 Ok(content) => content,
                 Err(err) => return CheckResult::deny(format!("Failed to read file: {err}")),
             };
+            // 读后失效守卫前置（`docs/core/tool-read-guard.md` 第 3 节）：执行侧
+            // `run_edit` 在匹配 `old_string` 之前就做同一个判定，这里先判一次——
+            // 注定被拒的 Edit 不再生成 diff 预览、不弹确认框（否则 UI 会先亮出
+            // 一份马上被工具错误撤回的 diff）。入参口径与 `run_edit` 一致：传
+            // lossy 文本后的字节。
+            if let Some(message) = read_guard_denial(
+                guard_session,
+                cwd,
+                &path,
+                file_path,
+                Some(content.as_bytes()),
+            ) {
+                return CheckResult::deny(message);
+            }
             let old_string_raw = args.get("old_string").and_then(Value::as_str).unwrap_or("");
             let new_string_raw = args.get("new_string").and_then(Value::as_str).unwrap_or("");
             let replace_all = crate::tools::resolve_replace_all(args.get("replace_all"));
@@ -689,13 +741,15 @@ fn base_check(
 /// 隔离会话走 `resolve_tool_permission`，由它传入该会话的工作视图状态。
 #[cfg(test)]
 pub fn decide(tool_name: &str, args: &Value, agent_mode: &str, cwd: &str) -> Decision {
-    // 权限对照表单测不涉及会话级判定（Agent 的嵌套调用检查），传空串
+    // 权限对照表单测不涉及会话级判定（Agent 的嵌套调用检查），传空串；
+    // 读后失效守卫是会话状态判定，不在权限策略对照表口径内，传 None。
     let check = base_check(
         tool_name,
         args,
         cwd,
         "",
         &crate::tools::WorkViewState::workspace(),
+        None,
     );
     // auto 模式下 AskUserQuestion 不可用：不弹提问框，直接返回不可用结果
     // （对齐 PermissionPolicy.ts 的 auto 分支：覆盖工具自身的 checkPermissions，
@@ -851,7 +905,7 @@ pub fn resolve_tool_permission(
     files: &crate::tools::WorkViewState,
 ) -> (Value, Value) {
     let args = normalize_tool_args(raw_args);
-    let check = base_check(tool_name, &args, cwd, session_id, files);
+    let check = base_check(tool_name, &args, cwd, session_id, files, Some(session_id));
 
     // 改动内容（展示用）取自**工具自己的**权限结果，与下面按 agentMode 做的决策加工无关：
     // auto / risk 把 ask 自动放行为 allow 时，改动内容仍要保留，用户才看得到这次修改。
