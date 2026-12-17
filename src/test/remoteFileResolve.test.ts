@@ -1,11 +1,13 @@
 /**
- * openFile 路径 → 远程工作区引用的解析纯函数（specs/defects/remote-open-file-outside-workspace.md）。
+ * openFile 路径 → 远程工作区引用的解析纯函数。
  *
- * `src/host/remoteFileResolve.ts` 按顺序做两级解析：
- * 1. 打开集合的 `/` 前缀匹配（活动项优先，ElectronUIHost 既有语义原样搬入）；
- * 2. 前缀不中时回落到「来源视图所属工作区」——远程会话的工具路径是那台机器上的
- *    POSIX 绝对路径，即使在工作区外（/etc/hosts 等）也按该视图的 endpoint 打开。
- * 无来源视图、本地视图、非 `/` 开头路径一律返回 null（维持本地语义，不猜机器）。
+ * 判定口径（`specs/defects/remote-open-file-outside-workspace.md`、
+ * `specs/defects/multi-ssh-read-link-resolves-wrong-workspace-host.md`）：
+ * 1. 来源视图所属工作区在远程 → 机器归属就是该工作区的 endpoint；同机已打开工作区的
+ *    `/` 前缀命中只用来挑工作区根（活动项优先），不改变机器；
+ * 2. 来源视图所属工作区在本地 → 本地语义（返回 null），不被别的机器工作区劫持；
+ * 3. 无来源视图（`undefined`）→ 打开集合的 `/` 前缀匹配（活动项优先）；
+ * 4. 非 POSIX 绝对路径一律返回 null。
  *
  * 运行方式：npm run test:unit -- remote-file-resolve
  */
@@ -32,17 +34,36 @@ async function run(): Promise<void> {
   const localWin = localWorkspaceRef('D:\\work\\demo');
   // refs 已按「活动项优先」排好序（宿主职责），纯函数按序取第一个命中
 
-  // RT-2：工作区外路径 + 远程来源视图 → 该视图的 endpoint
+  // RT-3：工作区外路径 + 远程来源视图 → 该视图的 endpoint
   const outside = resolveRemoteFileWorkspace('/etc/hosts', [remoteA], remoteA);
   check('工作区外路径按来源视图解析为远程', outside !== null && endpointOf(outside.ref) === 'pz@lab-a');
   check('解析结果携带原始绝对路径', outside?.abs === '/etc/hosts');
 
-  // RT-3：不变量
-  const inRoot = resolveRemoteFileWorkspace('/home/pz/proj/src/main.ts', [remoteA, remoteB], remoteB);
-  check('root 内路径仍按打开集合解析（活动项优先）', inRoot !== null && endpointOf(inRoot.ref) === 'pz@lab-a');
+  // RT-1：多 SSH 工作区——链接路径前缀命中另一台机器的已打开工作区 root 时，
+  // 机器归属仍由来源视图所属工作区决定，不落到那台机器
+  const crossHost = resolveRemoteFileWorkspace('/home/pz/proj/src/main.ts', [remoteA, remoteB], remoteB);
+  check('前缀命中另一台机器的工作区时不改机器归属', crossHost !== null && endpointOf(crossHost.ref) === 'pz@lab-b');
+  check(
+    '跨机器命中时工作区根取来源视图工作区（路径在其 root 外）',
+    crossHost !== null && crossHost.ref.path === '/home/pz/other' && crossHost.abs === '/home/pz/proj/src/main.ts',
+  );
 
-  const inSecondRoot = resolveRemoteFileWorkspace('/home/pz/other/x.ts', [remoteA, remoteB], remoteA);
-  check('第二个远程 root 内路径命中它自己的引用', inSecondRoot !== null && endpointOf(inSecondRoot.ref) === 'pz@lab-b');
+  const crossHostReverse = resolveRemoteFileWorkspace('/home/pz/other/x.ts', [remoteA, remoteB], remoteA);
+  check(
+    '前缀命中另一台机器的工作区时（反向）仍按来源视图机器解析',
+    crossHostReverse !== null && endpointOf(crossHostReverse.ref) === 'pz@lab-a',
+  );
+
+  // RT-2：同一台机器上多个工作区——前缀命中仍按打开集合活动项优先挑工作区根
+  const remoteANested = remoteWorkspaceRef(
+    { host: 'lab-a', port: 22, user: 'pz', auth: { kind: 'sshPassword', password: 'x' } },
+    '/home/pz/proj/sub',
+  );
+  const sameHost = resolveRemoteFileWorkspace('/home/pz/proj/sub/x.ts', [remoteANested, remoteA], remoteA);
+  check(
+    '同机多工作区：前缀命中按活动项优先挑 root',
+    sameHost !== null && endpointOf(sameHost.ref) === 'pz@lab-a' && sameHost.ref.path === '/home/pz/proj/sub',
+  );
 
   check(
     'Windows 本地路径不判远程',
@@ -55,6 +76,10 @@ async function run(): Promise<void> {
   const localView = localWorkspaceRef('/home/pz/proj');
   check('本地来源视图的 root 外路径不判远程', resolveRemoteFileWorkspace('/etc/hosts', [localView], localView) === null);
   check('无来源视图（undefined）的 root 外路径不判远程', resolveRemoteFileWorkspace('/etc/hosts', [remoteA], undefined) === null);
+
+  // RT-4：来源视图是本地工作区——路径落在已打开远程工作区 root 内也走本地语义
+  const localViewUnderRemoteRoot = resolveRemoteFileWorkspace('/home/pz/proj/src/main.ts', [remoteA], localView);
+  check('本地来源视图不被远程工作区 root 前缀劫持', localViewUnderRemoteRoot === null);
 
   const underLocalRoot = resolveRemoteFileWorkspace('/home/pz/proj/a.ts', [localWin, localView], remoteB);
   check(

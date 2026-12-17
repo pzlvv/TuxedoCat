@@ -3,17 +3,22 @@
  *
  * 工具卡片链接的 `filePath` 是 core 读文件时那台机器上的路径：远程会话即使读工作区
  * **外**的文件（/etc/hosts、未打开的兄弟目录），路径也落在本会话所属机器上。
- * 解析分两级（specs/defects/remote-open-file-outside-workspace.md）：
+ * 机器归属由来源视图所属工作区决定（docs/architecture/contracts.md 第 1 节，
+ * specs/defects/remote-open-file-outside-workspace.md）：
  *
- * 1. 打开集合的 `/` 前缀匹配（调用方按「活动项优先」排好序）：原 ElectronUIHost 语义原样搬入；
- * 2. 前缀不中时回落到来源视图所属工作区——`UIHost.openFile` 第三参把视图交给宿主，
- *    宿主经 `getWorkspaceRefForView` 拿到所属引用后传入这里。
+ * 1. 来源视图工作区在远程（`endpoint` 非空）：机器就是它。只在**同一 endpoint** 的
+ *    已打开工作区里按 `/` 前缀匹配（活动项优先）挑工作区根，未命中用来源视图工作区
+ *    自身的 root——别的机器上同前缀的工作区 root 不参与
+ *    （specs/defects/multi-ssh-read-link-resolves-wrong-workspace-host.md）；
+ * 2. 来源视图工作区在本地：本地语义（返回 `null`），不被远程工作区 root 劫持；
+ * 3. 无来源视图（`view` 为 `null`）：只在打开集合里按 `/` 前缀匹配（活动项优先）——
+ *    无来源视图就无法判定机器归属，侧栏 `openLocalFile` 等本地调用点不能被误判成远程；
+ * 4. 其余（Windows 路径 / 相对路径 / 非字符串）返回 `null`。
  *
- * 其余一律返回 `null`（维持本地语义）：`view` 为 `null` 时不做活动工作区兜底——
- * 无来源视图就无法判定机器归属，侧栏 `openLocalFile` 等本地调用点不能被误判成远程。
  * 只依赖 `WorkspaceRef`，可在单测里直接使用。
  */
 
+import { workspaceEndpointKey } from './workspaceRef.js';
 import type { WorkspaceEndpoint, WorkspaceRef } from './workspaceRef.js';
 
 /** 命中的远程工作区引用与其机器上的绝对路径 */
@@ -41,11 +46,20 @@ export function posixRelWithinRoot(root: string, abs: string): string | null {
   return rel.length > 0 ? rel : null;
 }
 
+/** 该 root 是否覆盖这个 POSIX 绝对路径（根自身命中，同名前缀目录不算） */
+function coversPosixPath(root: string, abs: string): boolean {
+  const base = root.replace(/\/+$/, '');
+  return abs === base || abs.startsWith(`${base}/`);
+}
+
 /**
  * 把文件路径解析到一台远程机器上；解析不出（本地语义）返回 `null`。
  *
  * `refs`：打开集合，已按「活动项优先」排序；`viewRef`：来源视图所属工作区引用，
  * `undefined` 表示无来源视图（宿主主动调用 / 单视图宿主）。
+ *
+ * 机器归属只看 `viewRef`（见文件头第 1、2 条）：打开集合里别的机器的同前缀 root
+ * 不能改机器——多 SSH 工作区下那会把来源视图的链接 SFTP 到另一台机器。
  */
 export function resolveRemoteFileWorkspace(
   filePath: string,
@@ -53,18 +67,25 @@ export function resolveRemoteFileWorkspace(
   viewRef: WorkspaceRef | undefined,
 ): RemoteFileResolution | null {
   if (typeof filePath !== 'string' || !filePath.startsWith('/')) return null;
+  if (viewRef) {
+    const viewEndpoint = viewRef.endpoint;
+    if (!viewEndpoint) return null;
+    const machine = workspaceEndpointKey(viewRef);
+    for (const ref of refs) {
+      const endpoint = ref.endpoint;
+      if (!endpoint) continue;
+      if (workspaceEndpointKey(ref) !== machine) continue;
+      if (!coversPosixPath(ref.path, filePath)) continue;
+      return { ref: { ...ref, endpoint }, abs: filePath };
+    }
+    // 同机没有工作区覆盖该路径（工作区外文件）：仍按来源视图工作区那台机器读
+    return { ref: { ...viewRef, endpoint: viewEndpoint }, abs: filePath };
+  }
   for (const ref of refs) {
     const endpoint = ref.endpoint;
     if (!endpoint) continue;
-    const root = ref.path.replace(/\/+$/, '');
-    if (filePath === root || filePath.startsWith(`${root}/`)) {
-      return { ref: { ...ref, endpoint }, abs: filePath };
-    }
-  }
-  // 前缀不中：来源视图所属工作区是远程时，工具路径仍是那台机器上的绝对路径
-  const viewEndpoint = viewRef?.endpoint;
-  if (viewEndpoint) {
-    return { ref: { ...viewRef, endpoint: viewEndpoint }, abs: filePath };
+    if (!coversPosixPath(ref.path, filePath)) continue;
+    return { ref: { ...ref, endpoint }, abs: filePath };
   }
   return null;
 }
