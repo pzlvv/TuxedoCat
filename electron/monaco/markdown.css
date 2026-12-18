@@ -100,9 +100,11 @@ body { padding-top: var(--bar-height); }
 
 /* ── 渲染视图 ── */
 
-/* 正文宽度跟随窗口：不设字宽上限（宽屏铺满、窄屏收缩），长行内容各自横向滚动——
-   pre / table 带 overflow: auto，图片 max-width: 100%。 */
-.markdown-body { padding: 32px 28px 64px; }
+/* 正文最大宽度按物理尺寸固定（主进程把目标 cm 换算成 CSS px 经 markdown-init 下发，
+   页面落到 article 的 inline max-width）：窗口更宽时保持该宽度水平居中，更窄时随
+   窗口收紧，不出现整页横向滚动；长行内容各自横向滚动——pre / table 带
+   overflow: auto，图片 max-width: 100%。 */
+.markdown-body { width: 100%; margin: 0 auto; padding: 32px 28px 64px; }
 
 /* 窄窗口收窄左右留白，避免正文可用宽度被 padding 吃掉 */
 @media (max-width: 720px) {

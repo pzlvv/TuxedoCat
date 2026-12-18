@@ -292,6 +292,9 @@ export function useAppHandlers(props: UseAppHandlersProps): UseAppHandlersReturn
         createdAt: now,
         updatedAt: now,
         messageCount: 1,
+        // 归属随已受理消息带上：新对话的发布入口在对话列表 ⋯ 菜单里，本地占位项
+        // 不能等到下一次权威列表才拿到归属（docs/core/overlay-publish.md 第 5 节）。
+        storage: wire.storage,
         ...(props.parentSessionId ? { parentSessionId: props.parentSessionId } : {}),
       }, ...prev];
     });

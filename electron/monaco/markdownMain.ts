@@ -58,6 +58,8 @@ type DiffReply =
 
 interface MarkdownInitData {
   title?: unknown;
+  /** 渲染正文最大宽度（CSS px；主进程按显示器物理尺寸换算目标 cm，见 displayMetrics.ts） */
+  bodyMaxWidthPx?: unknown;
   bodyHtml?: unknown;
   text?: unknown;
   /** 行定位目标（specs/066）：`select` 决定全文档是否划选（Read 选中、Edit 只定位） */
@@ -382,6 +384,10 @@ function onInit(data: MarkdownInitData): void {
   state.mode = wantsChanges ? 'changes' : (lineTarget ? 'full' : 'rendered');
   // 窗口标题随打开对象变化：构建期 <title> 只是兜底，文档标题在这里落定
   if (typeof data.title === 'string' && data.title) document.title = data.title;
+  // 固定物理最大宽度（主进程换算出的 CSS px）：窗口更宽时居中留白，更窄时随窗口收紧
+  if (typeof data.bodyMaxWidthPx === 'number' && data.bodyMaxWidthPx > 0) {
+    article.style.maxWidth = `${data.bodyMaxWidthPx}px`;
+  }
   buildTitlebar();
   article.innerHTML = state.bodyHtml;
   applyMode();

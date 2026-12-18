@@ -10,12 +10,12 @@ import { postMessage } from './webviewEnv';
 /**
  * Overlay 分支发布菜单 / 弹框（`docs/core/overlay-publish.md` 第 5 节）。
  *
- * 组件本身不渲染触发器：App 把整个对话的 contextmenu 转成 `open(x, y)`（只在
- * `isolated` 顶层对话启用），入口因此不依赖会话头部按钮。
+ * 组件本身不渲染触发器：对话列表的 ⋯ 菜单发布项经 App 调 `open(x, y)`（只在顶层
+ * 对话挂载），不提供会话区域 / 列表右键入口，也不依赖会话头部按钮。
  *
  * 只负责「用户动作 → webview 消息」与「Core 事实 → 菜单 / 弹框」：
- * - 右键会话：清掉上一次状态后向宿主索取最新状态；
- * - 菜单 ready 才打开分支名弹框；blocked 只显示原因，发布项禁用；
+ * - 打开发布菜单：清掉上一次状态后向宿主索取最新状态；
+ * - 状态 ready 时直接打开分支名弹框；blocked 时留在菜单里显示原因并禁用发布项；
  * - 发布结果（成功 / 失败）由宿主推回，本组件不计算 git 事实。
  */
 interface OverlayPublishProps {
@@ -29,10 +29,10 @@ interface OverlayPublishProps {
   publishDisabledReason: string | null;
 }
 
-/** 会话区域的右键入口：由 App 把整个对话的 contextmenu 转成菜单打开请求。 */
+/** 对话列表 ⋯ 菜单的发布入口：由 App 把发布项点击转成菜单打开请求。 */
 export interface OverlayPublishHandle {
-  /** `autoOpenDialog`：对话列表 ⋯ 菜单点发布时跳过菜单，状态 ready 后直接开分支名弹框。 */
-  open: (x: number, y: number, autoOpenDialog?: boolean) => void;
+  /** 打开后等状态返回：ready 直接开分支名弹框，blocked 留在菜单里显示原因。 */
+  open: (x: number, y: number) => void;
 }
 
 interface MenuPosition {
@@ -115,14 +115,13 @@ export const OverlayPublish = React.forwardRef<OverlayPublishHandle, OverlayPubl
   const open = React.useCallback((
     clientX: number,
     clientY: number,
-    autoOpenDialog = false,
   ): void => {
     // 清旧状态：菜单先显示「检查中」，不让上一次的 blocked 冒充当前事实。
     onReset();
     setError(null);
     setSubmitting(false);
     setDialogOpen(false);
-    autoDialogRef.current = autoOpenDialog;
+    autoDialogRef.current = true;
     const x = Math.max(4, Math.min(clientX, window.innerWidth - MENU_WIDTH - 4));
     const y = Math.max(4, Math.min(clientY, window.innerHeight - MENU_HEIGHT - 4));
     setMenu({ x, y });
