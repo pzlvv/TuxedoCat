@@ -9,7 +9,8 @@
  *
  * 主题由主进程推送（`terminal:theme`），字号在开窗时经 query 注入、运行期不热切
  * （FR-009）。复制（选中即复制 + 快捷键复制）写走主进程 clipboard 模块（FR-005）；
- * 粘贴交给 xterm 的原生 `paste` 处理，`Ctrl+/` 的补映射见 `attachKeyHandlers` 的说明。
+ * 粘贴交给 xterm 的 `paste` 处理——快捷键走原生 paste 事件，鼠标中键见
+ * `attachMiddleClickPaste`；`Ctrl+/` 的补映射见 `attachKeyHandlers` 的说明。
  */
 
 import { Terminal } from '@xterm/xterm';
@@ -114,6 +115,7 @@ function createPane(tab: TerminalTab): PaneView {
   });
   attachKeyHandlers(term);
   attachCopyOnSelect(term);
+  attachMiddleClickPaste(term, host);
   const view: PaneView = { id: tab.id, term, fit, host };
   panes.set(tab.id, view);
   return view;
@@ -161,6 +163,7 @@ function focusActivePaneTerm(): void {
  *    对端开启 bracketed paste 时加括号，再经 `onData` 进 stdin。自实现一份必然与它重复：
  *    自定义处理器的 `return false` 只表示「xterm 别再处理这个键」，**不取消浏览器默认动作**，
  *    原生 `paste` 照样发生（specs/defects/terminal-ctrl-shift-v-pastes-twice.md）。
+ *    鼠标中键没有原生 `paste` 事件可搭，另走 `attachMiddleClickPaste`（同一条 `term.paste`）。
  * 2. 补 `Ctrl+/` → `^_`：xterm 的映射表没有斜杠键，键会被静默吞掉、不发任何字节
  *    （specs/defects/terminal-ctrl-slash-dropped.md）。补出来的字节仍经 `term.input` →
  *    本页 `onData` → `api.input` 上行，不新增第二条写 stdin 的通道。
@@ -196,6 +199,35 @@ function attachCopyOnSelect(term: Terminal): void {
     const selection = term.getSelection();
     if (selection.length > 0) api.copyText(selection);
   });
+}
+
+/**
+ * 鼠标中键粘贴（docs/hosts/electron-multi-workspace.md 第 14.4 节）：中键在终端里的
+ * 惯例动作是粘贴。剪贴板文本经主进程 `clipboard` 读回（与复制同一条路径；渲染端的
+ * `navigator.clipboard.readText` 受权限策略约束），再交 xterm 自己的 `paste`——换行
+ * 归一为 `\r`、对端开启 bracketed paste 时加括号，与快捷键粘贴同一套变换，不另写
+ * 一条 stdin 上行路径。
+ *
+ * 拦默认动作的那两句：`mousedown` 的 `preventDefault` 挡掉 Chromium 的自动滚动
+ * （Windows / Linux 中键按下的默认行为）；`mouseup` / `auxclick` 挡掉浏览器在抬起时
+ * 把主选区贴进 helper textarea（Linux 中键粘贴的默认行为）——不挡就会与这里的
+ * `term.paste` 各写一次 stdin。默认动作被拦掉后浏览器不再替我们做 mousedown 的聚焦，
+ * 焦点显式交回 xterm。
+ */
+function attachMiddleClickPaste(term: Terminal, host: HTMLElement): void {
+  host.addEventListener('mousedown', (event: MouseEvent) => {
+    if (event.button !== 1) return;
+    event.preventDefault();
+    term.focus();
+    void api.readClipboard().then((text) => {
+      if (text.length > 0) term.paste(text);
+    });
+  });
+  const swallowMiddle = (event: MouseEvent): void => {
+    if (event.button === 1) event.preventDefault();
+  };
+  host.addEventListener('mouseup', swallowMiddle);
+  host.addEventListener('auxclick', swallowMiddle);
 }
 
 // ---------- 标签条渲染 ----------

@@ -25,6 +25,7 @@ const api: TerminalAPI = {
   copyText: (text: string) => {
     ipcRenderer.send('terminal:copy', text);
   },
+  readClipboard: () => ipcRenderer.invoke('terminal:read-clipboard'),
   onTabs: (listener: (tabs: readonly TerminalTab[]) => void) => {
     ipcRenderer.on('terminal:tabs', (_event, tabs: readonly TerminalTab[]) => listener(tabs));
   },

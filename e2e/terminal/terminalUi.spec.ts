@@ -14,7 +14,7 @@ import { openStaticPage } from '../helpers/webviewHarness';
  *   （开窗 / 新建 / 切换 / 重连就绪，docs/hosts/electron-multi-workspace.md 第 14.4 节）；
  * - 断开态覆盖层（原因 + 重连按钮）与重连动作（FR-007）；连接中的 logo 加载动画
  *   （红色警示只属于断开态）；
- * - 主题推送跟随（FR-009）；选中即复制与复制 / 粘贴快捷键（FR-005）；
+ * - 主题推送跟随（FR-009）；选中即复制、复制 / 粘贴快捷键与鼠标中键粘贴（FR-005）；
  * - 标签切换快捷键推方向（`terminal:switch-tab`，US-55 验收 6 的页面侧；
  *   主进程 before-input-event 拦截属真实 SSH 链路，按未覆盖段豁免）。
  *
@@ -74,6 +74,8 @@ const FAKE_API_INIT = `
     // 与主进程 clipboard.writeText 同口径：假 API 也写到真实系统剪贴板，粘贴侧
     // （xterm 原生 paste，读的是系统剪贴板）才与复制侧对得上
     copyText: (text) => { state.clipboard = text; return navigator.clipboard.writeText(text); },
+    // 与主进程 clipboard.readText 同口径：中键粘贴读的是同一个系统剪贴板
+    readClipboard: async () => navigator.clipboard.readText(),
     onTabs: (fn) => state.listeners.tabs.push(fn),
     onOutput: (fn) => state.listeners.output.push(fn),
     onTheme: (fn) => state.listeners.theme.push(fn),
@@ -422,6 +424,44 @@ test('选中即复制：拖选即写剪贴板，取消选中不覆盖', async ()
   await page.mouse.click(box.x + 4, box.y + 8);
   await page.waitForTimeout(50);
   expect((await state(page)).clipboard).toBe(copied);
+});
+
+test('鼠标中键粘贴：读剪贴板经 xterm paste 写 stdin，与快捷键同一套变换', async () => {
+  const { page } = handle;
+  const rows = page.locator('#pane-1 .xterm-rows');
+  const box = await rows.boundingBox();
+  if (!box) throw new Error('xterm rows not rendered');
+  const sendInputs = () => page.evaluate(() => (window as unknown as TerminalTestWindow)
+    .__terminalState.inputs.filter((i) => i.tabId === 1).map((i) => i.data));
+  const middleClick = async (): Promise<void> => {
+    await page.mouse.move(box.x + 40, box.y + 8);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.up({ button: 'middle' });
+  };
+  // 剪贴板写是异步提交的（与「复制选区与粘贴快捷键」同一观测口径）：等它读得出来再中键；
+  // 系统剪贴板在 Windows 上按 CRLF 存多行文本，读回后归一成 LF 再比对
+  const writeClipboard = async (text: string): Promise<void> => {
+    await page.evaluate((value) => navigator.clipboard.writeText(value), text);
+    await expect
+      .poll(async () => page.evaluate(() => navigator.clipboard.readText()
+        .then((t) => t.replace(/\r\n/g, '\n'))
+        .catch(() => '')))
+      .toBe(text);
+  };
+
+  await writeClipboard('middle-paste');
+  await middleClick();
+  await expect.poll(sendInputs).toEqual(['middle-paste']);
+
+  // 远端 shell 打开 bracketed paste（CSI ? 2004 h）：中键与快捷键走同一条 xterm 变换
+  await page.evaluate(() => (window as unknown as TerminalTestWindow).__terminalCtl.emitOutput(1, '\x1b[?2004h'));
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    (window as unknown as TerminalTestWindow).__terminalState.inputs.length = 0;
+  });
+  await writeClipboard('line1\nline2');
+  await middleClick();
+  await expect.poll(sendInputs).toEqual(['\x1b[200~line1\rline2\x1b[201~']);
 });
 
 test('标签切换快捷键推方向：切相邻终端标签并环绕（US-55 验收 6 的页面侧）', async () => {

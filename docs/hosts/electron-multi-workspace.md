@@ -408,8 +408,8 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
   断开 / 连接中的标签不可输入，焦点不落到覆盖层底下。
 - 窗口尺寸变化实时同步远端 PTY（`setWindow`）：通道建立以发起时刻的窗口尺寸为 PTY 初值，就绪前的 resize 先记账、就绪后补齐；
   滚动回看缓冲不少于 1000 行。
-- 剪贴板：选中即复制（PuTTY 惯例）——非空选区即时写剪贴板，取消选中不写、保留最近一次选区；快捷键复制
-  （Windows / Linux `Ctrl+Shift+C`、macOS `Cmd+C`，有选区才拦）写走主进程 `clipboard`；粘贴由 xterm 原生 `paste` 处理。
+- 剪贴板：选中即复制（PuTTY 惯例）——非空选区即时写剪贴板，取消选中不写、保留最近一次选区；快捷键复制（Windows / Linux `Ctrl+Shift+C`、macOS `Cmd+C`，有选区才拦）写走主进程 `clipboard`；粘贴由 xterm 原生 `paste` 处理。
+  鼠标中键（button 1）粘贴落同一条 `paste`：剪贴板文本经主进程 `clipboard` 读回（渲染端 `navigator.clipboard` 受权限策略约束）后交 xterm 变换（换行归一为 `\r`、对端开启 bracketed paste 时加括号），中键的自动滚动默认动作被拦截。
 - 控制键补映射：xterm 的映射不含斜杠键，`Ctrl+/` 被静默吞掉、不发字节（`^_` 0x1F 是 readline 的 undo 与 vim / emacs 的撤销）；
   宿主按用户打出的字符（不是 `code`，德语布局 `/` 在 `Shift+7`）补这一条，字节仍经 `onData` 进 stdin，xterm 已能映射的组合不重复发。
 - 标签切换快捷键：「下一标签 / 上一标签」（与工作区标签页同一组合与改键偏好，见第 5 节）
