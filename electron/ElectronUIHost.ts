@@ -45,6 +45,13 @@ import { viewerWindowWebPreferences } from './viewerWindowPrefs.js';
 import { tt } from '../src/host/i18n.js';
 import { imageMimeFor, classifyFileForOpen } from './fileTypes.js';
 import { remoteFileReaderFor, sharedClientFor } from './sidebarFilesRemote.js';
+import {
+  MARKDOWN_BODY_MAX_WIDTH_CM,
+  markdownBodyMaxWidthPx,
+  pickMonitorPhysicalWidthCm,
+  queryMonitorPhysicalSizes,
+  type MonitorPhysicalSize,
+} from './displayMetrics.js';
 import { connectionReadyFileInvalidation } from './connectionReadySidebar.js';
 import { localGitRunner } from './sidebarDocView.js';
 import { fileContentRunner, localFileContentRunner, readGitFileFacts } from './gitFileContent.js';
@@ -152,6 +159,8 @@ export class ElectronUIHost implements UIHost {
   private markdownPreviewSender: WebContents | undefined;
   /** `markdown-window-control` 监听是否已注册（每宿主一次） */
   private markdownControlsRegistered = false;
+  /** 显示器物理尺寸查询缓存（WMI 查询约 2s；硬件变化后下次启动重新取） */
+  private monitorPhysicalSizes: Promise<MonitorPhysicalSize[]> | undefined;
 
   /** 内部日志实现（console 前缀 + 落盘：宿主诊断不进日志文件就查不到问题） */
   private writeLog(...args: unknown[]): void {
@@ -1149,6 +1158,36 @@ export class ElectronUIHost implements UIHost {
     });
   }
 
+  /** 显示器物理尺寸查询（首次查询后缓存；失败不缓存，下次重试） */
+  private monitorPhysicalSizesForBody(): Promise<MonitorPhysicalSize[]> {
+    if (!this.monitorPhysicalSizes) {
+      this.monitorPhysicalSizes = queryMonitorPhysicalSizes().catch((error: unknown) => {
+        this.monitorPhysicalSizes = undefined;
+        throw error;
+      });
+    }
+    return this.monitorPhysicalSizes;
+  }
+
+  /**
+   * 当前窗口所在显示器上的 Markdown 正文最大宽度（CSS px）：最大物理宽度固定为
+   * `MARKDOWN_BODY_MAX_WIDTH_CM`，按该显示器物理宽度与 DIP 宽度换算（见 displayMetrics.ts）。
+   */
+  private async markdownBodyMaxWidthPx(win: BrowserWindowCtor): Promise<number> {
+    const display = screen.getDisplayMatching(win.getBounds());
+    let physicalWidthCm: number | null = null;
+    try {
+      physicalWidthCm = pickMonitorPhysicalWidthCm(await this.monitorPhysicalSizesForBody(), display.size);
+    } catch (error) {
+      this.log('读取显示器物理尺寸失败，按 CSS 参考像素密度换算 Markdown 正文宽度:', error);
+    }
+    return markdownBodyMaxWidthPx({
+      maxWidthCm: MARKDOWN_BODY_MAX_WIDTH_CM,
+      displayCssWidthPx: display.size.width,
+      physicalWidthCm,
+    });
+  }
+
   /**
    * 打开内置 Markdown 预览窗口：侧栏双击与聊天文件链接（US-42 / US-38）都进这里。
    *
@@ -1207,6 +1246,8 @@ export class ElectronUIHost implements UIHost {
     // 预览页里的 http(s) / mailto 链接是 target=_blank：不拦的话 Electron 会新开一个
     // 应用内窗口装外部页面（默认 setWindowOpenHandler 行为），这里统一交给系统浏览器
     guardViewNavigation(win.webContents, 'markdown-preview');
+    // 正文最大物理宽度的换算与页面加载并行（首次在 Windows 上要跑一次 WMI 查询）
+    const bodyMaxWidthPxPromise = this.markdownBodyMaxWidthPx(win);
     await win.loadFile(indexPath);
     this.trackViewerWindow(win);
     // 预先捕获引用：closed 回调里窗口已销毁，再取 webContents 会抛错
@@ -1217,8 +1258,10 @@ export class ElectronUIHost implements UIHost {
     });
     // 渲染 HTML 在主进程生成并净化；源文一并下发供全文档 / 变更两档（页内 Monaco）展示，
     // 三档视图都由页面维护。loadFile 完成后页面已挂上消息监听，发送不丢
+    const bodyMaxWidthPx = await bodyMaxWidthPxPromise;
     win.webContents.send('markdown-init', {
       title,
+      bodyMaxWidthPx,
       bodyHtml: await getMarkdownPreviewBodyHtml(init.content),
       text: init.content,
       lineTarget: init.lineTarget,

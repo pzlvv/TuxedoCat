@@ -151,13 +151,68 @@ test('US-38 md 文件链接打开 Markdown 预览窗口（默认渲染视图）'
   await expect(modes.nth(0)).toHaveAttribute('aria-pressed', 'false');
   await expect(modes.nth(1)).toHaveAttribute('aria-pressed', 'false');
 
-  // 渲染正文宽度跟随窗口（electron/monaco/markdown.css 的 .markdown-body 不设字宽
-  // 上限）：article 撑满窗口内容宽度，而不是居中留白。
-  const widths = await previewPage.evaluate(() => ({
-    article: document.querySelector('article.markdown-body')!.getBoundingClientRect().width,
-    viewport: window.innerWidth,
-  }));
-  expect(Math.abs(widths.article - widths.viewport)).toBeLessThanOrEqual(1);
+  // 渲染正文最大宽度按物理尺寸固定（electron/displayMetrics.ts 把 33cm 按显示器
+  // 物理尺寸换算成 CSS px，经 markdown-init 落到 article 的 inline max-width）：
+  // 窗口更宽时保持该宽度居中，更窄时随窗口收紧，不出现整页横向滚动。
+  const setWidth = async (width: number): Promise<void> => {
+    const result = await mainEval<string>(app, `(function(){try{
+      const e = process.mainModule ? process.mainModule.require('electron') : require('electron');
+      const w = e.BrowserWindow.getAllWindows().find(function(win){
+        try { return !win.isDestroyed() && win.webContents.getURL().indexOf('monaco/markdown.html') >= 0; } catch (err) { return false; }
+      });
+      if (!w) return 'no-window';
+      w.setSize(${width}, 720);
+      return 'ok';
+    } catch (err) { return 'ERR ' + err.message; }})()`);
+    expect(result).toBe('ok');
+  };
+  const geometry = () => previewPage.evaluate(() => {
+    const article = document.querySelector('article.markdown-body') as HTMLElement;
+    const rect = article.getBoundingClientRect();
+    return {
+      maxWidth: Number.parseFloat(article.style.maxWidth),
+      width: rect.width,
+      leftGap: rect.left,
+      rightGap: window.innerWidth - rect.right,
+      viewport: window.innerWidth,
+      scrollWidth: document.scrollingElement?.scrollWidth ?? 0,
+    };
+  });
+
+  const initial = await geometry();
+  expect(initial.maxWidth).toBeGreaterThan(0);
+  expect(Math.abs(initial.width - Math.min(initial.maxWidth, initial.viewport))).toBeLessThanOrEqual(1);
+  expect(initial.scrollWidth).toBeLessThanOrEqual(initial.viewport + 1);
+
+  // 更窄的窗口：正文随窗口收紧（宽度 = 视口宽度），不出现整页横向滚动
+  await setWidth(600);
+  await expect.poll(async () => {
+    const current = await geometry();
+    return current.viewport < current.maxWidth - 50
+      && Math.abs(current.width - current.viewport) <= 1
+      && current.scrollWidth <= current.viewport + 1;
+  }, { timeout: 10_000 }).toBe(true);
+
+  // 文档内容变长也不撑出横向滚动（正文仍受窗口 / 最大宽度约束）
+  await fs.promises.writeFile(
+    path.join(workspaceDir, 'README.md'),
+    `# 工作区\n\n${'长'.repeat(300)}\n`,
+    'utf-8',
+  );
+  await expect(previewPage.locator('article.markdown-body p')).toContainText('长长长', { timeout: 10_000 });
+  const narrow = await geometry();
+  expect(Math.abs(narrow.width - narrow.viewport)).toBeLessThanOrEqual(1);
+  expect(narrow.scrollWidth).toBeLessThanOrEqual(narrow.viewport + 1);
+
+  // 更宽的窗口：正文保持固定最大宽度并水平居中（两侧各留 200px 余量）
+  await setWidth(Math.ceil(initial.maxWidth) + 400);
+  await expect.poll(async () => {
+    const current = await geometry();
+    return current.viewport >= current.maxWidth + 200
+      && Math.abs(current.width - current.maxWidth) <= 1
+      && Math.abs(current.leftGap - current.rightGap) <= 1
+      && current.scrollWidth <= current.viewport + 1;
+  }, { timeout: 10_000 }).toBe(true);
 });
 
 test('US-38 md 链接带行号定位默认全文档', async () => {
