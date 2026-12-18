@@ -496,8 +496,8 @@ export class WebviewMessageHandler {
   }
 
   /**
-   * Overlay 发布状态（specs/065 FR-002）：每次右键都向 Core 取最新事实，宿主不缓存。
-   * 失败也回一条 blocked 状态，界面按 reason 显示可读原因。
+   * Overlay 发布状态（specs/065 FR-002）：每次打开发布菜单都向 Core 取最新事实，
+   * 宿主不缓存。失败也回一条 blocked 状态，界面按 reason 显示可读原因。
    */
   private async handleRequestWorkViewPublishState(sessionId: string): Promise<void> {
     let state: WorkViewPublishState;

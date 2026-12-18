@@ -1369,31 +1369,11 @@ const App = () => {
   }
 
   /**
-   * 发布入口跟随 Overlay 对话本身（`docs/core/overlay-publish.md` 第 5 节）：整个 webview 会话区域
-   * 右键都打开同一套 publish 菜单，不再在会话头部渲染独立分支按钮。
-   *
-   * `defaultPrevented` 让位给既有局部右键菜单（例如消息时间线状态点的回退菜单）。
+   * 发布入口只有对话列表项的 ⋯ 菜单一处（`docs/core/overlay-publish.md` 第 5 节）：
+   * 顶层对话挂载 OverlayPublish，由 ConversationTreeItem 的 ⋯ 菜单发布项触发；
+   * 不提供会话区域 / 对话列表的右键入口，也不在会话头部渲染独立分支按钮。
    */
-  // 顶层对话都可右键（运行中也一样）；是否 Overlay 由菜单项自己置灰并给 hint。
-  const publishEntryEnabled = currentSessionId !== null && !parentSessionId;
-  const handleConversationContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
-    if (!publishEntryEnabled || event.defaultPrevented) return;
-    const overlayPublish = publishRef.current;
-    if (!overlayPublish) return;
-    event.preventDefault();
-    overlayPublish.open(event.clientX, event.clientY);
-  };
-
-  /** 浮窗 / VS Code 的对话列表在 webview 内且 portal 到 body：单独接当前对话的右键。 */
-  const handleConversationListContextMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
-    if (!publishEntryEnabled) return;
-    const item = (event.target as HTMLElement).closest<HTMLElement>('[data-session-id]');
-    if (!item || item.dataset.sessionId !== currentSessionIdRef.current) return;
-    const overlayPublish = publishRef.current;
-    if (!overlayPublish) return;
-    event.preventDefault();
-    overlayPublish.open(event.clientX, event.clientY);
-  };
+  const overlayPublishMounted = currentSessionId !== null && !parentSessionId;
 
   return (
     <>
@@ -1425,8 +1405,6 @@ const App = () => {
       <div
         key={`locale-${localeVersion}`}
         className={`app-viewport w-full flex flex-col overflow-hidden ${theme}`}
-        data-overlay-publish-enabled={publishEntryEnabled ? 'true' : 'false'}
-        onContextMenu={handleConversationContextMenu}
         style={{
           backgroundColor: 'transparent',
           color: colors.textPrimary,
@@ -1508,7 +1486,6 @@ const App = () => {
                 return (
                 <div
                   className="conversation-dropdown"
-                  onContextMenu={handleConversationListContextMenu}
                   onScroll={handleConversationScroll}
                   style={{
                     width: '400px',
@@ -1591,7 +1568,7 @@ const App = () => {
                           }}
                           onPublishOverlay={(sessionId, x, y) => {
                             if (sessionId !== currentSessionIdRef.current) return;
-                            publishRef.current?.open(x, y, true);
+                            publishRef.current?.open(x, y);
                           }}
                           colors={colors}
                           formatRelativeTime={formatRelativeTime}
@@ -1861,7 +1838,7 @@ onClick={handleNewConversation}
             onApply={handleApplyDefaults}
           />
         )}
-        {publishEntryEnabled && currentSessionId ? (
+        {overlayPublishMounted && currentSessionId ? (
           <OverlayPublish
             ref={publishRef}
             sessionId={currentSessionId}
