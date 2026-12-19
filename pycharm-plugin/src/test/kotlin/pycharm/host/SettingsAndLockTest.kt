@@ -96,6 +96,8 @@ class SettingsAndLockTest {
         assertEquals("", llm["activeProvider"]!!.jsonPrimitiveContent())
         assertEquals(true, llm["webSearch"]!!.jsonPrimitiveContent().toBoolean())
         assertEquals("high", llm["thinkingEffort"]!!.jsonPrimitiveContent())
+        // 压缩强度档位默认值（specs/067）：与 TS DEFAULT_COMPACT_LEVEL 同值
+        assertEquals("high", llm["compactLevel"]!!.jsonPrimitiveContent())
         assertEquals("risk", snapshot["defaultAgentMode"]!!.jsonPrimitiveContent())
         assertEquals(131072L, llm["maxTokens"]!!.jsonPrimitiveContent().toLong())
         val fallback = llm["modelLimitsFallback"]!!.jsonObject
@@ -107,7 +109,7 @@ class SettingsAndLockTest {
             fallback.keys,
         )
         assertEquals(
-            setOf("activeProvider", "webSearch", "thinkingEffort", "model", "maxTokens", "enableUsageStats", "providers", "modelLimitsFallback"),
+            setOf("activeProvider", "webSearch", "thinkingEffort", "compactLevel", "model", "maxTokens", "enableUsageStats", "providers", "modelLimitsFallback"),
             llm.keys,
         )
         assertEquals(setOf("llm", "mcp", "defaultAgentMode"), snapshot.keys)
@@ -117,12 +119,21 @@ class SettingsAndLockTest {
     fun whitelistOutsideValuesFallBack() {
         val raw = Json.parseToJsonElement("""{
             "defaultAgentMode": "bogus",
-            "llm": {"thinking_effort": "bogus", "webSearch": false}
+            "llm": {"thinking_effort": "bogus", "webSearch": false, "compactLevel": "extreme"}
         }""") as JsonObject
         val snapshot = SettingsSnapshot.resolve(raw)
         assertEquals("risk", snapshot["defaultAgentMode"]!!.jsonPrimitiveContent())
         assertEquals("high", snapshot["llm"]!!.jsonObject["thinkingEffort"]!!.jsonPrimitiveContent())
+        assertEquals("high", snapshot["llm"]!!.jsonObject["compactLevel"]!!.jsonPrimitiveContent())
         assertEquals(false, snapshot["llm"]!!.jsonObject["webSearch"]!!.jsonPrimitiveContent().toBoolean())
+    }
+
+    @Test
+    fun compactLevelPassesThroughWhenValid() {
+        for (level in listOf("low", "high")) {
+            val raw = Json.parseToJsonElement("""{"llm": {"compactLevel": "$level"}}""") as JsonObject
+            assertEquals(level, SettingsSnapshot.resolve(raw)["llm"]!!.jsonObject["compactLevel"]!!.jsonPrimitiveContent())
+        }
     }
 
     @Test

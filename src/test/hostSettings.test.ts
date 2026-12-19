@@ -38,6 +38,8 @@ function rawSettings(): Record<string, unknown> {
       activeProvider: 'api.deepseek.com',
       webSearch: true,
       thinking_effort: 'high',
+      // 压缩强度档位（specs/067）：宿主侧保存 / 面板载荷透传
+      compactLevel: 'high',
       providers: {
         'api.deepseek.com': {
           baseURL: 'https://api.deepseek.com',
@@ -76,6 +78,7 @@ runTests('hostSettings', async () => {
 
   const panel = readLlmConfigPanelPayload(snapshot);
   check('面板载荷带上 activeProvider', panel.activeProvider === 'api.deepseek.com');
+  check('面板载荷带上压缩强度档位', panel.compactLevel === 'high');
   check('面板载荷列出全部可用 provider', panel.providers.length === 2);
   check(
     '面板载荷的默认模型取 active provider',
@@ -174,6 +177,19 @@ runTests('hostSettings', async () => {
     check('普通保存写入 defaultAgentMode', cfg.defaultAgentMode === 'auto');
     check('普通保存不动 provider 表', Object.keys(cfg.llm.providers).length === 2);
     check('普通保存不动 activeProvider', cfg.llm.activeProvider === 'api.deepseek.com');
+  }
+
+  // 压缩强度档位（specs/067 FR-003）：三档白名单内写入，白名单外不写
+  {
+    const cfg: Record<string, any> = rawSettings();
+    applyLlmConfigSave(cfg, { compactLevel: 'low' });
+    check('保存写入 compactLevel', cfg.llm.compactLevel === 'low');
+    const bad: Record<string, any> = rawSettings();
+    applyLlmConfigSave(bad, { compactLevel: 'extreme' });
+    check('非法 compactLevel 不写', bad.llm.compactLevel === 'high');
+    const same: Record<string, any> = rawSettings();
+    applyLlmConfigSave(same, { compactLevel: 'high' });
+    check('同值不重写 compactLevel', same.llm.compactLevel === 'high');
   }
 
   // 同值不重写：避免每次保存都覆盖一遍预设字段

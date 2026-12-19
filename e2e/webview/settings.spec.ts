@@ -90,9 +90,10 @@ test('US-23 旧配置键不带端口：面板可正常保存，键按当前规�
     webSearch: false,
     language: 'zh',
     fontSize: 'medium',
-    // 面板载荷字段全部必选（specs/062 新增 thinkingAnimation）：手拼载荷的用例要一起给，
-    // 缺字段即协议错误、面板不打开——这正是本用例曾经踩到的那条
+    // 面板载荷字段全部必选（specs/062 新增 thinkingAnimation、specs/067 新增 compactLevel）：
+    // 手拼载荷的用例要一起给，缺字段即协议错误、面板不打开——这正是本用例曾经踩到的那条
     thinkingAnimation: 'frames',
+    compactLevel: 'medium',
     mcpServers: [],
   });
   await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
@@ -276,6 +277,60 @@ test('US-24 默认设置与界面语言随保存提交', async () => {
   const saved = await host.waitForSent('saveLLMConfig', 15_000);
   expect(saved.thinkingEffort).toBe('max');
   expect(saved.language).toBe('en');
+});
+
+test('US-24 压缩强度只显示低/中/高，默认高，改动才上送且不弹应用确认框', async () => {
+  const { page, host } = handle;
+  await openSettings(page);
+
+  // AC-1：三项文案只有低 / 中 / 高，界面不呈现比例与条数
+  const row = page.getByText('压缩强度', { exact: true }).locator('..');
+  const levelButtons = row.getByRole('button');
+  await expect(levelButtons).toHaveText(['低', '中', '高']);
+  await expect(row).not.toContainText('%');
+  // AC-2：默认选中「高」（分段控件无 checked 语义，用 harness 背景色判定并反向确认）
+  await expect(levelButtons.nth(2)).toHaveCSS('background-color', 'rgb(99, 102, 241)');
+  await expect(levelButtons.nth(0)).not.toHaveCSS('background-color', 'rgb(99, 102, 241)');
+
+  // AC-4：什么都没改就保存 → 载荷不带 compactLevel
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await host.waitForSent('saveLLMConfig', 15_000);
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+  const firstSave = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig').at(-1);
+  expect(firstSave?.compactLevel, '未改动时不该上送该字段').toBeUndefined();
+
+  // AC-3 + AC-17：重开改成「低」再保存 → 载荷带 compactLevel，且不弹「应用到当前对话」
+  await openSettings(page);
+  const reopenedRow = page.getByText('压缩强度', { exact: true }).locator('..');
+  await reopenedRow.getByRole('button', { name: '低', exact: true }).click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect
+    .poll(
+      async () => (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig').length,
+      '第二次保存要落地',
+    )
+    .toBe(2);
+  const saves = (await host.sentAll()).filter((m) => m.type === 'saveLLMConfig');
+  expect(saves[1].compactLevel).toBe('low');
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+  await expect(page.getByText('默认配置已修改')).toHaveCount(0);
+
+  // AC-3：宿主保存后的取值回传并落盘，重开面板仍选中「低」
+  await openSettings(page);
+  const finalRow = page.getByText('压缩强度', { exact: true }).locator('..');
+  await expect(finalRow.getByRole('button', { name: '低', exact: true }))
+    .toHaveCSS('background-color', 'rgb(99, 102, 241)');
+
+  // AC-5：改成「中」后放弃 → 重开仍是落盘的低档（只改该项也计入脏改动）
+  await finalRow.getByRole('button', { name: '中', exact: true }).click();
+  await page.locator('button[title="关闭"]').click();
+  await expect(page.getByText('放弃修改？')).toBeVisible();
+  await page.getByRole('button', { name: '放弃修改' }).click();
+  await expect(page.locator('h1', { hasText: '设置' })).toBeHidden();
+  await openSettings(page);
+  const reopenedAfterDiscard = page.getByText('压缩强度', { exact: true }).locator('..');
+  await expect(reopenedAfterDiscard.getByRole('button', { name: '低', exact: true }))
+    .toHaveCSS('background-color', 'rgb(99, 102, 241)');
 });
 
 test('US-24 默认配置变化且与当前对话不一致时询问是否应用', async () => {
@@ -815,6 +870,7 @@ test('US-80 面板载荷里风格取值非法：不打开面板，修正后照�
     apiKey: 'sk-test',
     webSearch: false,
     thinkingEffort: 'high',
+    compactLevel: 'medium' as const,
     defaultAgentMode: 'risk',
     language: 'zh',
     fontSize: 'medium',

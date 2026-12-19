@@ -755,6 +755,20 @@ pub fn user_choice_timeout() -> Duration {
     Duration::from_secs(seconds)
 }
 
+/// 压缩强度档位（specs/067 FR-003）：快照的 `llm.compactLevel`。
+///
+/// 唯一回落点在 `CompactLevel::High`：跨语言边界无法共享常量，取值由 UI 侧
+/// `resolveSettingsSnapshot` 规范化后下发（`src/shared/compactLevel.ts` 的
+/// `DEFAULT_COMPACT_LEVEL` 同值）；快照未就绪（`hostEnvironmentProvided` 尚未到达）
+/// 或快照里是白名单外的字符串时取该档。压缩发生时读取，因此改设置对下一次压缩生效。
+pub fn compact_level() -> crate::compact::CompactLevel {
+    use crate::compact::CompactLevel;
+    settings::settings_snapshot()
+        .ok()
+        .and_then(|snapshot| CompactLevel::parse(&snapshot.llm.compact_level))
+        .unwrap_or(CompactLevel::High)
+}
+
 /// 解析某个文件路径所属的项目根（用于把会话工作目录表落盘前归一化）
 pub fn normalize_workspace(path: &str) -> String {
     let trimmed = path.trim_end_matches(['\\', '/']);

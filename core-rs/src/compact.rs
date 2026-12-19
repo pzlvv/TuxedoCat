@@ -45,6 +45,71 @@ pub fn get_auto_compact_threshold(context_window: u64, max_output_tokens: u64) -
     (context_window as f64 - buffer).max(0.0)
 }
 
+// ==================== 压缩强度档位（specs/067） ====================
+
+/// 压缩强度档位（`settings.json` 的 `llm.compactLevel`，specs/067 FR-001）。
+///
+/// 决定一次压缩把「上一次压缩边界之后的消息」保留多少条：低归档 25%、中 50%、高 75%。
+/// 换算只看消息条数，与 token 阈值无关（`docs/features/compaction.md` FR-001）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CompactLevel {
+    Low,
+    Medium,
+    High,
+}
+
+impl CompactLevel {
+    /// 白名单解析（只认 `low` / `medium` / `high`）；未知取值返回 `None`。
+    ///
+    /// 回落由调用方决定：设置入口在 UI 侧规范化（`src/shared/settingsSnapshot.ts`），
+    /// Core 侧唯一回落点在 `config::compact_level()`。
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            _ => None,
+        }
+    }
+
+    /// 保留区的比例分子（分母恒为 4）：low 3/4、medium 2/4、high 1/4。
+    ///
+    /// 用整数而非浮点：`floor(n × 0.75)` 与 `n * 3 / 4` 精确等价，没有 `0.75`
+    /// 的二进制表示误差在边界条数上差一的风险。
+    fn keep_numerator(self) -> usize {
+        match self {
+            Self::Low => 3,
+            Self::Medium => 2,
+            Self::High => 1,
+        }
+    }
+}
+
+/// 保留区条数下限（specs/067 FR-001）：至少留住最近几轮完整对话（含工具配对）。
+///
+/// 当前固定、不读设置项；换算集中定义在这里，为后续可配置留扩展点。
+pub const COMPACT_KEEP_FLOOR: usize = 12;
+
+/// 最小归档条数（specs/067 FR-002）：归档区不足此数就不值得花一次摘要模型调用。
+///
+/// 与 `COMPACT_KEEP_FLOOR` 一样当前固定，集中在换算旁边定义。
+pub const COMPACT_MIN_ARCHIVED: usize = 8;
+
+/// 保留区条数：`min(n, max(floor(n × (1 - r)), COMPACT_KEEP_FLOOR))`。
+///
+/// `n` = 上一次压缩边界之后的消息条数（`messages_after_compact_boundary` 的长度）。
+/// 连续压缩时下一次的 `n` 含本次插入的摘要消息，因此比例逐次连乘
+/// （`docs/features/compaction.md` FR-003）。
+pub fn keep_count(level: CompactLevel, message_count: usize) -> usize {
+    let proportional = message_count * level.keep_numerator() / 4;
+    message_count.min(proportional.max(COMPACT_KEEP_FLOOR))
+}
+
+/// 归档区条数（会被摘要掉的前 `n - kept` 条）。
+pub fn archived_count(level: CompactLevel, message_count: usize) -> usize {
+    message_count.saturating_sub(keep_count(level, message_count))
+}
+
 // ==================== autoCompact.ts ====================
 
 /// 自动压缩是否启用（`DISABLE_AUTO_COMPACT=true` 关闭）
@@ -1035,10 +1100,14 @@ fn messages_after_compact_boundary(messages: &[Value]) -> Vec<Value> {
     }
 }
 
-/// 是否有可压缩的消息（`hasCompactableMessages`）：
-/// 边界之后的消息数必须**严格大于** `max_messages_to_keep`。
-pub fn has_compactable_messages(messages: &[Value], max_messages_to_keep: usize) -> bool {
-    messages_after_compact_boundary(messages).len() > max_messages_to_keep
+/// 是否有可压缩的消息（`hasCompactableMessages`，specs/067 FR-002）：
+/// 按档位换算出的**归档区条数**至少 `COMPACT_MIN_ARCHIVED`（8）。
+///
+/// 取代旧的「边界后条数 > 固定 30」：档位不同，门槛不同（按换算最小 n 为低 29 / 中 20 /
+/// 高 20），手动压缩入口与自动压缩入口共用这一判据。
+pub fn has_compactable_messages(messages: &[Value], level: CompactLevel) -> bool {
+    let count = messages_after_compact_boundary(messages).len();
+    archived_count(level, count) >= COMPACT_MIN_ARCHIVED
 }
 
 /// 压缩后的消息数组（`buildPostCompactMessages`）
@@ -1207,10 +1276,10 @@ pub fn compact_conversation(
     messages: &[Value],
     custom_instructions: Option<&str>,
     is_auto_compact: bool,
-    max_messages_to_keep: usize,
+    level: CompactLevel,
     cwd: &str,
 ) -> Option<CompactionResult> {
-    if !has_compactable_messages(messages, max_messages_to_keep) {
+    if !has_compactable_messages(messages, level) {
         return None;
     }
 
@@ -1227,7 +1296,7 @@ pub fn compact_conversation(
         messages,
         custom_instructions,
         is_auto_compact,
-        max_messages_to_keep,
+        level,
         cwd,
     );
     unmark_compacting(session_id);
@@ -1247,7 +1316,7 @@ fn compact_conversation_inner(
     messages: &[Value],
     custom_instructions: Option<&str>,
     is_auto_compact: bool,
-    max_messages_to_keep: usize,
+    level: CompactLevel,
     cwd: &str,
 ) -> Option<CompactionResult> {
     // 通知 UI：压缩开始
@@ -1255,10 +1324,10 @@ fn compact_conversation_inner(
 
     let messages_for_compact = messages_after_compact_boundary(messages);
 
-    // 保留最近 N 条；截断后必须修复 tool_use / tool_result 配对
+    // 保留最近 kept 条（按档位换算）；截断后必须修复 tool_use / tool_result 配对
     let keep_from = messages_for_compact
         .len()
-        .saturating_sub(max_messages_to_keep);
+        .saturating_sub(keep_count(level, messages_for_compact.len()));
     let recent_messages: Vec<Value> = sanitize_tool_pairing(
         &messages_for_compact[keep_from..]
             .iter()
@@ -1503,6 +1572,9 @@ pub fn compact_and_apply_messages(
     // （specs/defects/compact-drops-retained-edit-diff.md）。
     history::apply_persisted_tool_use_updates(session_id, project, &mut messages);
     let provider = session_provider(state);
+    // 档位在这里取一次（specs/067 FR-004）：压缩进行中改设置不影响本次压缩，
+    // 下一次压缩重新读取；全局即时生效，不落会话 meta。
+    let level = config::compact_level();
     let Some(result) = compact_conversation(
         core,
         session_id,
@@ -1511,7 +1583,7 @@ pub fn compact_and_apply_messages(
         &messages,
         custom_instructions,
         is_auto_compact,
-        30,
+        level,
         // 重挂要按会话工作目录解析技能：与 `/name` 派发同一套发现与仲裁
         project,
     ) else {

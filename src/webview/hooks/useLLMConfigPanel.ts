@@ -11,6 +11,8 @@ import { postMessage } from '../webviewEnv';
 import { DEEPSEEK_BASE_URL as DEFAULT_BASE_URL } from '../../shared/endpoints.js';
 import type { ModelLimitFacts } from '../../shared/utils/modelConfig.js';
 import type { Colors, ThinkingMode, AgentMode } from '../types';
+import type { CompactLevel } from '../../shared/compactLevel';
+import { isCompactLevel } from '../../shared/compactLevel';
 import { remapThinkingEffortForModel } from '../../shared/llm/thinkingEffort';
 import type { McpServerInfo } from '../../shared/webviewTypes';
 import { t } from '../i18n';
@@ -42,6 +44,8 @@ export interface LLMConfigPanelProps {
   initialBaseURL: string;
   initialWebSearch: boolean;
   initialThinkingEffort: ThinkingMode;
+  /** 已保存的压缩强度档位（`llm.compactLevel`，specs/067）：全局即时生效 */
+  initialCompactLevel: CompactLevel;
   initialDefaultAgentMode: AgentMode;
   /** 已保存的 API Key（从设置中预填，避免每次打开都重新输入） */
   initialApiKey: string;
@@ -78,6 +82,7 @@ export function useLLMConfigPanel({
   initialBaseURL,
   initialWebSearch,
   initialThinkingEffort,
+  initialCompactLevel,
   initialDefaultAgentMode,
   initialApiKey,
   initialLanguage,
@@ -142,6 +147,8 @@ export function useLLMConfigPanel({
   });
   const [webSearch, setWebSearch] = useState<boolean>(initialWebSearch);
   const [thinkingEffort, setThinkingEffort] = useState<ThinkingMode>(initialThinkingEffort);
+  /** 压缩强度档位草稿（specs/067）：只有保存才生效，取消即丢弃 */
+  const [compactLevel, setCompactLevel] = useState<CompactLevel>(initialCompactLevel);
   const [defaultAgentMode, setDefaultAgentMode] = useState<AgentMode>(initialDefaultAgentMode);
   const [language, setLanguage] = useState<'auto' | 'zh' | 'en'>(initialLanguage);
   /** 界面字号档位（保存时写回全局 settings.json 的 uiFontSize） */
@@ -274,6 +281,7 @@ export function useLLMConfigPanel({
     (pendingUseProviderKey !== null && pendingUseProviderKey !== initialActiveKey) ||
     webSearch !== initialWebSearch ||
     thinkingEffort !== initialThinkingEffort ||
+    compactLevel !== initialCompactLevel ||
     defaultAgentMode !== initialDefaultAgentMode ||
     language !== initialLanguage ||
     fontSize !== initialFontSize ||
@@ -578,6 +586,10 @@ export function useLLMConfigPanel({
     if (thinkingEffort !== initialThinkingEffort) {
       presetPayload.thinkingEffort = thinkingEffort;
     }
+    // 压缩强度档位（specs/067）：只在改动时上送，避免每次保存都回写 settings.json
+    if (compactLevel !== initialCompactLevel) {
+      presetPayload.compactLevel = compactLevel;
+    }
     if (defaultAgentMode !== initialDefaultAgentMode) {
       presetPayload.defaultAgentMode = defaultAgentMode;
     }
@@ -802,6 +814,10 @@ export function useLLMConfigPanel({
         if (msg.activeProvider) {
           setActiveProviderKey(msg.activeProvider);
         }
+        // 压缩强度（specs/067）：以宿主回传的落盘值为准（值域校验后再落回草稿）
+        if (isCompactLevel(msg.compactLevel)) {
+          setCompactLevel(msg.compactLevel);
+        }
         if ((msg as any).closeAfterSave) {
           onClose();
         }
@@ -965,6 +981,7 @@ export function useLLMConfigPanel({
     applyModelSettings,
     clearingAction,
     clearingSpaceDirName,
+    compactLevel,
     confirmClearSpaceDirName,
     confirmRemoveSpaceDirName,
     conversationSpaces,
@@ -1011,6 +1028,7 @@ export function useLLMConfigPanel({
     setApiKeyError,
     setApiKeyVisible,
     setBaseURLError,
+    setCompactLevel,
     setConfirmClearSpaceDirName,
     setConfirmRemoveSpaceDirName,
     setDefaultAgentMode,

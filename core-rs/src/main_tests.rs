@@ -69,6 +69,7 @@ fn minimal_snapshot() -> Value {
             "activeProvider": "p",
             "webSearch": false,
             "thinkingEffort": "low",
+            "compactLevel": "medium",
             "model": "",
             "maxTokens": 2048,
             "providers": {

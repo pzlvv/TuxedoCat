@@ -28,6 +28,8 @@ object SettingsSnapshot {
     private const val DEFAULT_THINKING_EFFORT = "high"
     private const val DEFAULT_AGENT_MODE = "risk"
     private const val DEFAULT_ENABLE_USAGE_STATS = true
+    /** 压缩强度档位默认值（specs/067）：与 TS `DEFAULT_COMPACT_LEVEL` 同值，单测锁定 */
+    private const val DEFAULT_COMPACT_LEVEL = "high"
     private const val DEFAULT_API_TYPE = "OpenAI"
     private const val DEFAULT_MODEL_MULTIMODAL = true
     // FALLBACK_MODEL_PARAMS（src/shared/utils/modelConfig.ts）
@@ -163,6 +165,8 @@ object SettingsSnapshot {
                         "activeProvider" to JsonPrimitive(activeProvider),
                         "webSearch" to JsonPrimitive(llm.get("webSearch").boolOrNull() ?: DEFAULT_WEB_SEARCH),
                         "thinkingEffort" to JsonPrimitive(resolveThinkingEffort(llm.get("thinking_effort").strOrNull())),
+                        // 压缩强度档位（specs/067）：Core 侧 serde 必选，缺字段整份快照拒收
+                        "compactLevel" to JsonPrimitive(resolveCompactLevel(llm.get("compactLevel").strOrNull())),
                         "model" to JsonPrimitive(llm.get("model").strOrNull()?.trim() ?: ""),
                         "maxTokens" to JsonPrimitive(
                             (maxTokensRaw?.takeIf { it > 0 }?.toLong()) ?: FALLBACK_OUTPUT,
@@ -183,4 +187,8 @@ object SettingsSnapshot {
 
     private fun resolveAgentMode(raw: String?): String =
         if (raw == "manual" || raw == "auto") raw else DEFAULT_AGENT_MODE
+
+    /** 压缩强度档位：低 / 中 / 高，白名单外（含缺字段）回落中档（specs/067 FR-003）。 */
+    private fun resolveCompactLevel(raw: String?): String =
+        if (raw == "low" || raw == "medium" || raw == "high") raw else DEFAULT_COMPACT_LEVEL
 }

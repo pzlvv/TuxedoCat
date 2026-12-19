@@ -40,6 +40,8 @@ runTests('settingsSnapshot', async () => {
   check('空配置：defaultAgentMode 回落 risk', empty.defaultAgentMode === 'risk');
   // specs/050 FR-006：用户回复超时的预设值
   check('空配置：userChoiceTimeoutSeconds 默认 1800', empty.llm.userChoiceTimeoutSeconds === 1800);
+  // specs/067 FR-003：压缩强度档位默认中档（值域与默认值在 src/shared/compactLevel.ts）
+  check('空配置：compactLevel 默认 high', empty.llm.compactLevel === 'high');
 
   const badRoot = resolveSettingsSnapshot('not an object');
   check('根不是对象：等价空配置', badRoot.llm.activeProvider === '' && badRoot.mcp.enabled.length === 0);
@@ -55,6 +57,21 @@ runTests('settingsSnapshot', async () => {
   check('thinking_effort 非法：回落 high', invalid.llm.thinkingEffort === 'high');
   check('defaultAgentMode 非法：回落 risk', invalid.defaultAgentMode === 'risk');
   check('mcp.enabled 非数组：回落空数组', invalid.mcp.enabled.length === 0);
+
+  // specs/067 FR-003 / AC-19：压缩强度只认三档，缺失 / 非字符串 / 非三档取值一律回落 high
+  for (const [label, raw] of [
+    ['缺字段', undefined],
+    ['非字符串', 1],
+    ['非三档', 'extreme'],
+    ['大小写不符', 'High'],
+  ] as Array<[string, unknown]>) {
+    const snapshot = resolveSettingsSnapshot(raw === undefined ? {} : { llm: { compactLevel: raw } });
+    check(`compactLevel ${label}：回落 high`, snapshot.llm.compactLevel === 'high');
+  }
+  for (const level of ['low', 'medium', 'high'] as const) {
+    const snapshot = resolveSettingsSnapshot({ llm: { compactLevel: level } });
+    check(`compactLevel ${level}：透传`, snapshot.llm.compactLevel === level);
+  }
 
   // specs/050 FR-006：回复超时只接受正整数秒，其它取值回落默认值
   const timeoutCases: Array<[string, unknown]> = [

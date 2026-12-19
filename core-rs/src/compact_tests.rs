@@ -169,14 +169,87 @@ mod parity_tests {
         let fixture = fixture();
         for case in fixture["compactable"].as_array().unwrap() {
             let messages = case["messages"].as_array().unwrap();
-            let keep = case["keep"].as_u64().unwrap() as usize;
+            let level = CompactLevel::parse(case["level"].as_str().unwrap()).unwrap();
             assert_eq!(
-                has_compactable_messages(messages, keep),
+                has_compactable_messages(messages, level),
                 case["result"].as_bool().unwrap(),
                 "可压缩判定不一致: {}",
                 case["name"].as_str().unwrap()
             );
         }
+    }
+
+    /// 档位 → 保留条数换算表（specs/067 FR-001 / AC-6、AC-7、AC-9、AC-10）。
+    #[test]
+    fn keep_count_table() {
+        // n=100：低 75 / 中 50 / 高 25
+        assert_eq!(keep_count(CompactLevel::Low, 100), 75);
+        assert_eq!(keep_count(CompactLevel::Medium, 100), 50);
+        assert_eq!(keep_count(CompactLevel::High, 100), 25);
+        assert_eq!(archived_count(CompactLevel::Low, 100), 25);
+        assert_eq!(archived_count(CompactLevel::Medium, 100), 50);
+        assert_eq!(archived_count(CompactLevel::High, 100), 75);
+
+        // 下限 12：高档 20 条保留 12（归档 8）
+        assert_eq!(keep_count(CompactLevel::High, 20), 12);
+        assert_eq!(archived_count(CompactLevel::High, 20), 8);
+        // 中档 20 条同样命中下限
+        assert_eq!(keep_count(CompactLevel::Medium, 20), 12);
+
+        // n ≤ 12：保留全部、归档 0（不可压缩）
+        assert_eq!(keep_count(CompactLevel::High, 12), 12);
+        assert_eq!(archived_count(CompactLevel::High, 12), 0);
+        assert_eq!(keep_count(CompactLevel::Medium, 5), 5);
+        assert_eq!(archived_count(CompactLevel::Medium, 5), 0);
+        assert_eq!(archived_count(CompactLevel::Medium, 0), 0);
+
+        // floor 边界：中档 51 → 25（floor 25.5），高档 26 → 12（floor 6.5 被下限顶起）
+        assert_eq!(keep_count(CompactLevel::Medium, 51), 25);
+        assert_eq!(keep_count(CompactLevel::High, 26), 12);
+        // 低档 29 → 21（floor 21.75），归档 8
+        assert_eq!(keep_count(CompactLevel::Low, 29), 21);
+        assert_eq!(archived_count(CompactLevel::Low, 29), 8);
+        // 低档 28 → 21（floor 21），归档 7（不可压缩）
+        assert_eq!(archived_count(CompactLevel::Low, 28), 7);
+    }
+
+    /// 多次压缩逐次连乘（specs/067 AC-9 / AC-10）：每次 `n` = 上次保留条数 + 1 条摘要。
+    #[test]
+    fn repeated_keep_count_compounds() {
+        // 中档：100 → 51 → 26 → 14（14 条时归档 2，不足 8 不再压）
+        let mut n = 100usize;
+        let mut sequence = vec![n];
+        for _ in 0..3 {
+            let kept = keep_count(CompactLevel::Medium, n);
+            n = kept + 1;
+            sequence.push(n);
+        }
+        assert_eq!(sequence, vec![100, 51, 26, 14]);
+        assert!(!has_compactable_messages(
+            &messages_of_len(n),
+            CompactLevel::Medium
+        ));
+
+        // 高档：100 → 26 → 13（下限生效，不再收缩），13 条时归档 1、不压第三次
+        let mut n = 100usize;
+        let kept_first = keep_count(CompactLevel::High, n);
+        assert_eq!(kept_first, 25);
+        n = kept_first + 1;
+        assert_eq!(n, 26);
+        assert_eq!(keep_count(CompactLevel::High, n), 12);
+        n = keep_count(CompactLevel::High, n) + 1;
+        assert_eq!(n, 13);
+        assert_eq!(archived_count(CompactLevel::High, n), 1);
+        assert!(!has_compactable_messages(
+            &messages_of_len(n),
+            CompactLevel::High
+        ));
+    }
+
+    fn messages_of_len(count: usize) -> Vec<Value> {
+        (0..count)
+            .map(|index| json!({ "uuid": format!("m-{index}") }))
+            .collect()
     }
 
     #[test]

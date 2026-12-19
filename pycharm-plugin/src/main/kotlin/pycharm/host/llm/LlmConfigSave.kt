@@ -55,6 +55,10 @@ object LlmConfigSave {
                 val llmMutations = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
                 (message["webSearch"] as? JsonPrimitive)?.let { llmMutations["webSearch"] = it }
                 (message["thinkingEffort"] as? JsonPrimitive)?.let { llmMutations["thinking_effort"] = it }
+                // 压缩强度档位（specs/067）：只接受三档白名单，与 TS 宿主 llmConfigSave 同口径
+                (message["compactLevel"] as? JsonPrimitive)
+                    ?.takeIf { it.isString && (it.content == "low" || it.content == "medium" || it.content == "high") }
+                    ?.let { llmMutations["compactLevel"] = it }
                 if (llmMutations.isNotEmpty()) {
                     val llm = (changed["llm"] as? JsonObject) ?: JsonObject(emptyMap())
                     changed = JsonObject(changed + ("llm" to JsonObject(llm + llmMutations)))
@@ -88,6 +92,12 @@ object LlmConfigSave {
                 // thinking 动画风格回传写入后的实际值：webview 据此即时换画法（specs/062 FR-002）。
                 // 回传读的是落盘后的事实而不是入参，避免把清单外的值原样送回。
                 put("thinkingAnimation", store.readUiThinkingAnimation())
+                // 压缩强度档位回传落盘后的实际值（specs/067 FR-005）：读快照而不是入参，
+                // 避免把白名单外的值原样送回
+                put(
+                    "compactLevel",
+                    ((snapshotAfter["llm"] as? JsonObject)?.get("compactLevel") as? JsonPrimitive)?.content ?: "high",
+                )
             })
         } catch (e: Exception) {
             log("[llmConfigSave] failed: ${e.message}")

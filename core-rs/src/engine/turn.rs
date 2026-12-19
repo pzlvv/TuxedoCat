@@ -11,9 +11,6 @@ use crate::{compact, config, util};
 
 use super::*;
 
-/// 压缩保留的最近消息条数（对齐 `compactConversation` 的 `maxMessagesToKeep = 30`）
-const COMPACT_MAX_MESSAGES_TO_KEEP: usize = 30;
-
 impl Core {
     pub fn submit_tool_use(
         self: &Arc<Self>,
@@ -405,7 +402,9 @@ impl Core {
         // 写入结束，不读则会被当成未使用。
         let _ = &lease;
         let messages = state.lock().unwrap().messages.clone();
-        if !compact::has_compactable_messages(&messages, COMPACT_MAX_MESSAGES_TO_KEEP) {
+        // 可压缩判据按当前压缩强度档位换算（specs/067 FR-002）；档位在压缩发生时读
+        // 当前配置快照，全局即时生效、不落会话 meta。
+        if !compact::has_compactable_messages(&messages, config::compact_level()) {
             self.log("no compactable messages, ignoring compress request");
             return;
         }

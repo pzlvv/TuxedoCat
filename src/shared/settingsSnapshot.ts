@@ -33,9 +33,18 @@ export type { McpServerDefinition };
 // 那里独立成模块是因为 webview 被守卫禁止 import 本文件（配置默认值唯一来源），
 // 而选项派生是 UI 表现规则。本文件 re-export 保持既有 import 路径不变。
 import { THINKING_EFFORT_VALUES, type ThinkingEffort } from './llm/thinkingEffort.js';
+// 压缩强度档位（specs/067）：取值域与默认值在 compactLevel.ts（webview 也 import 它）。
+import {
+  COMPACT_LEVEL_VALUES,
+  DEFAULT_COMPACT_LEVEL,
+  isCompactLevel,
+  type CompactLevel,
+} from './compactLevel.js';
 
 export { THINKING_EFFORT_VALUES };
 export type { ThinkingEffort };
+export { COMPACT_LEVEL_VALUES, DEFAULT_COMPACT_LEVEL };
+export type { CompactLevel };
 
 /**
  * 单个模型的**已解析**限值：内置模型注册表与用户覆盖合并后的结果。
@@ -84,6 +93,13 @@ export interface SettingsSnapshot {
     webSearch: boolean;
     /** 默认思考强度 */
     thinkingEffort: ThinkingEffort;
+    /**
+     * 压缩强度档位（`llm.compactLevel`，specs/067）：低 / 中 / 高，默认高。
+     *
+     * 全局设置项：Core 在每次压缩发生时读快照，改档位对所有会话的下一次压缩生效
+     * （不进会话 `meta.json`）。缺字段 / 非字符串 / 非三档取值一律取默认档 `medium`。
+     */
+    compactLevel: CompactLevel;
     /**
      * 顶层遗留模型名（`llm.model`）。
      *
@@ -312,6 +328,8 @@ export function resolveSettingsSnapshot(rawSettings: unknown): SettingsSnapshot 
       activeProvider,
       webSearch: typeof llm.webSearch === 'boolean' ? llm.webSearch : DEFAULT_WEB_SEARCH,
       thinkingEffort: resolveThinkingEffort(llm.thinking_effort),
+      // 压缩强度（`llm.compactLevel`，specs/067）：缺失 / 非字符串 / 非三档取值回落默认档
+      compactLevel: isCompactLevel(llm.compactLevel) ? llm.compactLevel : DEFAULT_COMPACT_LEVEL,
       model: typeof llm.model === 'string' ? llm.model.trim() : '',
       // `llm.maxTokens` 在 Core 侧是 `u64`（见 `isU64`）：非正数沿用既有回落语义，
       // 小数同样回落默认值——否则整份快照被 Core 拒收，Core 永远不就绪。

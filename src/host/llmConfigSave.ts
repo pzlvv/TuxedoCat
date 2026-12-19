@@ -15,6 +15,7 @@
 import { mcpDefaultsMutator } from '../shared/mcp/Config.js';
 import { normalizeModelTokenLimits, type ModelTokenLimits } from '../shared/utils/modelConfig.js';
 import { providerKeyFromBaseURL } from '../shared/utils/providerKey.js';
+import { COMPACT_LEVEL_VALUES } from '../shared/compactLevel.js';
 
 /** 设置面板保存消息（webview 发来的 `saveLLMConfig` 原始消息，字段都按可选处理） */
 export interface LlmConfigSavePayload {
@@ -22,6 +23,8 @@ export interface LlmConfigSavePayload {
   webSearch?: unknown;
   /** 默认思考强度（`llm.thinking_effort`） */
   thinkingEffort?: unknown;
+  /** 压缩强度档位（`llm.compactLevel`，specs/067）：`low` / `medium` / `high` */
+  compactLevel?: unknown;
   /** 默认工作模式（顶层 `defaultAgentMode`，与 `llm` 平级） */
   defaultAgentMode?: unknown;
   /** 界面语言（顶层 `uiLanguage`）；只有 UI 消费，不进配置快照 */
@@ -57,6 +60,8 @@ const API_TYPES = new Set(['Responses', 'OpenAI', 'Anthropic']);
 const UI_LANGUAGES = new Set(['auto', 'zh', 'en']);
 const UI_FONT_SIZES = new Set(['medium', 'large', 'xlarge']);
 const UI_THINKING_ANIMATIONS = new Set(['frames', 'text']);
+/** 压缩强度白名单（与 `src/shared/compactLevel.ts` 同源，specs/067 FR-003） */
+const COMPACT_LEVELS = new Set<string>(COMPACT_LEVEL_VALUES);
 
 /**
  * 取 provider 的既有磁盘条目（用于保留用户手填的 `modelConfigs` 限值）。
@@ -213,6 +218,12 @@ export function applyLlmConfigSave(cfg: Record<string, any>, payload: LlmConfigS
   if (typeof payload.thinkingEffort === 'string' && payload.thinkingEffort
     && cfg.llm.thinking_effort !== payload.thinkingEffort) {
     cfg.llm.thinking_effort = payload.thinkingEffort;
+  }
+  // 压缩强度档位（specs/067）：白名单外不写（与 thinking 动画风格同口径）。
+  // 不等于默认值也照写——值域只有一个默认档 medium，缺字段读侧即回落它。
+  if (typeof payload.compactLevel === 'string' && COMPACT_LEVELS.has(payload.compactLevel)
+    && cfg.llm.compactLevel !== payload.compactLevel) {
+    cfg.llm.compactLevel = payload.compactLevel;
   }
   if (typeof payload.defaultAgentMode === 'string' && payload.defaultAgentMode
     && cfg.defaultAgentMode !== payload.defaultAgentMode) {

@@ -144,6 +144,11 @@ export const enDict: Record<string, string> = {
   'llmConfig.invalidModelLimitInPopup': 'The {field} of model {name} must be a positive integer and cannot be empty',
   'llmConfig.invalidModelLimits': 'Context / Output for model {name} must be positive integers',
   'llmConfig.defaultAskModeLabel': 'Default Ask Mode',
+  // Compaction level（specs/067 FR-005）：only the three level words, no ratios or counts
+  'llmConfig.compactLevelLabel': 'Compaction Level',
+  'llmConfig.compactLevelLow': 'Low',
+  'llmConfig.compactLevelMedium': 'Medium',
+  'llmConfig.compactLevelHigh': 'High',
   'llmConfig.askModeAlwaysDesc': 'asks for confirmation before every operation that may produce changes, and whenever the AI needs to interact with the user',
   'llmConfig.askModeCriticalDesc': 'asks for confirmation before potentially destructive operations, and whenever the AI needs to interact with the user',
   'llmConfig.askModeNeverDesc': 'produces no prompts at all — including permission requests and user questions — leaving all decisions to the AI',

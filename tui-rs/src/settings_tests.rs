@@ -16,6 +16,8 @@ fn empty_settings_fall_back_to_defaults() {
     assert_eq!(snapshot.active_provider, "");
     assert!(snapshot.web_search);
     assert_eq!(snapshot.thinking_effort, "high");
+    // 压缩强度档位（specs/067）：缺字段回落高档，与 TS `DEFAULT_COMPACT_LEVEL` 同值
+    assert_eq!(snapshot.compact_level, "high");
     assert_eq!(snapshot.default_agent_mode, "risk");
     assert_eq!(snapshot.max_tokens, FALLBACK_MAX_OUTPUT_TOKENS);
     assert_eq!(
@@ -387,4 +389,45 @@ fn remap_thinking_effort_swaps_top_tier_on_model_change() {
     assert_eq!(remap_thinking_effort(Some("qwen3"), "high"), "high");
     assert_eq!(remap_thinking_effort(Some("gpt-4o"), "max"), "max");
     assert_eq!(remap_thinking_effort(Some("qwen3"), "xhigh"), "xhigh");
+}
+
+/// 压缩强度档位（specs/067 FR-003）：`llm.compactLevel` 合法值透传、非法回落中档，
+/// 快照载荷带 `compactLevel` 且 `llm` 键集合与 Core 的 `LlmSettings` 必选字段同集。
+#[test]
+fn compact_level_parses_and_lands_in_payload() {
+    for level in ["low", "medium", "high"] {
+        let snapshot = snapshot_of(json!({ "llm": { "compactLevel": level } }));
+        assert_eq!(snapshot.compact_level, level);
+        let payload = snapshot_to_payload(&snapshot);
+        assert_eq!(payload["llm"]["compactLevel"], level);
+    }
+    for raw in [json!(null), json!("extreme"), json!(1)] {
+        let snapshot = snapshot_of(json!({ "llm": { "compactLevel": raw } }));
+        assert_eq!(snapshot.compact_level, "high", "非法取值 {raw} 回落高档");
+    }
+
+    // `llm` 段字段名单对照（与 `core-rs/src/settings.rs` 的 `LlmSettings` 必选字段同集）：
+    // 新增必选字段漏产在这里红
+    let payload = snapshot_to_payload(&snapshot_of(json!({})));
+    let mut llm_keys: Vec<&str> = payload["llm"]
+        .as_object()
+        .expect("llm 段是对象")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    llm_keys.sort_unstable();
+    assert_eq!(
+        llm_keys,
+        [
+            "activeProvider",
+            "compactLevel",
+            "enableUsageStats",
+            "maxTokens",
+            "model",
+            "modelLimitsFallback",
+            "providers",
+            "thinkingEffort",
+            "webSearch",
+        ]
+    );
 }
