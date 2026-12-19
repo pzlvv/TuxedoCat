@@ -2122,210 +2122,13 @@
   ],
   "compactable": [
     {
-      "name": "空数组",
+      "name": "空数组（中档）",
       "messages": [],
-      "keep": 30,
+      "level": "medium",
       "result": false
     },
     {
-      "name": "恰好等于保留数",
-      "messages": [
-        {
-          "uuid": "m-0"
-        },
-        {
-          "uuid": "m-1"
-        },
-        {
-          "uuid": "m-2"
-        },
-        {
-          "uuid": "m-3"
-        },
-        {
-          "uuid": "m-4"
-        },
-        {
-          "uuid": "m-5"
-        },
-        {
-          "uuid": "m-6"
-        },
-        {
-          "uuid": "m-7"
-        },
-        {
-          "uuid": "m-8"
-        },
-        {
-          "uuid": "m-9"
-        },
-        {
-          "uuid": "m-10"
-        },
-        {
-          "uuid": "m-11"
-        },
-        {
-          "uuid": "m-12"
-        },
-        {
-          "uuid": "m-13"
-        },
-        {
-          "uuid": "m-14"
-        },
-        {
-          "uuid": "m-15"
-        },
-        {
-          "uuid": "m-16"
-        },
-        {
-          "uuid": "m-17"
-        },
-        {
-          "uuid": "m-18"
-        },
-        {
-          "uuid": "m-19"
-        },
-        {
-          "uuid": "m-20"
-        },
-        {
-          "uuid": "m-21"
-        },
-        {
-          "uuid": "m-22"
-        },
-        {
-          "uuid": "m-23"
-        },
-        {
-          "uuid": "m-24"
-        },
-        {
-          "uuid": "m-25"
-        },
-        {
-          "uuid": "m-26"
-        },
-        {
-          "uuid": "m-27"
-        },
-        {
-          "uuid": "m-28"
-        },
-        {
-          "uuid": "m-29"
-        }
-      ],
-      "keep": 30,
-      "result": false
-    },
-    {
-      "name": "多一条",
-      "messages": [
-        {
-          "uuid": "m-0"
-        },
-        {
-          "uuid": "m-1"
-        },
-        {
-          "uuid": "m-2"
-        },
-        {
-          "uuid": "m-3"
-        },
-        {
-          "uuid": "m-4"
-        },
-        {
-          "uuid": "m-5"
-        },
-        {
-          "uuid": "m-6"
-        },
-        {
-          "uuid": "m-7"
-        },
-        {
-          "uuid": "m-8"
-        },
-        {
-          "uuid": "m-9"
-        },
-        {
-          "uuid": "m-10"
-        },
-        {
-          "uuid": "m-11"
-        },
-        {
-          "uuid": "m-12"
-        },
-        {
-          "uuid": "m-13"
-        },
-        {
-          "uuid": "m-14"
-        },
-        {
-          "uuid": "m-15"
-        },
-        {
-          "uuid": "m-16"
-        },
-        {
-          "uuid": "m-17"
-        },
-        {
-          "uuid": "m-18"
-        },
-        {
-          "uuid": "m-19"
-        },
-        {
-          "uuid": "m-20"
-        },
-        {
-          "uuid": "m-21"
-        },
-        {
-          "uuid": "m-22"
-        },
-        {
-          "uuid": "m-23"
-        },
-        {
-          "uuid": "m-24"
-        },
-        {
-          "uuid": "m-25"
-        },
-        {
-          "uuid": "m-26"
-        },
-        {
-          "uuid": "m-27"
-        },
-        {
-          "uuid": "m-28"
-        },
-        {
-          "uuid": "m-29"
-        },
-        {
-          "uuid": "m-30"
-        }
-      ],
-      "keep": 30,
-      "result": true
-    },
-    {
-      "name": "只有边界",
+      "name": "只有边界（中档）",
       "messages": [
         {
           "type": "system",
@@ -2335,11 +2138,719 @@
           "timestamp": 0
         }
       ],
-      "keep": 30,
+      "level": "medium",
       "result": false
     },
     {
-      "name": "边界之前很多、之后不足",
+      "name": "边界之前很多、之后 3 条（中档）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        },
+        {
+          "uuid": "m-19"
+        },
+        {
+          "type": "system",
+          "subtype": "compact_boundary",
+          "content": "boundary",
+          "uuid": "b-1",
+          "timestamp": 0
+        },
+        {
+          "uuid": "a-0"
+        },
+        {
+          "uuid": "a-1"
+        },
+        {
+          "uuid": "a-2"
+        }
+      ],
+      "level": "medium",
+      "result": false
+    },
+    {
+      "name": "最后一个边界之后 30 条（中档，归档 15）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "type": "system",
+          "subtype": "compact_boundary",
+          "content": "boundary",
+          "uuid": "b-1",
+          "timestamp": 0
+        },
+        {
+          "uuid": "a-0"
+        },
+        {
+          "uuid": "a-1"
+        },
+        {
+          "type": "system",
+          "subtype": "compact_boundary",
+          "content": "boundary",
+          "uuid": "b-2",
+          "timestamp": 0
+        },
+        {
+          "uuid": "c-0"
+        },
+        {
+          "uuid": "c-1"
+        },
+        {
+          "uuid": "c-2"
+        },
+        {
+          "uuid": "c-3"
+        },
+        {
+          "uuid": "c-4"
+        },
+        {
+          "uuid": "c-5"
+        },
+        {
+          "uuid": "c-6"
+        },
+        {
+          "uuid": "c-7"
+        },
+        {
+          "uuid": "c-8"
+        },
+        {
+          "uuid": "c-9"
+        },
+        {
+          "uuid": "c-10"
+        },
+        {
+          "uuid": "c-11"
+        },
+        {
+          "uuid": "c-12"
+        },
+        {
+          "uuid": "c-13"
+        },
+        {
+          "uuid": "c-14"
+        },
+        {
+          "uuid": "c-15"
+        },
+        {
+          "uuid": "c-16"
+        },
+        {
+          "uuid": "c-17"
+        },
+        {
+          "uuid": "c-18"
+        },
+        {
+          "uuid": "c-19"
+        },
+        {
+          "uuid": "c-20"
+        },
+        {
+          "uuid": "c-21"
+        },
+        {
+          "uuid": "c-22"
+        },
+        {
+          "uuid": "c-23"
+        },
+        {
+          "uuid": "c-24"
+        },
+        {
+          "uuid": "c-25"
+        },
+        {
+          "uuid": "c-26"
+        },
+        {
+          "uuid": "c-27"
+        },
+        {
+          "uuid": "c-28"
+        },
+        {
+          "uuid": "c-29"
+        }
+      ],
+      "level": "medium",
+      "result": true
+    },
+    {
+      "name": "低档 13 条（归档 4，不足 8）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        }
+      ],
+      "level": "low",
+      "result": false
+    },
+    {
+      "name": "低档 28 条（归档 7，差一条）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        },
+        {
+          "uuid": "m-19"
+        },
+        {
+          "uuid": "m-20"
+        },
+        {
+          "uuid": "m-21"
+        },
+        {
+          "uuid": "m-22"
+        },
+        {
+          "uuid": "m-23"
+        },
+        {
+          "uuid": "m-24"
+        },
+        {
+          "uuid": "m-25"
+        },
+        {
+          "uuid": "m-26"
+        },
+        {
+          "uuid": "m-27"
+        }
+      ],
+      "level": "low",
+      "result": false
+    },
+    {
+      "name": "低档 29 条（归档 8）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        },
+        {
+          "uuid": "m-19"
+        },
+        {
+          "uuid": "m-20"
+        },
+        {
+          "uuid": "m-21"
+        },
+        {
+          "uuid": "m-22"
+        },
+        {
+          "uuid": "m-23"
+        },
+        {
+          "uuid": "m-24"
+        },
+        {
+          "uuid": "m-25"
+        },
+        {
+          "uuid": "m-26"
+        },
+        {
+          "uuid": "m-27"
+        },
+        {
+          "uuid": "m-28"
+        }
+      ],
+      "level": "low",
+      "result": true
+    },
+    {
+      "name": "中档 19 条（归档 7，下限 12 生效）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        }
+      ],
+      "level": "medium",
+      "result": false
+    },
+    {
+      "name": "中档 20 条（归档 8）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        },
+        {
+          "uuid": "m-19"
+        }
+      ],
+      "level": "medium",
+      "result": true
+    },
+    {
+      "name": "高档 19 条（归档 7）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        }
+      ],
+      "level": "high",
+      "result": false
+    },
+    {
+      "name": "高档 20 条（归档 8）",
+      "messages": [
+        {
+          "uuid": "m-0"
+        },
+        {
+          "uuid": "m-1"
+        },
+        {
+          "uuid": "m-2"
+        },
+        {
+          "uuid": "m-3"
+        },
+        {
+          "uuid": "m-4"
+        },
+        {
+          "uuid": "m-5"
+        },
+        {
+          "uuid": "m-6"
+        },
+        {
+          "uuid": "m-7"
+        },
+        {
+          "uuid": "m-8"
+        },
+        {
+          "uuid": "m-9"
+        },
+        {
+          "uuid": "m-10"
+        },
+        {
+          "uuid": "m-11"
+        },
+        {
+          "uuid": "m-12"
+        },
+        {
+          "uuid": "m-13"
+        },
+        {
+          "uuid": "m-14"
+        },
+        {
+          "uuid": "m-15"
+        },
+        {
+          "uuid": "m-16"
+        },
+        {
+          "uuid": "m-17"
+        },
+        {
+          "uuid": "m-18"
+        },
+        {
+          "uuid": "m-19"
+        }
+      ],
+      "level": "high",
+      "result": true
+    },
+    {
+      "name": "高档 100 条（保留 25，归档 75）",
       "messages": [
         {
           "uuid": "m-0"
@@ -2462,241 +2973,187 @@
           "uuid": "m-39"
         },
         {
-          "type": "system",
-          "subtype": "compact_boundary",
-          "content": "boundary",
-          "uuid": "b-2",
-          "timestamp": 0
+          "uuid": "m-40"
+        },
+        {
+          "uuid": "m-41"
+        },
+        {
+          "uuid": "m-42"
+        },
+        {
+          "uuid": "m-43"
+        },
+        {
+          "uuid": "m-44"
+        },
+        {
+          "uuid": "m-45"
+        },
+        {
+          "uuid": "m-46"
+        },
+        {
+          "uuid": "m-47"
+        },
+        {
+          "uuid": "m-48"
+        },
+        {
+          "uuid": "m-49"
+        },
+        {
+          "uuid": "m-50"
+        },
+        {
+          "uuid": "m-51"
+        },
+        {
+          "uuid": "m-52"
+        },
+        {
+          "uuid": "m-53"
+        },
+        {
+          "uuid": "m-54"
+        },
+        {
+          "uuid": "m-55"
+        },
+        {
+          "uuid": "m-56"
+        },
+        {
+          "uuid": "m-57"
+        },
+        {
+          "uuid": "m-58"
+        },
+        {
+          "uuid": "m-59"
+        },
+        {
+          "uuid": "m-60"
+        },
+        {
+          "uuid": "m-61"
+        },
+        {
+          "uuid": "m-62"
+        },
+        {
+          "uuid": "m-63"
+        },
+        {
+          "uuid": "m-64"
+        },
+        {
+          "uuid": "m-65"
+        },
+        {
+          "uuid": "m-66"
+        },
+        {
+          "uuid": "m-67"
+        },
+        {
+          "uuid": "m-68"
+        },
+        {
+          "uuid": "m-69"
+        },
+        {
+          "uuid": "m-70"
+        },
+        {
+          "uuid": "m-71"
+        },
+        {
+          "uuid": "m-72"
+        },
+        {
+          "uuid": "m-73"
+        },
+        {
+          "uuid": "m-74"
+        },
+        {
+          "uuid": "m-75"
+        },
+        {
+          "uuid": "m-76"
+        },
+        {
+          "uuid": "m-77"
+        },
+        {
+          "uuid": "m-78"
+        },
+        {
+          "uuid": "m-79"
+        },
+        {
+          "uuid": "m-80"
+        },
+        {
+          "uuid": "m-81"
+        },
+        {
+          "uuid": "m-82"
+        },
+        {
+          "uuid": "m-83"
+        },
+        {
+          "uuid": "m-84"
+        },
+        {
+          "uuid": "m-85"
+        },
+        {
+          "uuid": "m-86"
+        },
+        {
+          "uuid": "m-87"
+        },
+        {
+          "uuid": "m-88"
+        },
+        {
+          "uuid": "m-89"
+        },
+        {
+          "uuid": "m-90"
+        },
+        {
+          "uuid": "m-91"
+        },
+        {
+          "uuid": "m-92"
+        },
+        {
+          "uuid": "m-93"
+        },
+        {
+          "uuid": "m-94"
+        },
+        {
+          "uuid": "m-95"
+        },
+        {
+          "uuid": "m-96"
+        },
+        {
+          "uuid": "m-97"
+        },
+        {
+          "uuid": "m-98"
+        },
+        {
+          "uuid": "m-99"
         }
       ],
-      "keep": 30,
-      "result": false
-    },
-    {
-      "name": "最后一个边界之后足够多",
-      "messages": [
-        {
-          "uuid": "old-0"
-        },
-        {
-          "uuid": "old-1"
-        },
-        {
-          "uuid": "old-2"
-        },
-        {
-          "uuid": "old-3"
-        },
-        {
-          "uuid": "old-4"
-        },
-        {
-          "uuid": "old-5"
-        },
-        {
-          "uuid": "old-6"
-        },
-        {
-          "uuid": "old-7"
-        },
-        {
-          "uuid": "old-8"
-        },
-        {
-          "uuid": "old-9"
-        },
-        {
-          "uuid": "old-10"
-        },
-        {
-          "uuid": "old-11"
-        },
-        {
-          "uuid": "old-12"
-        },
-        {
-          "uuid": "old-13"
-        },
-        {
-          "uuid": "old-14"
-        },
-        {
-          "uuid": "old-15"
-        },
-        {
-          "uuid": "old-16"
-        },
-        {
-          "uuid": "old-17"
-        },
-        {
-          "uuid": "old-18"
-        },
-        {
-          "uuid": "old-19"
-        },
-        {
-          "uuid": "old-20"
-        },
-        {
-          "uuid": "old-21"
-        },
-        {
-          "uuid": "old-22"
-        },
-        {
-          "uuid": "old-23"
-        },
-        {
-          "uuid": "old-24"
-        },
-        {
-          "uuid": "old-25"
-        },
-        {
-          "uuid": "old-26"
-        },
-        {
-          "uuid": "old-27"
-        },
-        {
-          "uuid": "old-28"
-        },
-        {
-          "uuid": "old-29"
-        },
-        {
-          "uuid": "old-30"
-        },
-        {
-          "uuid": "old-31"
-        },
-        {
-          "uuid": "old-32"
-        },
-        {
-          "uuid": "old-33"
-        },
-        {
-          "uuid": "old-34"
-        },
-        {
-          "uuid": "old-35"
-        },
-        {
-          "uuid": "old-36"
-        },
-        {
-          "uuid": "old-37"
-        },
-        {
-          "uuid": "old-38"
-        },
-        {
-          "uuid": "old-39"
-        },
-        {
-          "type": "system",
-          "subtype": "compact_boundary",
-          "content": "boundary",
-          "uuid": "b-3",
-          "timestamp": 0
-        },
-        {
-          "uuid": "new-0"
-        },
-        {
-          "uuid": "new-1"
-        },
-        {
-          "uuid": "new-2"
-        },
-        {
-          "uuid": "new-3"
-        },
-        {
-          "uuid": "new-4"
-        },
-        {
-          "uuid": "new-5"
-        },
-        {
-          "uuid": "new-6"
-        },
-        {
-          "uuid": "new-7"
-        },
-        {
-          "uuid": "new-8"
-        },
-        {
-          "uuid": "new-9"
-        },
-        {
-          "uuid": "new-10"
-        },
-        {
-          "uuid": "new-11"
-        },
-        {
-          "uuid": "new-12"
-        },
-        {
-          "uuid": "new-13"
-        },
-        {
-          "uuid": "new-14"
-        },
-        {
-          "uuid": "new-15"
-        },
-        {
-          "uuid": "new-16"
-        },
-        {
-          "uuid": "new-17"
-        },
-        {
-          "uuid": "new-18"
-        },
-        {
-          "uuid": "new-19"
-        },
-        {
-          "uuid": "new-20"
-        },
-        {
-          "uuid": "new-21"
-        },
-        {
-          "uuid": "new-22"
-        },
-        {
-          "uuid": "new-23"
-        },
-        {
-          "uuid": "new-24"
-        },
-        {
-          "uuid": "new-25"
-        },
-        {
-          "uuid": "new-26"
-        },
-        {
-          "uuid": "new-27"
-        },
-        {
-          "uuid": "new-28"
-        },
-        {
-          "uuid": "new-29"
-        },
-        {
-          "uuid": "new-30"
-        }
-      ],
-      "keep": 30,
+      "level": "high",
       "result": true
     }
   ],

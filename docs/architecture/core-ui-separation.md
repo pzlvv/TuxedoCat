@@ -199,6 +199,7 @@ Core 的日志出口在 Core 侧。UI 需要展示日志时经 `CoreEvent` 接�
 | `llm.activeProvider` | 当前 provider 键；未配置或指向不存在的 provider 时为空串 |
 | `llm.webSearch` | WebSearch / WebFetch 工具注入开关（新对话默认值） |
 | `llm.thinkingEffort` | 默认思考强度 |
+| `llm.compactLevel` | 压缩强度档位（`low` / `medium` / `high`，默认 `high`，specs/067）；全局即时生效，Core 在每次压缩发生时读取，不落会话 `meta.json` |
 | `llm.model` | 顶层遗留模型名；只在没有会话级 provider 覆盖时优先于 provider 默认模型 |
 | `llm.maxTokens` | 配置级输出上限（与模型限值取更严的那个） |
 | `llm.enableUsageStats` | 是否上报 usage 统计 |

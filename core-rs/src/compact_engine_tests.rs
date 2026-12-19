@@ -115,14 +115,14 @@ fn manual_compact_rewrites_the_conversation_and_archives_the_rest() {
     let replaced = harness.sink.events_of("messagesReplaced");
     assert_eq!(replaced.len(), 1, "事件: {:?}", harness.sink.event_types());
     let replaced_messages = replaced[0]["messages"].as_array().unwrap();
-    // 边界标记不进重放；摘要 + 30 条保留区 = 31 条
-    assert_eq!(replaced_messages.len(), 31);
+    // 边界标记不进重放；摘要 + 12 条保留区（默认高档：40 条保留 12）= 13 条
+    assert_eq!(replaced_messages.len(), 13);
     assert_eq!(replaced_messages[0]["isCompactSummary"], json!(true));
-    assert_eq!(replaced_messages[1]["content"], json!("消息 10"));
+    assert_eq!(replaced_messages[1]["content"], json!("消息 28"));
 
-    // jsonl：边界 + 摘要 + 30 条保留区 = 32 条
+    // jsonl：边界 + 摘要 + 12 条保留区 = 14 条
     let messages = crate::history::load_messages("s1", &project);
-    assert_eq!(messages.len(), 32, "jsonl 应当被整文件重写");
+    assert_eq!(messages.len(), 14, "jsonl 应当被整文件重写");
     assert_eq!(messages[0]["type"], "system");
     assert_eq!(messages[0]["subtype"], "compact_boundary");
     assert_eq!(messages[0]["compactMetadata"]["trigger"], "manual");
@@ -133,12 +133,12 @@ fn manual_compact_rewrites_the_conversation_and_archives_the_rest() {
     assert_eq!(messages[1]["isCompactSummary"], true);
     let summary = messages[1]["message"]["content"].as_str().unwrap();
     assert!(summary.starts_with("以下是之前对话的摘要：\n\n## 对话摘要"));
-    // 用户输入历史章节（被摘要掉的前 10 条）
+    // 用户输入历史章节（被摘要掉的前 28 条：最早 4 + 最近 8）
     assert!(summary.contains("### 用户输入历史"), "got {summary}");
     assert!(summary.contains("1. 消息 0"), "got {summary}");
-    assert_eq!(messages[2]["message"]["content"], "消息 10");
+    assert_eq!(messages[2]["message"]["content"], "消息 28");
 
-    // 归档：被摘要的 10 条 + 摘要本身 = 11 条
+    // 归档：被摘要的 28 条 + 摘要本身 = 29 条
     let archive =
         std::fs::read_to_string(crate::history::compact_archive_path("s1", &project).unwrap())
             .unwrap();
@@ -147,7 +147,7 @@ fn manual_compact_rewrites_the_conversation_and_archives_the_rest() {
         .filter(|line| !line.trim().is_empty())
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .collect();
-    assert_eq!(archive_messages.len(), 11);
+    assert_eq!(archive_messages.len(), 29);
     assert_eq!(
         archive_messages[0]["message"]["message"]["content"],
         "消息 0"
@@ -157,11 +157,11 @@ fn manual_compact_rewrites_the_conversation_and_archives_the_rest() {
     let metadata = crate::history::load_metadata("s1", &project).unwrap();
     assert_eq!(metadata["context"]["isCompacted"], true);
     assert_eq!(metadata["context"]["isExpanded"], false);
-    assert_eq!(metadata["messageCount"], 32);
+    assert_eq!(metadata["messageCount"], 14);
 
     // 内存里的消息也已替换，且压缩标记复位
     let state = harness.core.session_if_exists("s1").unwrap();
-    assert_eq!(state.lock().unwrap().messages.len(), 32);
+    assert_eq!(state.lock().unwrap().messages.len(), 14);
     assert!(!state.lock().unwrap().compacting, "压缩结束后应当复位");
 
     crate::compact::reset_for_test();
@@ -224,15 +224,15 @@ fn repeated_compact_keeps_the_global_user_input_head() {
     let project = sandbox.workspace.to_string_lossy().to_string();
     seed_messages(&harness, "s1", &project, 40);
 
-    // 第一次压缩：归档区是「消息 0」..「消息 9」，10 条 ≤ 12 全部保留。
+    // 第一次压缩（默认高档 40 条保留 12）：归档区是「消息 0」..「消息 27」，28 条 → 头部 4 + 尾部 8 = 12 条。
     harness.core.request_compact("s1");
     let after_first = crate::history::load_messages("s1", &project);
     let first_history = after_first[1]["compactUserInputHistory"]
         .as_array()
         .unwrap();
-    assert_eq!(first_history.len(), 10, "首次压缩保留归档区全部 10 条");
+    assert_eq!(first_history.len(), 12, "首次压缩归档 28 条、取首尾 12 条");
     assert_eq!(first_history[0]["content"], json!("消息 0"));
-    assert_eq!(first_history[9]["content"], json!("消息 9"));
+    assert_eq!(first_history[11]["content"], json!("消息 27"));
 
     // 追加 40 条新消息，让会话再次超过压缩阈值后压缩第二次。
     append_messages(&harness, "s1", &project, 40, 40);
@@ -244,13 +244,13 @@ fn repeated_compact_keeps_the_global_user_input_head() {
         .as_array()
         .unwrap();
     // 头部 = 会话最早的 4 条（从上次持久化历史沿用，不因再次压缩而丢失）；
-    // 尾部 = 本次归档区最近 8 条（「消息 42」..「消息 49」）。
+    // 尾部 = 本次归档区最近 8 条（「消息 59」..「消息 66」）。
     assert_eq!(second_history.len(), 12, "got {second_history:?}");
     assert_eq!(second_history[0]["content"], json!("消息 0"));
     assert_eq!(second_history[3]["content"], json!("消息 3"));
-    assert_eq!(second_history[11]["content"], json!("消息 49"));
+    assert_eq!(second_history[11]["content"], json!("消息 66"));
     assert!(summary.contains("1. 消息 0"), "got {summary}");
-    assert!(summary.contains("12. 消息 49"), "got {summary}");
+    assert!(summary.contains("12. 消息 66"), "got {summary}");
 
     crate::compact::reset_for_test();
 }
@@ -1197,7 +1197,7 @@ fn compact_carries_the_running_background_tasks_into_the_summary_message() {
     );
     assert!(summary.contains("跑长测试"), "章节应带任务描述: {summary}");
     // 压缩产物仍是 [边界, 摘要, ...保留区] 三段形态：清单并进摘要消息，不另开一条
-    assert_eq!(messages[2]["message"]["content"], json!("消息 10"));
+    assert_eq!(messages[2]["message"]["content"], json!("消息 28"));
 
     // 任务结束之后清单不再更新：它是压缩那一刻的时点事实，之后由完成通知接续
     crate::bash_task::abort_tasks_for_session("s1");
@@ -1640,7 +1640,7 @@ fn compact_keeps_edit_diff_of_archived_messages() {
     let project = sandbox.workspace.to_string_lossy().to_string();
     submit(&harness, "s1", "改一下", "u-1");
     assert!(harness.wait_query_end());
-    // 追加 40 条，把这次 Edit 挤进归档区（保留区只留最后 30 条）
+    // 追加 40 条，把这次 Edit 挤进归档区（默认中档：保留区只留最近一半）
     append_messages_in_place(&harness, "s1", &project, 40, 40);
 
     harness.core.request_compact("s1");
@@ -1664,6 +1664,146 @@ fn compact_keeps_edit_diff_of_archived_messages() {
         edit_card["toolArgs"]["afterContent"],
         json!("alpha\nBETA\ngamma\n")
     );
+
+    crate::compact::reset_for_test();
+}
+
+/// 写一份带压缩强度档位的设置并刷新快照（specs/067）：与 `prepare` 同形的假 provider。
+fn set_compact_level(sandbox: &Sandbox, base_url: &str, level: &str) {
+    sandbox.write_settings(json!({
+        "defaultAgentMode": "auto",
+        "llm": {
+            "maxTokens": 4096,
+            "activeProvider": "fake",
+            "compactLevel": level,
+            "providers": {
+                "fake": {
+                    "baseURL": base_url,
+                    "apiKey": "test-key",
+                    "models": ["fake-model"],
+                    "defaultModel": "fake-model",
+                    "modelConfigs": { "fake-model": { "apiType": "OpenAI", "output": 4096 } }
+                }
+            }
+        }
+    }));
+}
+
+/// 档位决定单次压缩的保留条数（specs/067 FR-001 / AC-6）：80 条消息下低 / 中 / 高
+/// 分别保留 60 / 40 / 20 条，压缩产物 = 边界 + 摘要 + 保留区。
+#[test]
+fn compact_level_decides_how_many_recent_messages_are_kept() {
+    let sandbox = Sandbox::new("engine-compact-level-keep");
+    let llm = FakeLlm::fixed(openai_text_sse(&["## 对话摘要\n\n摘要正文"]));
+    let project = sandbox.workspace.to_string_lossy().to_string();
+
+    for (level, expected_kept) in [("low", 60usize), ("medium", 40usize), ("high", 20usize)] {
+        crate::compact::reset_for_test();
+        prepare(&sandbox, &llm.base_url, "auto");
+        set_compact_level(&sandbox, &llm.base_url, level);
+        let harness = EngineHarness::allow_all();
+        let session_id = format!("s-{level}");
+        seed_messages(&harness, &session_id, &project, 80);
+
+        harness.core.request_compact(&session_id);
+
+        let messages = crate::history::load_messages(&session_id, &project);
+        assert_eq!(
+            messages.len(),
+            expected_kept + 2,
+            "{level} 档：边界 + 摘要 + {expected_kept} 条保留区；事件: {:?}",
+            harness.sink.event_types()
+        );
+        assert_eq!(
+            messages[2]["message"]["content"],
+            json!(format!("消息 {}", 80 - expected_kept)),
+            "{level} 档保留区第一条"
+        );
+    }
+
+    crate::compact::reset_for_test();
+}
+
+/// 改档位对下一次压缩生效（specs/067 FR-004 / AC-15）：第一次按中档保留 20，
+/// 改成高档后追加 40 条再压 → 边界后 61 条按高档保留 15 条。
+#[test]
+fn compact_level_change_applies_to_the_next_compaction() {
+    let sandbox = Sandbox::new("engine-compact-level-next");
+    crate::compact::reset_for_test();
+    let llm = FakeLlm::fixed(openai_text_sse(&["## 对话摘要\n\n摘要正文"]));
+    prepare(&sandbox, &llm.base_url, "auto");
+    set_compact_level(&sandbox, &llm.base_url, "medium");
+    let harness = EngineHarness::allow_all();
+
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    seed_messages(&harness, "s1", &project, 40);
+    harness.core.request_compact("s1");
+    let after_first = crate::history::load_messages("s1", &project);
+    assert_eq!(after_first.len(), 22, "中档 40 条保留 20");
+
+    // 追加 40 条（消息 40..79）：边界之后 = 摘要 1 + 20 保留 + 40 新增 = 61 条
+    append_messages(&harness, "s1", &project, 40, 40);
+    set_compact_level(&sandbox, &llm.base_url, "high");
+    harness.core.request_compact("s1");
+
+    let after_second = crate::history::load_messages("s1", &project);
+    // 高档 61 条保留 floor(61 / 4) = 15 条（≥ 下限 12）
+    assert_eq!(after_second.len(), 17, "高档 61 条保留 15");
+    assert_eq!(after_second[2]["message"]["content"], json!("消息 65"));
+
+    crate::compact::reset_for_test();
+}
+
+/// 压缩进行中改档位不影响本次（specs/067 FR-004 / AC-16）：档位在压缩入口取一次，
+/// 已取定的本次压缩沿用开始时的档位。
+#[test]
+fn compact_level_is_read_once_per_compaction() {
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+
+    let sandbox = Sandbox::new("engine-compact-level-mid");
+    crate::compact::reset_for_test();
+    let gate_entered = Arc::new(AtomicBool::new(false));
+    let gate_flag = Arc::clone(&gate_entered);
+    // 门闩在首个 SSE 块之后：此时本次压缩已取定档位、摘要仍在等模型回包。
+    let llm = FakeLlm::start_gated(
+        |_, _| {
+            let first = format!(
+                "data: {}\n\n",
+                json!({ "choices": [{ "delta": { "content": "## 对话摘要" } }] })
+            );
+            (first, "data: [DONE]\n\n".to_string())
+        },
+        move || {
+            gate_flag.store(true, AtomicOrdering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        },
+    );
+    prepare(&sandbox, &llm.base_url, "auto");
+    set_compact_level(&sandbox, &llm.base_url, "low");
+    let harness = EngineHarness::allow_all();
+
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    seed_messages(&harness, "s1", &project, 80);
+
+    let core = Arc::clone(&harness.core);
+    let worker = std::thread::spawn(move || core.request_compact("s1"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !gate_entered.load(AtomicOrdering::SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "假 LLM 5s 内未收到摘要请求；事件: {:?}",
+            harness.sink.event_types()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // 压缩仍在进行：把档位改成高档
+    set_compact_level(&sandbox, &llm.base_url, "high");
+    worker.join().expect("compact worker");
+
+    let messages = crate::history::load_messages("s1", &project);
+    // 本次仍按开始时取到的低档：80 条保留 60 → 边界 + 摘要 + 60 = 62 条
+    assert_eq!(messages.len(), 62, "压缩进行中改档位不得影响本次压缩");
+    assert_eq!(messages[2]["message"]["content"], json!("消息 20"));
 
     crate::compact::reset_for_test();
 }

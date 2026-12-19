@@ -19,7 +19,9 @@ last_reviewed: 2026-11-21
 
 - 场景 1：自动压缩
   - **AC-1**（FR-001）：GIVEN 会话上下文超过自动压缩阈值 WHEN 下一轮 `aiBegin` 之前 THEN 自动触发压缩
-  - **AC-2**（FR-001）：GIVEN 压缩边界之后的消息数不大于 `maxMessagesToKeep` WHEN 触发压缩 THEN 不做任何处理直接返回
+  - **AC-2**（FR-001）：GIVEN 按当前压缩强度档位换算出的归档区条数少于 8 WHEN 触发压缩 THEN 不做任何处理直接返回
+  - **AC-27**（FR-001）：GIVEN 压缩强度档位为低 / 中 / 高、压缩边界之后有 n 条消息 WHEN 压缩 THEN 保留区取最近 `min(n, max(floor(n × (1 - r)), 12))` 条（r 分别为 25% / 50% / 75%），其余归档；可压缩的最小 n 为低 29 / 中 20 / 高 20
+  - **AC-28**（FR-001）：GIVEN 压缩强度是全局设置项 WHEN 改档位 THEN 对下一次压缩生效（压缩进行中改动不影响本次），不落会话 `meta.json`，归档代次与展开不变
 - 场景 2：手动压缩
   - **AC-3**（FR-002）：GIVEN 会话前台空闲 WHEN UI 发 `compactRequested` THEN 立即执行压缩
   - **AC-4**（FR-002）：GIVEN 会话前台仍有工作 WHEN 手动请求压缩 THEN 登记「待压缩」，当前轮次结束、队列排空时执行
@@ -66,8 +68,16 @@ last_reviewed: 2026-11-21
 被清空）退回整体估算，并与 `meta.json` 的 `context.totalContextTokens` 取 max。
 
 - **自动压缩**：在 `aiBegin` 之前判断，超过阈值即触发（`engine/query_loop.rs` 的消费循环）。
-- 压缩是否可行由 `has_compactable_messages` 判定：压缩边界之后的消息数必须**严格大于**
-  `maxMessagesToKeep`（30），否则没有可摘要的内容，调用方直接返回、不做任何处理。
+- **压缩强度档位**（`llm.compactLevel`，默认 `high`，specs/067）：全局设置项，Core 在
+  **每次压缩发生时**经 `config::compact_level()` 读快照——不落会话 `meta.json`，改档位对
+  下一次压缩生效，压缩进行中改动不影响本次；快照未就绪或取值非法时回落 `high`。
+- **保留条数换算**（`compact::keep_count` / `archived_count`，整数运算等价
+  `floor(n × (1 - r))`）：`kept = min(n, max(floor(n × (1 - r)), 12))`，`n` 为压缩边界之后的
+  消息条数（含上次压缩插入的摘要消息，因此多次压缩逐次连乘）；`r` 低 25% / 中 50% / 高 75%；
+  保留区下限 12 条、最小归档 8 条（集中在 `compact.rs` 定义，当前不可配置）。
+- 压缩是否可行由 `has_compactable_messages` 判定：**归档区条数 ≥ 8**（`archived_count`），
+  否则没有可摘要的内容，调用方直接返回、不做任何处理；手动与自动入口共用同一判据。
+  按换算，可压缩的最小 `n` 为低 29 / 中 20 / 高 20。
 
 ### FR-002：手动压缩与延后执行
 
@@ -105,8 +115,8 @@ webview 与 TUI 在「`pendingCompact === true` 且 `compacting === false`」期
 见 [docs/core/session-runtime.md](../core/session-runtime.md)），新到的用户消息只入队、压缩结束后排空。
 
 1. 取最后一次压缩边界之后的消息（`messages_after_compact_boundary`）。
-2. 保留最近 `maxMessagesToKeep`（30）条消息作为**保留区**，原样留在上下文里；
-   其余为**归档区**，会被摘要掉。
+2. 保留最近 `kept` 条消息（按压缩强度档位换算，见 FR-001）作为**保留区**，原样留在
+   上下文里；其余为**归档区**，会被摘要掉。
 3. 用归档区调 LLM 生成摘要（`COMPACT_SYSTEM_PROMPT` + `generate_compact_summary_prompt`）。
 4. 新建边界标记（`system` / `compact_boundary`）与摘要消息（`user` / `isCompactSummary`）；
    摘要正文带用户输入历史章节（FR-004）与运行中后台任务章节（FR-006）。
@@ -308,7 +318,9 @@ webview 与 TUI 在「`pendingCompact === true` 且 `compacting === false`」期
 
 ## 4. 边界与错误路径
 
-- **无可摘要内容**：边界之后消息数不严格大于 30 → 直接返回（AC-2）。
+- **无可摘要内容**：按当前档位换算出的归档区条数不足 8（AC-2）→ 直接返回；手动请求同样
+  静默不做处理（记日志，不新增 UI 提示）。
+- **压缩中改档位**：本次压缩沿用开始时取到的档位，下一次压缩重新读取（AC-28）。
 - **压缩失败**：`compactEnd` 以 `error` 收尾（压缩流程上报），
   进度提示转错误态；消息数组不被替换。
 - **并发保护**：压缩进行中标记 `compacting`，新到用户消息只入队（压缩结束后排空）；
@@ -349,15 +361,17 @@ webview 与 TUI 在「`pendingCompact === true` 且 `compacting === false`」期
 
 关联既有 [user-stories.md](user-stories.md) 的 US-9（上下文用量与手动压缩）/
 US-17（压缩历史展开）/ [US-27 斜杠命令与技能触发](user-stories/tools.md#us-27-斜杠命令与技能触发)
-（验收标准 5：会话压缩后本会话调用过的技能仍按当前文件内容对模型可见）。无新增 US。
+（验收标准 5：会话压缩后本会话调用过的技能仍按当前文件内容对模型可见）/
+[US-24 默认设置、界面语言与界面字号](user-stories/sessions-and-llm.md#us-24-默认设置界面语言与界面字号)
+（设置页「压缩强度」一行，specs/067）。无新增 US。
 
 ## 7. 追溯矩阵
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/compact.rs` 的 `get_auto_compact_threshold` | `core-rs/src/compact_tests.rs`（阈值与触发判定） | 自动 |
+| FR-001 | `core-rs/src/compact.rs` 的 `get_auto_compact_threshold`；`keep_count` / `archived_count` / `has_compactable_messages` / `CompactLevel`（`COMPACT_KEEP_FLOOR` / `COMPACT_MIN_ARCHIVED`）；`core-rs/src/config.rs` 的 `compact_level` | `core-rs/src/compact_tests.rs`（阈值与触发判定、`keep_count_table`、`repeated_keep_count_compounds`、`has_compactable_messages_parity`）、`core-rs/src/config_tests.rs` 的 `compact_level_reads_the_snapshot_and_falls_back_to_high`、`core-rs/src/compact_engine_tests.rs` 的 `compact_level_decides_how_many_recent_messages_are_kept` / `compact_level_change_applies_to_the_next_compaction` / `compact_level_is_read_once_per_compaction` | 自动 |
 | FR-002 | `core-rs/src/engine/turn.rs` 的 `Core::request_compact`（判据 `core-rs/src/engine/runtime.rs` 的 `Core::foreground_busy`）+ `compact.rs` 的 `take_pending_compact`；分发在 `core-rs/src/ui_event.rs` 的 `compactRequested` | `core-rs/src/compact_engine_tests.rs`（手动 / 自动触发、延后执行、仅剩后台工作立即执行）、`core-rs/src/compact_tests.rs` 的 `compacting_registry_tracks_sessions`（原子取走） | 自动 |
-| FR-003 | `core-rs/src/compact.rs` 的 `compact_conversation` / `sanitize_tool_pairing` | `core-rs/src/compact_engine_tests.rs`；`core-rs/src/compact_tests.rs` | 自动 |
+| FR-003 | `core-rs/src/compact.rs` 的 `compact_conversation` / `sanitize_tool_pairing`；保留区条数取 `keep_count`（档位由 `config::compact_level` 在 `compact_and_apply_messages` 入口取一次） | `core-rs/src/compact_engine_tests.rs`；`core-rs/src/compact_tests.rs` | 自动 |
 | FR-004 | `core-rs/src/compact.rs` 的 `select_user_input_history` | `core-rs/src/compact_engine_tests.rs` 的 `repeated_compact_keeps_the_global_user_input_head` | 自动 |
 | FR-005 | `core-rs/src/history.rs` 的 `append_compact_archive`（按代次追加）+ `core-rs/src/ui_request.rs` 的 `compact_archive_display`（合并与每代起始下标）+ 宿主 `expandCompact`（`src/host/ui/webviewMessageHandler.ts`，分段转换）+ `src/webview/compactExpand.ts`（层级 → 可见集合 / 按钮显隐） | `core-rs/src/history_tests.rs`（追加不覆盖 / 旧格式 / 半行）、`core-rs/src/main_tests.rs` 的 `compact_archive_display_*`、`core-rs/src/compact_engine_tests.rs` 的 `repeated_compact_appends_a_second_archive_generation`、`src/test/compactExpand.test.ts`、e2e `e2e/webview/messagePresentation.spec.ts`（US-17 逐层展开） | 自动 |
 | FR-006 | `core-rs/src/compact.rs` 的 `compact_conversation_inner` / `generate_compact_user_message` / `strip_running_tasks_section`；`core-rs/src/bash_task.rs` 的 `build_running_tasks_section` / `RUNNING_TASKS_HEADING`；`core-rs/src/engine/background.rs` 的 `enqueue_agent_message` 的 `compacting` 守卫 | `core-rs/src/bash_task_tests.rs` 的 `running_tasks_section_*` 五条；`core-rs/src/compact_tests.rs` 的 `strip_running_tasks_tests` 三条；`core-rs/src/compact_engine_tests.rs` 的 `compact_carries_the_running_background_tasks_into_the_summary_message` / `compact_without_running_tasks_adds_no_section`；`core-rs/src/engine_cross_workspace_tests.rs` 的 `agent_message_during_compaction_is_queued_without_starting_the_consumer`；对照表 `core-rs/fixtures/compact.json` 的 `compactUserMessages` | 自动 |

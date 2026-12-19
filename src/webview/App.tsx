@@ -1324,6 +1324,7 @@ const App = () => {
       initialBaseURL={llmConfigPayload.baseURL}
       initialWebSearch={llmConfigPayload.webSearch}
       initialThinkingEffort={llmConfigPayload.thinkingEffort}
+      initialCompactLevel={llmConfigPayload.compactLevel}
       initialDefaultAgentMode={llmConfigPayload.defaultAgentMode}
       initialApiKey={llmConfigPayload.apiKey}
       initialLanguage={llmConfigPayload.language}

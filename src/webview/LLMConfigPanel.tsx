@@ -104,6 +104,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
     applyModelSettings,
     clearingAction,
     clearingSpaceDirName,
+    compactLevel,
     confirmClearSpaceDirName,
     confirmRemoveSpaceDirName,
     conversationSpaces,
@@ -150,6 +151,7 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
     setApiKeyError,
     setApiKeyVisible,
     setBaseURLError,
+    setCompactLevel,
     setConfirmClearSpaceDirName,
     setConfirmRemoveSpaceDirName,
     setDefaultAgentMode,
@@ -689,6 +691,27 @@ const LLMConfigPanel: React.FC<LLMConfigPanelProps> = (props) => {
             <div className="ui-fs-11 mt-1" style={{ color: colors.textSystem }}>
               {t('llmConfig.defaultAskModeHint')}
             </div>
+          </div>
+
+          {/* 压缩强度档位（specs/067）：全局即时生效的 Core 压缩策略，不进会话 meta、
+              不参与「应用到当前对话」确认框；界面只呈现三个档位字，不呈现比例与条数 */}
+          <div className="mb-4">
+            <label
+              className="block ui-fs-12 font-medium mb-1.5"
+              style={{ color: colors.textSystem }}
+            >
+              {t('llmConfig.compactLevelLabel')}
+            </label>
+            <SegmentControl
+              segments={[
+                { key: 'low' as const, label: t('llmConfig.compactLevelLow') },
+                { key: 'medium' as const, label: t('llmConfig.compactLevelMedium') },
+                { key: 'high' as const, label: t('llmConfig.compactLevelHigh') },
+              ]}
+              value={compactLevel}
+              onChange={setCompactLevel}
+              colors={colors}
+            />
           </div>
 
           {/* Web Search（WebSearch / WebFetch 工具注入开关，对所有协议生效） */}

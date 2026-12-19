@@ -1549,7 +1549,7 @@ export class WebviewMessageHandler {
    */
   private async handleSaveLLMConfig(message: Extract<WebviewToHostMessage, { type: 'saveLLMConfig' }>): Promise<void> {
     const {
-      webSearch, thinkingEffort,
+      webSearch, thinkingEffort, compactLevel,
       defaultAgentMode, language, fontSize, thinkingAnimation,
       providers, activeProvider: requestedActiveProvider, closeAfterSave,
       saveProviders,
@@ -1557,7 +1557,7 @@ export class WebviewMessageHandler {
       currentProvider: requestedCurrentProvider,
     } = message;
 
-    this.log(`[WebviewMessageHandler] saveLLMConfig: webSearch=${!!webSearch}, thinkingEffort=${thinkingEffort}, defaultAgentMode=${defaultAgentMode}, language=${language}, fontSize=${fontSize}, thinkingAnimation=${thinkingAnimation}, saveProviders=${!!saveProviders}, providers=${Array.isArray(providers) ? providers.length : 0}, activeProvider=${requestedActiveProvider || ''}, closeAfterSave=${!!closeAfterSave}, sessionId=${requestedSessionId || ''}, currentModel=${requestedCurrentModel || ''}`);
+    this.log(`[WebviewMessageHandler] saveLLMConfig: webSearch=${!!webSearch}, thinkingEffort=${thinkingEffort}, compactLevel=${compactLevel}, defaultAgentMode=${defaultAgentMode}, language=${language}, fontSize=${fontSize}, thinkingAnimation=${thinkingAnimation}, saveProviders=${!!saveProviders}, providers=${Array.isArray(providers) ? providers.length : 0}, activeProvider=${requestedActiveProvider || ''}, closeAfterSave=${!!closeAfterSave}, sessionId=${requestedSessionId || ''}, currentModel=${requestedCurrentModel || ''}`);
 
     try {
       // 保存前快照：保存后回传 llmConfigSaved 时，webview 要判断「哪些默认值发生了变化」
@@ -1646,6 +1646,8 @@ export class WebviewMessageHandler {
       const savedThinkingEffort = payload.thinkingEffort;
       const savedAgentMode = payload.defaultAgentMode;
       const savedWebSearch = payload.webSearch;
+      // 压缩强度档位（specs/067）：全局即时生效，不进 defaultsChanged（不弹应用确认框）
+      const savedCompactLevel = payload.compactLevel;
       const savedProviderGroups: Array<{ key: string; models: string[] }> =
         payload.providers.map((p: { key: string; models: string[] }) => ({ key: p.key, models: [...p.models] }));
       // 保存后的全局默认 MCP 启用列表 + 它相对保存前是否变化；当前对话生效的列表
@@ -1737,6 +1739,7 @@ export class WebviewMessageHandler {
         thinkingEffort: savedThinkingEffort,
         defaultAgentMode: savedAgentMode,
         webSearch: savedWebSearch,
+        compactLevel: savedCompactLevel,
         defaultsChanged,
         currentProviderDefaultModel,
         currentProviderDefaultModelChanged,

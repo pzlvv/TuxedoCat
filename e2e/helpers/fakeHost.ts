@@ -88,6 +88,8 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
     language: 'zh',
     // thinking 动画风格（同上口径：保存后更新并回传，驱动 specs/062 的「保存即生效」）
     thinkingAnimation: 'frames',
+    // 压缩强度档位（specs/067）：保存后更新并回传 llmConfigSaved / 下次打开面板的载荷
+    compactLevel: 'high',
     // expandCompact 的应答数据：完整展开序列 + 每代起始下标（压缩历史逐层展开场景）
     expandedMessages: [],
     expandedGenerationStarts: [],
@@ -579,6 +581,10 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
         if (msg.thinkingAnimation === 'frames' || msg.thinkingAnimation === 'text') {
           state.thinkingAnimation = msg.thinkingAnimation;
         }
+        // 压缩强度（specs/067）：白名单外的值不记录（与真实宿主 llmConfigSave 同口径）
+        if (msg.compactLevel === 'low' || msg.compactLevel === 'medium' || msg.compactLevel === 'high') {
+          state.compactLevel = msg.compactLevel;
+        }
         if (typeof msg.thinkingEffort === 'string') state.settingsDefaults.thinkingMode = msg.thinkingEffort;
         if (typeof msg.defaultAgentMode === 'string') state.settingsDefaults.agentMode = msg.defaultAgentMode;
         if (typeof msg.webSearch === 'boolean') state.settingsDefaults.webSearch = msg.webSearch;
@@ -628,6 +634,7 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           currentProviderDefaultModelChanged: next.model !== before.model,
           language: state.language,
           thinkingAnimation: state.thinkingAnimation,
+          compactLevel: state.compactLevel,
           ...mcpFacts,
           activeProvider: next.provider,
           closeAfterSave: !!msg.closeAfterSave,
@@ -676,6 +683,8 @@ export function fakeHostInit(hostInfo: FakeHostInfo, init: FakeHostInitOptions =
           // thinking 动画风格：读 state（初值与宿主 SettingsStore 的默认值同值），
           // 保存后重开面板要拿到保存值，不能恒返回 'frames'
           thinkingAnimation: state.thinkingAnimation,
+          // 压缩强度档位（specs/067）：必选面板字段，读 state（保存后重开拿到保存值）
+          compactLevel: state.compactLevel,
           // 设置面板「默认配置」编辑的是全局默认启用列表
           mcpServers: mcpInfo(state.mcpDefaults),
         });

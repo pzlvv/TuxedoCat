@@ -629,6 +629,7 @@ fn user_choice_timeout_reads_the_snapshot_and_falls_back_to_1800() {
                 "activeProvider": "fake",
                 "webSearch": true,
                 "thinkingEffort": "high",
+                "compactLevel": "medium",
                 "model": "",
                 "maxTokens": 4096,
                 "enableUsageStats": true,
@@ -661,6 +662,7 @@ fn user_choice_timeout_reads_the_snapshot_and_falls_back_to_1800() {
                 "activeProvider": "fake",
                 "webSearch": true,
                 "thinkingEffort": "high",
+                "compactLevel": "medium",
                 "model": "",
                 "maxTokens": 4096,
                 "enableUsageStats": true,
@@ -686,4 +688,67 @@ fn user_choice_timeout_reads_the_snapshot_and_falls_back_to_1800() {
     );
 
     crate::settings::reset_settings_snapshot();
+}
+
+/// specs/067 FR-003 / AC-15：压缩强度档位取自快照 `llm.compactLevel`；快照未就绪与
+/// 白名单外的字符串都只回落高档（默认档，唯一回落点在 `compact_level()`）。
+#[test]
+fn compact_level_reads_the_snapshot_and_falls_back_to_high() {
+    use crate::compact::CompactLevel;
+
+    let sandbox = Sandbox::new("config-compact-level");
+    sandbox.write_llm_settings("http://127.0.0.1:1", "risk");
+    for (raw, expected) in [
+        ("low", CompactLevel::Low),
+        ("medium", CompactLevel::Medium),
+        ("high", CompactLevel::High),
+    ] {
+        sandbox.write_settings(json!({
+            "llm": {
+                "activeProvider": "fake",
+                "providers": {
+                    "fake": {
+                        "baseURL": "http://127.0.0.1:1",
+                        "apiKey": "test-key",
+                        "models": ["fake-model"],
+                        "defaultModel": "fake-model",
+                    }
+                },
+                "compactLevel": raw,
+            }
+        }));
+        assert_eq!(compact_level(), expected, "档位 {raw} 应透传");
+    }
+
+    // 白名单外的字符串（手改配置 / 旧宿主）：Core 侧回落高档，不 panic
+    crate::settings::apply_from_host_environment(&json!({
+        "settings": {
+            "llm": {
+                "activeProvider": "fake",
+                "webSearch": true,
+                "thinkingEffort": "high",
+                "compactLevel": "extreme",
+                "model": "",
+                "maxTokens": 4096,
+                "enableUsageStats": true,
+                "modelLimitsFallback": {
+                    "context": 1000,
+                    "output": 100,
+                    "apiType": "OpenAI",
+                    "thinkingTokenBudget": 10,
+                    "multimodal": false,
+                },
+                "providers": {},
+            },
+            "mcp": { "enabled": [] },
+            "defaultAgentMode": "risk",
+        },
+        "mcpServers": [],
+    }))
+    .expect("host environment with an unknown level");
+    assert_eq!(compact_level(), CompactLevel::High, "非法取值回落高档");
+
+    // 快照未就绪（hostEnvironmentProvided 尚未到达）：同一回落点
+    crate::settings::reset_settings_snapshot();
+    assert_eq!(compact_level(), CompactLevel::High, "未就绪回落高档");
 }

@@ -14,7 +14,7 @@ import type { AgentMode } from '../shared/types.js';
 import type { ModelRef } from '../shared/llm/modelRef.js';
 import { DEEPSEEK_BASE_URL } from '../shared/endpoints.js';
 import type { ApiType } from '../shared/utils/modelConfig.js';
-import type { ThinkingEffort, SettingsSnapshot } from '../shared/settingsSnapshot.js';
+import type { ThinkingEffort, SettingsSnapshot, CompactLevel } from '../shared/settingsSnapshot.js';
 import type { McpServerDefinition } from '../shared/mcp/parse.js';
 import type { McpServerInfo } from '../shared/webviewTypes.js';
 
@@ -42,6 +42,8 @@ export interface LLMConfigPanelPayload {
   baseURL: string;
   webSearch: boolean;
   thinkingEffort: ThinkingEffort;
+  /** 压缩强度档位（`llm.compactLevel`，specs/067）：低 / 中 / 高，默认中 */
+  compactLevel: CompactLevel;
   defaultModel: string;
   defaultAgentMode: AgentMode;
   apiKey: string;
@@ -134,6 +136,7 @@ export function readLlmConfigPanelPayload(snapshot: SettingsSnapshot): LLMConfig
     apiKey: active?.apiKey || '',
     webSearch: llm.webSearch,
     thinkingEffort: llm.thinkingEffort,
+    compactLevel: llm.compactLevel,
     defaultModel: active?.defaultModel || '',
     defaultAgentMode: snapshot.defaultAgentMode,
     providers,

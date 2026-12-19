@@ -11,6 +11,7 @@ fn sample_snapshot() -> Value {
             "activeProvider": "p",
             "webSearch": false,
             "thinkingEffort": "low",
+            "compactLevel": "high",
             "model": "legacy-model",
             "maxTokens": 2048,
             "providers": {
@@ -80,6 +81,10 @@ fn applies_snapshot_and_serves_lookups() {
     assert_eq!(snapshot.llm.active_provider, "p");
     assert_eq!(snapshot.llm.web_search, false);
     assert_eq!(snapshot.llm.thinking_effort, "low");
+    assert_eq!(
+        snapshot.llm.compact_level, "high",
+        "压缩强度档位透传（specs/067）"
+    );
     assert_eq!(snapshot.llm.model, "legacy-model");
     assert_eq!(snapshot.llm.max_tokens, 2048);
     assert_eq!(snapshot.mcp.enabled, vec!["s1".to_string()]);
@@ -138,6 +143,17 @@ fn missing_or_invalid_fields_are_protocol_errors() {
     let event = host_environment(broken, json!([]));
     let err = apply_from_host_environment(&event).expect_err("missing multimodal");
     assert!(err.contains("multimodal"), "{err}");
+
+    // 快照内部缺必选字段（`llm.compactLevel`，specs/067 FR-003 / AC-20）：
+    // 整份快照判无效，不静默补默认档位
+    let mut broken = sample_snapshot();
+    broken["llm"]
+        .as_object_mut()
+        .unwrap()
+        .remove("compactLevel");
+    let event = host_environment(broken, json!([]));
+    let err = apply_from_host_environment(&event).expect_err("missing compactLevel");
+    assert!(err.contains("compactLevel"), "{err}");
 
     // 失败的写入不留下半份快照
     assert!(!has_settings_snapshot());

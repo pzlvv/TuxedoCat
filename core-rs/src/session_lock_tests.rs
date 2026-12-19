@@ -400,7 +400,7 @@ fn manual_compact_rejected_when_held_elsewhere() {
 
     let project = sandbox.workspace.to_string_lossy().to_string();
     config::set_session_workspace("s-compact", Some(project.clone()));
-    // 预置 40 条可压缩消息（> COMPACT_MAX_MESSAGES_TO_KEEP），与 compact_engine_tests 同口径
+    // 预置 40 条可压缩消息（默认高档下保留 12、归档 28），与 compact_engine_tests 同口径
     let messages: Vec<serde_json::Value> = (0..40)
         .map(|index| {
             json!({

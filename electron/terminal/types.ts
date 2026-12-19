@@ -40,6 +40,8 @@ export interface TerminalAPI {
   closeWindow(): void;
   /** 剪贴板写（复制选区；走主进程 clipboard 模块，不依赖渲染端剪贴板权限） */
   copyText(text: string): void;
+  /** 剪贴板读（鼠标中键粘贴；与 copyText 同走主进程 clipboard，渲染端 readText 受权限约束） */
+  readClipboard(): Promise<string>;
   onTabs(listener: (tabs: readonly TerminalTab[]) => void): void;
   onOutput(listener: (tabId: number, data: Uint8Array) => void): void;
   onTheme(listener: (isDark: boolean) => void): void;

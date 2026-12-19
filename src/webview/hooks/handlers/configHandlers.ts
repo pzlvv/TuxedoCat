@@ -500,6 +500,8 @@ export function handleConfigShowLLMConfig(
             baseURL: String(raw.baseURL ?? ''),
             webSearch: !!raw.webSearch,
             thinkingEffort: raw.thinkingEffort,
+            // 压缩强度档位（specs/067）：必选；缺字段 / 非法值由 missingPanelFields 拦下
+            compactLevel: raw.compactLevel,
             defaultAgentMode: raw.defaultAgentMode,
             apiKey: String(raw.apiKey ?? ''),
             language: raw.language,

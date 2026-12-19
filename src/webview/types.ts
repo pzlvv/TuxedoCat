@@ -8,6 +8,7 @@ import type { MessageOrigin, TodoEntry } from '../shared/types';
 import type { McpServerInfo } from '../shared/webviewTypes';
 import type { SessionCreator } from '../shared/sessionCreator';
 import type { ThinkingEffort } from '../shared/llm/thinkingEffort';
+import type { CompactLevel } from '../shared/compactLevel';
 import type { WebviewToHostMessage } from '../host/webviewMessages';
 import type { UiLanguage } from './i18n';
 import type { UiFontSize } from './fontSize';
@@ -141,6 +142,8 @@ export interface LlmConfigPanelPayload {
   baseURL: string;
   webSearch: boolean;
   thinkingEffort: ThinkingMode;
+  /** 压缩强度档位（`llm.compactLevel`，specs/067）：全局即时生效，面板只在改动时上送 */
+  compactLevel: CompactLevel;
   defaultAgentMode: AgentMode;
   /** 当前生效服务商的 API Key；未配置时为空串 */
   apiKey: string;

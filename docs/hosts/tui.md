@@ -222,6 +222,7 @@ tui-rs/
 | 事实 | 来源 |
 | --- | --- |
 | 会话默认值（settingsDefaults） | `settings.rs` 快照：`readActiveModelRef` + thinking / agentMode / webSearch 默认值（重读磁盘，变化则替换现有快照并重推） |
+| 压缩强度档位（无 TUI 入口） | `settings.rs` 快照按 `settings.json` 的 `llm.compactLevel` 产出 `compactLevel`（缺字段 / 非法回落 `high`），随 `hostEnvironmentProvided` 下发给 Core；TUI 不做设置面板，改文件即对下一次压缩生效 |
 | 模型菜单（setModels） | 原始 settings.json 的 providers（baseURL 非空），默认模型补回列表头部 |
 | 上下文上限（contextLimitUpdated) | 快照里已解析的 modelLimits（未命中用兜底） |
 | 余额（balanceUpdate） | `balanceRequested` 让 Core 查（余额按 provider 的 apiKey，是 core 的事实）；失败清空显示 |

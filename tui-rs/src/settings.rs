@@ -170,6 +170,9 @@ pub struct SettingsSnapshot {
     pub active_provider: String,
     pub web_search: bool,
     pub thinking_effort: String,
+    /// 压缩强度档位（`llm.compactLevel`，specs/067）：`low` / `medium` / `high`，默认 `medium`。
+    /// 全局设置项，Core 在压缩发生时消费；TUI 只负责快照同形（无面板入口）。
+    pub compact_level: String,
     /// 顶层遗留模型名（`llm.model`）。
     pub model: String,
     pub max_tokens: f64,
@@ -195,6 +198,12 @@ const DEFAULT_WEB_SEARCH: bool = true;
 const DEFAULT_THINKING_EFFORT: &str = "high";
 const DEFAULT_AGENT_MODE: &str = "risk";
 const DEFAULT_ENABLE_USAGE_STATS: bool = true;
+
+/// 压缩强度全部合法取值（与 TS 侧 `CompactLevel` 同值域，specs/067 FR-003）。
+/// 默认值 `high` 与 TS `src/shared/compactLevel.ts` 的 `DEFAULT_COMPACT_LEVEL` 同值，
+/// 由 `settings_tests.rs` 的锁值用例对齐。
+pub const COMPACT_LEVEL_VALUES: [&str; 3] = ["low", "medium", "high"];
+const DEFAULT_COMPACT_LEVEL: &str = "high";
 
 /// 思考强度全部合法取值（与 TS 侧 `ThinkingEffort` 同值域，specs/064 FR-003）。
 /// 名单只此一份：快照白名单与选项派生都从这里推导。
@@ -411,6 +420,13 @@ pub fn resolve_settings_snapshot(raw: &Value) -> SettingsSnapshot {
         .and_then(Value::as_bool)
         .unwrap_or(DEFAULT_WEB_SEARCH);
 
+    // 压缩强度档位（specs/067）：`llm.compactLevel`，白名单外的取值回落 `high`
+    let compact_level = llm
+        .and_then(|llm| llm.get("compactLevel"))
+        .and_then(Value::as_str)
+        .filter(|level| COMPACT_LEVEL_VALUES.contains(level))
+        .unwrap_or(DEFAULT_COMPACT_LEVEL);
+
     let model = llm
         .and_then(|llm| llm.get("model"))
         .and_then(Value::as_str)
@@ -441,6 +457,7 @@ pub fn resolve_settings_snapshot(raw: &Value) -> SettingsSnapshot {
         active_provider,
         web_search,
         thinking_effort: thinking_effort.to_string(),
+        compact_level: compact_level.to_string(),
         model,
         max_tokens,
         enable_usage_stats,
@@ -493,6 +510,8 @@ pub fn snapshot_to_payload(snapshot: &SettingsSnapshot) -> Value {
             "activeProvider": snapshot.active_provider,
             "webSearch": snapshot.web_search,
             "thinkingEffort": snapshot.thinking_effort,
+            // 压缩强度档位（specs/067）：Core 侧 serde 必选，TUI 的快照必须带该字段
+            "compactLevel": snapshot.compact_level,
             "model": snapshot.model,
             "maxTokens": token_count(snapshot.max_tokens),
             "enableUsageStats": snapshot.enable_usage_stats,

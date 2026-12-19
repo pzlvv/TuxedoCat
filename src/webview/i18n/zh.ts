@@ -141,6 +141,11 @@ export const zhDict: Record<string, string> = {
   'llmConfig.invalidModelLimitInPopup': '模型 {name} 的 {field} 必须是正整数，不能为空',
   'llmConfig.invalidModelLimits': '模型 {name} 的 Context / Output 必须是正整数',
   'llmConfig.defaultAskModeLabel': '默认询问模式',
+  // 压缩强度档位（specs/067 FR-005）：界面只出现这三个档位字，不呈现比例与条数
+  'llmConfig.compactLevelLabel': '压缩强度',
+  'llmConfig.compactLevelLow': '低',
+  'llmConfig.compactLevelMedium': '中',
+  'llmConfig.compactLevelHigh': '高',
   'llmConfig.askModeAlwaysDesc': '所有可能产生修改的操作及 AI 需要与用户交互时产生询问',
   'llmConfig.askModeCriticalDesc': '可能的破坏性操作及 AI 需要与用户交互时产生询问',
   'llmConfig.askModeNeverDesc': '不再产生任何询问，包括权限请求与用户询问，完全由 AI 自主决策',

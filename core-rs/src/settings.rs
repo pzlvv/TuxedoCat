@@ -75,6 +75,12 @@ pub struct LlmSettings {
     pub web_search: bool,
     #[serde(rename = "thinkingEffort")]
     pub thinking_effort: String,
+    /// 压缩强度档位（`llm.compactLevel`，specs/067 FR-003）：`low` / `medium` / `high`。
+    ///
+    /// **必选**：缺字段即整份快照无效（默认值由 UI 侧 `resolveSettingsSnapshot` 落地，
+    /// Core 不声明常量；三份快照实现 TS / TUI / PyCharm 都产出该字段）。
+    #[serde(rename = "compactLevel")]
+    pub compact_level: String,
     /// 顶层遗留模型名（`llm.model`）；只在没有会话级 provider 覆盖时优先
     #[serde(default)]
     pub model: String,

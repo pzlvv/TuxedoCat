@@ -350,11 +350,11 @@ export const OverlayPublish = React.forwardRef<OverlayPublishHandle, OverlayPubl
             <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               {resultReady ? (
                 <>
-                  <button type="button" onClick={copyBranch} style={secondaryButtonStyle}>
-                    {copied ? t('overlayPublish.copied') : t('overlayPublish.copy')}
-                  </button>
                   <button type="button" onClick={closeDialog} style={primaryButtonStyle}>
                     {t('overlayPublish.close')}
+                  </button>
+                  <button type="button" onClick={copyBranch} style={secondaryButtonStyle}>
+                    {copied ? t('overlayPublish.copied') : t('overlayPublish.copy')}
                   </button>
                 </>
               ) : (

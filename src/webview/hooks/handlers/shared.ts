@@ -8,6 +8,7 @@
  */
 import { modelRefOf } from '../../../shared/llm/modelRef';
 import { THINKING_EFFORT_VALUES } from '../../../shared/llm/thinkingEffort';
+import { isCompactLevel } from '../../../shared/compactLevel';
 import { MessageData } from '../../../shared/types';
 import { extractUserContent } from '../../../shared/utils/contentBlocks';
 import { DiffHunk } from '../../../shared/utils/editDiff';
@@ -444,6 +445,10 @@ export function missingPanelFields(payload: LlmConfigPanelPayload): string[] {
   const problems: string[] = [];
   if (!(THINKING_EFFORT_VALUES as readonly string[]).includes(payload.thinkingEffort)) {
     problems.push('thinkingEffort');
+  }
+  // 压缩强度档位（specs/067）：必选，缺字段 / 非三档取值即协议错误（不补默认值）
+  if (!isCompactLevel(payload.compactLevel)) {
+    problems.push('compactLevel');
   }
   if (payload.defaultAgentMode !== 'manual' && payload.defaultAgentMode !== 'risk'
     && payload.defaultAgentMode !== 'auto') {

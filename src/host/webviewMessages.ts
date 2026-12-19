@@ -22,6 +22,7 @@ import type {
 import type { McpServerInfo, ProviderModels } from '../shared/webviewTypes.js';
 import type { ModelLimitFacts } from '../shared/utils/modelConfig.js';
 import type { ThinkingEffort } from '../shared/settingsSnapshot.js';
+import type { CompactLevel } from '../shared/compactLevel.js';
 
 /** 用户消息携带的图片（仅用于 UI 展示，LLM 请求使用 content blocks） */
 interface WebviewImagePayload {
@@ -662,6 +663,8 @@ export type HostToWebviewMessage = {
   thinkingEffort?: ThinkingEffort;
   defaultAgentMode?: 'manual' | 'risk' | 'auto';
   webSearch?: boolean;
+  /** 保存后的压缩强度档位（落盘后重读的事实，specs/067 FR-005） */
+  compactLevel?: CompactLevel;
   /**
    * 本次保存真正改动的默认项（宿主对比保存前后快照得出）。「是否询问应用到当前
    * 对话」只看这些标志 + 与当前对话值的比较，不再与 webview 本地缓存的默认值比较
@@ -726,6 +729,8 @@ export type HostToWebviewMessage = {
   baseURL?: string;
   webSearch?: boolean;
   thinkingEffort?: string;
+  /** 压缩强度档位（`llm.compactLevel`，specs/067）：缺失 / 非法即不打开面板 */
+  compactLevel?: string;
   defaultModel?: string;
   defaultAgentMode?: string;
   apiKey?: string;
@@ -1093,6 +1098,8 @@ export type WebviewToHostMessage = (
   activeProvider?: string;
   webSearch?: boolean;
   thinkingEffort?: ThinkingEffort;
+  /** 压缩强度档位（`llm.compactLevel`，specs/067）；只在用户改动时上送 */
+  compactLevel?: CompactLevel;
   defaultAgentMode?: 'manual' | 'risk' | 'auto';
   language?: 'auto' | 'zh' | 'en';
   /** 界面字号（顶层 `uiFontSize`）；只有 UI 消费 */

@@ -407,6 +407,12 @@ fn build_test_snapshot(raw: &Value) -> SettingsSnapshot {
                 Some("max") => "max",
                 _ => "high",
             },
+            // 压缩强度档位（specs/067）：`llm.compactLevel` 合法值透传，否则默认档（高）
+            "compactLevel": match llm.get("compactLevel").and_then(Value::as_str) {
+                Some("low") => "low",
+                Some("medium") => "medium",
+                _ => "high",
+            },
             "model": llm.get("model").and_then(Value::as_str).unwrap_or("").trim(),
             "maxTokens": llm
                 .get("maxTokens")
