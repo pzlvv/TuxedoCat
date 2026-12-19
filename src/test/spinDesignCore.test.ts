@@ -87,6 +87,7 @@ async function run(): Promise<void> {
       return saveResult;
     },
     watchWorkspaceFileRequested: async () => ({ ok: true }),
+    remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async () => null,
   };
   bus.onUiRequests(handlers);

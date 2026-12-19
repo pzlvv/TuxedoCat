@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import { hasAnsi, renderAnsiToNodes, stripAnsi } from '../ansi';
 import { formatSize, parsePersistedOutput } from './persistedOutput';
 import { usePreviewLimit, PreviewMoreHint, TAIL_HINT_HEIGHT } from './previewLimit';
+import { bashCardPresentation } from '../remoteBashCard';
 
 /**
  * 用于「滚到底部」的超大 scrollTop 值。
@@ -29,9 +30,16 @@ const OUTPUT_BOX_HEIGHT = 115;
  */
 const OUTPUT_BOX_EXPANDED_HEIGHT = OUTPUT_BOX_HEIGHT + TAIL_HINT_HEIGHT;
 
-export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId, status, isStreaming, onExpandToggle }) => {
+export const Bash: React.FC<ToolCallProps> = ({ toolName, args, output, colors, toolCallId, status, isStreaming, onExpandToggle }) => {
   const command = args.command || '';
   const description = args.description || '';
+  // specs/068 / specs/069：RemoteBash 复用同一套输出呈现——只换工具名、多一行目标
+  // 工作区身份；「转后台」按钮与 Bash 同口径（运行中显示，进入完成态后消失）。
+  const { isRemoteBash, displayName, target, showBackgroundButton } = bashCardPresentation(
+    toolName,
+    args,
+    status,
+  );
 
   // 两个互斥的输出形态，输出框高度三态一致（OUTPUT_BOX_HEIGHT），且**渲染形态
   // 只有一套**（整段 <pre>，见 renderOutputContent 的 blockStyle 注释）：
@@ -62,9 +70,9 @@ export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId
     el.scrollTop = SCROLL_TO_BOTTOM;
   }, [output, streaming, status]);
 
-  // 构造唯一 title，编码 toolCallId 确保每个 Bash 框有独立的虚拟文档
-  const outputTitle = toolCallId ? `Bash Output (${toolCallId})` : 'Bash Output';
-  const commandTitle = toolCallId ? `Bash Command (${toolCallId})` : 'Bash Command';
+  // 构造唯一 title，编码 toolCallId 确保每个 Bash / RemoteBash 框有独立的虚拟文档
+  const outputTitle = toolCallId ? `${displayName} Output (${toolCallId})` : `${displayName} Output`;
+  const commandTitle = toolCallId ? `${displayName} Command (${toolCallId})` : `${displayName} Command`;
 
   // 解析持久化输出信息
   const persistedInfo = useMemo(() => {
@@ -344,7 +352,7 @@ export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId
   return (
     <div className="w-full">
       {/* 第一行：工具名 + 描述 */}
-      <ToolHeader icon="Terminal" name="Bash" colors={colors}>
+      <ToolHeader icon="Terminal" name={displayName} colors={colors}>
         {description && (
           <span style={{ color: colors.textSystem }}>{description}</span>
         )}
@@ -359,6 +367,27 @@ export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId
         }}
       >
         {/* 命令行 */}
+        {isRemoteBash && target && (
+          <div
+            className="flex items-center gap-2 px-3 border-b ui-fs-11"
+            style={{
+              borderColor: colors.border,
+              backgroundColor: colors.primaryFrame,
+              minHeight: '26px',
+            }}
+          >
+            <span style={{ color: colors.textSystem, flexShrink: 0 }}>
+              {t('tool.remoteBash.target')}
+            </span>
+            <span
+              className="font-mono truncate"
+              style={{ color: colors.textPrimary }}
+              title={target}
+            >
+              {target}
+            </span>
+          </div>
+        )}
         <div
           className="flex items-center gap-2 px-3 border-b"
           style={{
@@ -382,7 +411,7 @@ export const Bash: React.FC<ToolCallProps> = ({ args, output, colors, toolCallId
               {command}
             </button>
           </div>
-          {status === 'running' && (
+          {showBackgroundButton && (
             <button
               onClick={handleBackground}
               className="flex-shrink-0 p-1 rounded hover:bg-opacity-80 transition-colors"

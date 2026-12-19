@@ -818,6 +818,101 @@ fn web_search_toggle_syncs_tool_list_and_prompt_details() {
     }
 }
 
+/// 宿主能力位决定 Transfer / RemoteBash 是否进入会话工具清单与 `## Tool Details`
+/// （specs/068 FR-006 / FR-007）：Electron 两工具都在；非 Electron 双向消失，
+/// 其余内置工具不受影响。
+#[test]
+fn transfer_and_remote_bash_follow_host_capabilities() {
+    let sandbox = Sandbox::new("engine-cross-workspace-tool-gates");
+    let bodies: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&bodies);
+    let llm = FakeLlm::start(move |_, body| {
+        captured.lock().unwrap().push(body.clone());
+        openai_text_sse(&["好"])
+    });
+    sandbox.write_settings(json!({
+        "llm": {
+            "maxTokens": 4096,
+            "activeProvider": "fake",
+            "providers": {
+                "fake": {
+                    "baseURL": llm.base_url,
+                    "apiKey": "test-key",
+                    "models": ["fake-model"],
+                    "defaultModel": "fake-model",
+                    "modelConfigs": { "fake-model": { "apiType": "OpenAI", "output": 4096 } }
+                }
+            }
+        }
+    }));
+    config::set_test_default_workspace(Some(sandbox.workspace.to_string_lossy().to_string()));
+    let system_prompt_of = |body: &Value| -> String {
+        body["messages"]
+            .as_array()
+            .and_then(|messages| messages.iter().find(|message| message["role"] == "system"))
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let harness = EngineHarness::allow_all();
+
+    // Electron 形态（Sandbox 默认能力位全 true）：两工具进清单，详情段同步出现
+    submit(&harness, "s1", "第一问", "u-1");
+    assert!(harness.wait_query_end(), "第一轮未结束");
+    {
+        let bodies = bodies.lock().unwrap();
+        assert!(!bodies.is_empty(), "应当发出 LLM 请求");
+        let names = tool_names(&bodies[0]);
+        assert!(
+            names.contains(&"Transfer".to_string()) && names.contains(&"RemoteBash".to_string()),
+            "Electron 工具清单：{names:?}"
+        );
+        let prompt = system_prompt_of(&bodies[0]);
+        assert!(prompt.contains("### Transfer"), "提示词应含 Transfer 段");
+        assert!(
+            prompt.contains("### RemoteBash"),
+            "提示词应含 RemoteBash 段"
+        );
+    }
+
+    // 非 Electron（能力位 false）：两工具与两段一起消失，其余工具说明保留
+    let current = config::host_environment().expect("host env");
+    config::set_host_environment(config::HostEnvironment {
+        cross_workspace_transfer: false,
+        cross_workspace_remote_bash: false,
+        ..current
+    });
+    harness.sink.clear();
+    submit(&harness, "s1", "第二问", "u-2");
+    assert!(harness.wait_query_end(), "第二轮未结束");
+    {
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(bodies.len(), 2, "切换后应发出第二轮请求");
+        let names = tool_names(&bodies[1]);
+        assert!(
+            !names.contains(&"Transfer".to_string()),
+            "非 Electron：{names:?}"
+        );
+        assert!(
+            !names.contains(&"RemoteBash".to_string()),
+            "非 Electron：{names:?}"
+        );
+        let prompt = system_prompt_of(&bodies[1]);
+        assert!(
+            !prompt.contains("### Transfer"),
+            "非 Electron 提示词不应含 Transfer 段"
+        );
+        assert!(
+            !prompt.contains("### RemoteBash"),
+            "非 Electron 提示词不应含 RemoteBash 段"
+        );
+        assert!(
+            prompt.contains("### Bash") && prompt.contains("### Agent"),
+            "其余工具说明不受影响"
+        );
+    }
+}
+
 /// 随消息携带的 webSearch 负载只承担新会话种子职责，不得覆盖已确立的会话状态：
 /// 配置事件置 ON 后，负载 `false` 不得把工具从下一轮请求里剔除
 /// （specs/defects/websearch-recheck-clobbered-by-payload）。

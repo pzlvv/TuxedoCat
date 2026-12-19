@@ -217,6 +217,7 @@ async function run(): Promise<void> {
         mcpServers: [],
         crossWorkspaceAgent: true,
         crossWorkspaceTransfer: true,
+        crossWorkspaceRemoteBash: true,
       },
     });
     send({ kind: 'uiEvent', event: { type: 'sessionWorkspaceAssigned', sessionId: SESSION_ID, workspacePath: workspace } });

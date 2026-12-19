@@ -31,6 +31,7 @@ fn test_env() -> std::sync::MutexGuard<'static, ()> {
         config_dir_name: ".test-session-lock".to_string(),
         cross_workspace_agent: false,
         cross_workspace_transfer: false,
+        cross_workspace_remote_bash: false,
     });
     guard
 }

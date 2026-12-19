@@ -171,19 +171,31 @@ impl Core {
                 let Some(task) = running.iter().find(|task| task.task_id == task_id) else {
                     continue;
                 };
-                let content = bash_task::build_background_reminder_text(
-                    &task.task_id,
-                    &task.description,
-                    &task.command,
-                    now_ms.saturating_sub(task.start_time),
-                    &bash_task::read_output_tail(
-                        &session_id,
+                let elapsed_ms = now_ms.saturating_sub(task.start_time);
+                let content = if let Some(target) = &task.target_workspace_id {
+                    bash_task::build_remote_background_reminder_text(
                         &task.task_id,
-                        bash_task::BACKGROUND_REMINDER_OUTPUT_CHARS,
-                    ),
-                    &bash_task::background_reminder_interval_label(round + 1),
-                    &bash_task::background_reminder_kill_command(task.pid),
-                );
+                        &task.description,
+                        &task.command,
+                        target,
+                        elapsed_ms,
+                        &bash_task::background_reminder_interval_label(round + 1),
+                    )
+                } else {
+                    bash_task::build_background_reminder_text(
+                        &task.task_id,
+                        &task.description,
+                        &task.command,
+                        elapsed_ms,
+                        &bash_task::read_output_tail(
+                            &session_id,
+                            &task.task_id,
+                            bash_task::BACKGROUND_REMINDER_OUTPUT_CHARS,
+                        ),
+                        &bash_task::background_reminder_interval_label(round + 1),
+                        &bash_task::background_reminder_kill_command(task.pid),
+                    )
+                };
                 self.deliver_background_reminder(&session_id, &content);
             }
         }

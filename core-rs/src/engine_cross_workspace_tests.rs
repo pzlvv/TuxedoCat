@@ -4,7 +4,9 @@
 
 use super::tests::*;
 use super::*;
-use crate::test_support::{openai_text_sse, openai_tool_sse, EngineHarness, FakeLlm, Sandbox};
+use crate::test_support::{
+    openai_text_sse, openai_tool_sse, Capture, EngineHarness, FakeLlm, Sandbox,
+};
 use serde_json::json;
 
 /// 跨工作区派发：宿主应答成功后登记远程子代理，`subAgentRunning` 计入它。
@@ -366,8 +368,8 @@ fn reply_tool_success_for_cross_workspace_target_emits_append_event() {
         &json!({ "message": "追加要求", "targetSessionId": "sub_remote_tool" }),
         &crate::tools::ToolContext {
             session_id: "session_parent".to_string(),
-            cwd: "D:/repo/a".to_string(),
             tool_use_id: None,
+            cwd: "D:/repo/a".to_string(),
             on_progress: None,
             cancel: None,
             pause: None,
@@ -375,6 +377,7 @@ fn reply_tool_success_for_cross_workspace_target_emits_append_event() {
             background: None,
             subagent: Some(harness.core.subagent_hooks()),
             transfer: None,
+            remote_bash: None,
             work_view: crate::tools::WorkViewState::Workspace,
         },
     );
@@ -413,8 +416,8 @@ fn reply_to_local_sub_agent_still_delivers() {
         &json!({ "message": "本地子代理的回报" }),
         &crate::tools::ToolContext {
             session_id: "sub_reply_local".to_string(),
-            cwd: project,
             tool_use_id: None,
+            cwd: project,
             on_progress: None,
             cancel: None,
             pause: None,
@@ -422,6 +425,7 @@ fn reply_to_local_sub_agent_still_delivers() {
             background: None,
             subagent: Some(harness.core.subagent_hooks()),
             transfer: None,
+            remote_bash: None,
             work_view: crate::tools::WorkViewState::Workspace,
         },
     );
@@ -912,6 +916,141 @@ fn transfer_hook_roundtrip_and_cancel() {
         &std::sync::atomic::AtomicBool::new(true),
     );
     assert!(outcome.is_err(), "取消后应当立即失败，不悬挂");
+}
+
+/// RemoteBash 钩子（specs/068 FR-002 / FR-004）：请求载荷必选成员、结果解析、宿主错误
+/// 透传，以及等待期间取消时发出取消事件并按中断结果收敛。
+#[test]
+fn remote_bash_hook_roundtrip_and_cancel() {
+    let sandbox = Sandbox::new("engine-remote-bash-hook");
+    sandbox.write_llm_settings("http://127.0.0.1:9/fake", "risk");
+    let harness =
+        EngineHarness::start(
+            |request| match request.get("type").and_then(Value::as_str) {
+                Some("crossWorkspaceRemoteBashRequested") => Some(json!({
+                    "output": "hello\n",
+                    "exitCode": 0,
+                    "canceled": false,
+                })),
+                Some("toolPermissionRequested") => Some(json!({ "behavior": "ask" })),
+                Some("userChoice") => Some(json!({ "index": 0 })),
+                _ => Some(json!({})),
+            },
+        );
+    let hook = harness.core.remote_bash_hook();
+    let result = hook(
+        tools::RemoteBashRequest {
+            session_id: "s-rb".to_string(),
+            execution_id: "exec-1".to_string(),
+            target_workspace_id: "HOST:/b".to_string(),
+            command: "echo hi".to_string(),
+            description: "echo hi".to_string(),
+            cwd: Some("sub".to_string()),
+            detach: true,
+            timeout_ms: 0,
+        },
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect("remote bash result");
+    let tools::RemoteBashOutcome::Completed(result) = result else {
+        panic!("expected completed outcome");
+    };
+    assert_eq!(result.output, "hello\n");
+    assert_eq!(result.exit_code, 0);
+    assert!(!result.canceled);
+
+    let request = harness
+        .sink
+        .requests_of("crossWorkspaceRemoteBashRequested")
+        .pop()
+        .expect("remote bash request recorded");
+    assert_eq!(request["sessionId"], json!("s-rb"));
+    assert_eq!(request["executionId"], json!("exec-1"));
+    assert_eq!(request["targetWorkspaceId"], json!("HOST:/b"));
+    assert_eq!(request["command"], json!("echo hi"));
+    assert_eq!(request["cwd"], json!("sub"));
+    assert_eq!(request["detach"], json!(true));
+
+    // 宿主业务错误原样变成 Err
+    let error_harness =
+        EngineHarness::start(
+            |request| match request.get("type").and_then(Value::as_str) {
+                Some("crossWorkspaceRemoteBashRequested") => {
+                    Some(json!({ "error": "target workspace is not open: HOST:/x" }))
+                }
+                Some("toolPermissionRequested") => Some(json!({ "behavior": "ask" })),
+                Some("userChoice") => Some(json!({ "index": 0 })),
+                _ => Some(json!({})),
+            },
+        );
+    let error = error_harness.core.remote_bash_hook()(
+        tools::RemoteBashRequest {
+            session_id: "s-rb".to_string(),
+            execution_id: "exec-2".to_string(),
+            target_workspace_id: "HOST:/x".to_string(),
+            command: "echo hi".to_string(),
+            description: "echo hi".to_string(),
+            cwd: None,
+            detach: false,
+            timeout_ms: 0,
+        },
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect_err("宿主错误应透传为 Err");
+    assert_eq!(error, "target workspace is not open: HOST:/x");
+
+    // 等待期间取消：宿主不应答（ignored），等待方按取消标记提前返回并发取消事件
+    let silent = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        crate::test_support::Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let setter = std::sync::Arc::clone(&cancel_flag);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        setter.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let canceled = silent.core.remote_bash_hook()(
+        tools::RemoteBashRequest {
+            session_id: "s-rb-cancel".to_string(),
+            execution_id: "exec-cancel".to_string(),
+            target_workspace_id: "HOST:/b".to_string(),
+            command: "sleep 30".to_string(),
+            description: "sleep 30".to_string(),
+            cwd: None,
+            detach: false,
+            timeout_ms: 0,
+        },
+        tools::RemoteBashControl {
+            cancel: Some(cancel_flag),
+            manual_background: None,
+        },
+    )
+    .expect("取消按中断结果收敛");
+    let tools::RemoteBashOutcome::Completed(canceled) = canceled else {
+        panic!("expected interrupted completed outcome");
+    };
+    assert!(canceled.canceled);
+    assert_eq!(canceled.exit_code, 130);
+    assert!(canceled.output.contains("Command was interrupted"));
+    let cancel_event = silent
+        .sink
+        .event_of("crossWorkspaceRemoteBashCancelRequested")
+        .expect("取消事件");
+    assert_eq!(cancel_event["sessionId"], json!("s-rb-cancel"));
+    assert_eq!(cancel_event["targetWorkspaceId"], json!("HOST:/b"));
+    assert_eq!(cancel_event["executionId"], json!("exec-cancel"));
 }
 
 /// 压缩中到达的自动消息只入队，不另起消费循环
@@ -1428,3 +1567,481 @@ fn isolated_session_bash_writes_stay_in_the_view() {
 }
 
 // ==================== 子代理被中止后的取消回报 ====================
+
+// ==================== RemoteBash 自动 / 手动转后台（specs/069） ====================
+
+fn wait_until(mut predicate: impl FnMut() -> bool, timeout_ms: u64) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    loop {
+        if predicate() {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return predicate();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn remote_bash_test_request(
+    session_id: &str,
+    execution_id: &str,
+    command: &str,
+    timeout_ms: u64,
+) -> tools::RemoteBashRequest {
+    tools::RemoteBashRequest {
+        session_id: session_id.to_string(),
+        execution_id: execution_id.to_string(),
+        target_workspace_id: "HOST:/b".to_string(),
+        command: command.to_string(),
+        description: "Remote task".to_string(),
+        cwd: None,
+        detach: false,
+        timeout_ms,
+    }
+}
+
+fn ignored_remote_bash_request(harness: &EngineHarness) -> Option<(u64, Value)> {
+    harness
+        .ignored_requests
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(_, request)| {
+            request.get("type").and_then(Value::as_str) == Some("crossWorkspaceRemoteBashRequested")
+        })
+        .cloned()
+}
+
+#[test]
+fn remote_bash_hook_auto_backgrounds_on_deadline_and_notifies_on_completion() {
+    let _sandbox = Sandbox::new("engine-remote-bash-auto-bg");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-auto-bg";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+
+    let outcome = harness.core.remote_bash_hook()(
+        remote_bash_test_request(session_id, "exec-auto-bg", "echo late", 120),
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect("deadline should convert to background");
+    let tools::RemoteBashOutcome::Backgrounded(background) = outcome else {
+        panic!("expected backgrounded outcome");
+    };
+    assert!(background.task_id.starts_with("bg-auto-"));
+    assert!(!background.manual);
+    assert!(background.elapsed_ms >= 100);
+    assert_eq!(background.target_workspace_id, "HOST:/b");
+    assert!(std::path::Path::new(&background.output_path).exists());
+    let running = crate::bash_task::running_tasks_for_session(session_id);
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].task_id, background.task_id);
+    assert_eq!(running[0].target_workspace_id.as_deref(), Some("HOST:/b"));
+    assert!(state.lock().unwrap().background);
+
+    assert!(wait_until(
+        || ignored_remote_bash_request(&harness).is_some(),
+        2_000
+    ));
+    let (request_id, request) = ignored_remote_bash_request(&harness).unwrap();
+    assert_eq!(request["targetWorkspaceId"], json!("HOST:/b"));
+    harness.bus.lock().unwrap().handle_response(
+        request_id,
+        true,
+        json!({ "output": "late output", "exitCode": 0, "canceled": false }),
+        None,
+    );
+
+    assert!(wait_until(
+        || crate::bash_task::running_count_for_session(session_id) == 0,
+        2_000
+    ));
+    assert!(wait_until(
+        || state
+            .lock()
+            .unwrap()
+            .agent_messages
+            .iter()
+            .any(|message| message.content.contains("Background task completed")),
+        2_000
+    ));
+    let notification = state
+        .lock()
+        .unwrap()
+        .agent_messages
+        .iter()
+        .find(|message| message.content.contains("Background task completed"))
+        .cloned()
+        .unwrap()
+        .content;
+    assert!(notification.contains(&format!("Task: {}", background.task_id)));
+    assert!(notification.contains("Workspace: HOST:/b"));
+    assert!(notification.contains("late output"));
+    assert_eq!(
+        std::fs::read_to_string(&background.output_path).unwrap(),
+        "late output"
+    );
+    assert!(!state.lock().unwrap().background);
+    state.lock().unwrap().running = false;
+    crate::bash_task::abort_tasks_for_session(session_id);
+}
+
+#[test]
+fn remote_bash_hook_manual_flag_backgrounds_with_manual_marker() {
+    let _sandbox = Sandbox::new("engine-remote-bash-manual-bg");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-manual-bg";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+
+    let manual = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let setter = std::sync::Arc::clone(&manual);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        setter.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let outcome = harness.core.remote_bash_hook()(
+        remote_bash_test_request(session_id, "exec-manual-bg", "sleep 30", 0),
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: Some(manual),
+        },
+    )
+    .expect("manual flag should convert to background");
+    let tools::RemoteBashOutcome::Backgrounded(background) = outcome else {
+        panic!("expected backgrounded outcome");
+    };
+    assert!(background.manual);
+    assert!(background.task_id.starts_with("bg-auto-"));
+    assert_eq!(crate::bash_task::running_count_for_session(session_id), 1);
+
+    harness.core.abort_background_tasks(session_id);
+    assert_eq!(crate::bash_task::running_count_for_session(session_id), 0);
+    assert!(!state.lock().unwrap().background);
+    assert!(wait_until(
+        || harness
+            .sink
+            .event_of("crossWorkspaceRemoteBashCancelRequested")
+            .is_some(),
+        2_000
+    ));
+    state.lock().unwrap().running = false;
+}
+
+#[test]
+fn remote_bash_hook_notification_driven_backgrounds_sleep_immediately() {
+    let _sandbox = Sandbox::new("engine-remote-bash-notify-bg");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-notify-bg";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+
+    let hook = harness.core.remote_bash_hook();
+    let worker = std::thread::spawn(move || {
+        hook(
+            remote_bash_test_request(session_id, "exec-notify-bg", "sleep 30", 0),
+            tools::RemoteBashControl {
+                cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    false,
+                ))),
+                manual_background: None,
+            },
+        )
+    });
+    assert!(wait_until(
+        || ignored_remote_bash_request(&harness).is_some(),
+        2_000
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+
+    crate::bash_task::register_remote_task(
+        "bg-trigger-notify",
+        "Trigger",
+        "echo trigger",
+        session_id,
+        "HOST:/x",
+        std::sync::Arc::new(|| {}),
+        None,
+    )
+    .expect("register trigger task");
+    assert!(crate::bash_task::finish_remote_task(
+        "bg-trigger-notify",
+        0,
+        "ok",
+        None,
+        None,
+    ));
+
+    let outcome = worker
+        .join()
+        .unwrap()
+        .expect("notification should convert sleep to background");
+    let tools::RemoteBashOutcome::Backgrounded(background) = outcome else {
+        panic!("expected backgrounded outcome");
+    };
+    assert!(!background.manual);
+    assert_eq!(background.target_workspace_id, "HOST:/b");
+    harness.core.abort_background_tasks(session_id);
+    state.lock().unwrap().running = false;
+}
+
+#[test]
+fn remote_bash_background_abort_emits_cancel_and_suppresses_late_notification() {
+    let _sandbox = Sandbox::new("engine-remote-bash-abort-bg");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-abort-bg";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+
+    let outcome = harness.core.remote_bash_hook()(
+        remote_bash_test_request(session_id, "exec-abort-bg", "echo late", 100),
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect("deadline should convert to background");
+    assert!(matches!(outcome, tools::RemoteBashOutcome::Backgrounded(_)));
+    assert!(wait_until(
+        || ignored_remote_bash_request(&harness).is_some(),
+        2_000
+    ));
+    let (request_id, _) = ignored_remote_bash_request(&harness).unwrap();
+
+    harness.core.abort_background_tasks(session_id);
+    assert_eq!(crate::bash_task::running_count_for_session(session_id), 0);
+    assert!(!state.lock().unwrap().background);
+    assert!(wait_until(
+        || harness
+            .sink
+            .event_of("crossWorkspaceRemoteBashCancelRequested")
+            .is_some(),
+        2_000
+    ));
+    let event = harness
+        .sink
+        .event_of("crossWorkspaceRemoteBashCancelRequested")
+        .unwrap();
+    assert_eq!(event["sessionId"], json!(session_id));
+    assert_eq!(event["targetWorkspaceId"], json!("HOST:/b"));
+    assert_eq!(event["executionId"], json!("exec-abort-bg"));
+
+    harness.bus.lock().unwrap().handle_response(
+        request_id,
+        true,
+        json!({ "output": "too late", "exitCode": 0, "canceled": false }),
+        None,
+    );
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    assert!(state
+        .lock()
+        .unwrap()
+        .agent_messages
+        .iter()
+        .all(|message| !message.content.contains("Background task completed")));
+    state.lock().unwrap().running = false;
+}
+
+#[test]
+fn remote_bash_background_failure_notifies_target_error() {
+    let _sandbox = Sandbox::new("engine-remote-bash-failure");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-failure";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+
+    let outcome = harness.core.remote_bash_hook()(
+        remote_bash_test_request(session_id, "exec-failure", "echo late", 100),
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect("deadline should convert to background");
+    assert!(matches!(outcome, tools::RemoteBashOutcome::Backgrounded(_)));
+    assert!(wait_until(
+        || ignored_remote_bash_request(&harness).is_some(),
+        2_000
+    ));
+    let (request_id, _) = ignored_remote_bash_request(&harness).unwrap();
+    harness.bus.lock().unwrap().handle_response(
+        request_id,
+        false,
+        Value::Null,
+        Some("target workspace closed".to_string()),
+    );
+
+    assert!(wait_until(
+        || state
+            .lock()
+            .unwrap()
+            .agent_messages
+            .iter()
+            .any(|message| message.content.contains("Background task completed")),
+        2_000
+    ));
+    let notification = state
+        .lock()
+        .unwrap()
+        .agent_messages
+        .iter()
+        .find(|message| message.content.contains("Background task completed"))
+        .cloned()
+        .unwrap()
+        .content;
+    assert!(
+        notification.contains("Workspace: HOST:/b"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("Error: target workspace closed"),
+        "{notification}"
+    );
+    assert_eq!(crate::bash_task::running_count_for_session(session_id), 0);
+    assert!(!state.lock().unwrap().background);
+    state.lock().unwrap().running = false;
+}
+
+#[test]
+fn remote_bash_background_periodic_reminder_names_target_without_pid_or_output() {
+    let _sandbox = Sandbox::new("engine-remote-bash-reminder");
+    let harness = EngineHarness::allow_all();
+    let session_id = "s-rb-reminder";
+    let state = harness.core.session(session_id);
+    crate::bash_task::register_remote_task(
+        "bg-auto-reminder",
+        "Remote sleep",
+        "sleep 600",
+        session_id,
+        "HOST:/b",
+        std::sync::Arc::new(|| {}),
+        Some(harness.core.background_hooks()),
+    )
+    .expect("register remote task");
+    let start_time = crate::bash_task::running_tasks_for_session(session_id)[0].start_time;
+
+    harness
+        .core
+        .tick_background_reminders(start_time + 5 * 60_000);
+    harness
+        .core
+        .tick_background_reminders(start_time + 10 * 60_000);
+
+    let pending = state
+        .lock()
+        .unwrap()
+        .pending_reminder
+        .clone()
+        .expect("周期提醒应投递");
+    assert!(pending.contains("bg-auto-reminder"), "{pending}");
+    assert!(pending.contains("in workspace HOST:/b"), "{pending}");
+    assert!(pending.contains("Next reminder in"), "{pending}");
+    assert!(!pending.contains("pid"), "{pending}");
+    assert!(!pending.contains("kill"), "{pending}");
+    assert!(!pending.contains("Current output"), "{pending}");
+    state.lock().unwrap().running = false;
+    harness.core.abort_background_tasks(session_id);
+}
+
+#[test]
+fn remote_bash_hook_detach_true_still_auto_backgrounds_on_deadline() {
+    let _sandbox = Sandbox::new("engine-remote-bash-detach-bg");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    let session_id = "s-rb-detach-bg";
+    let state = harness.core.session(session_id);
+    state.lock().unwrap().running = true;
+    let mut request = remote_bash_test_request(session_id, "exec-detach-bg", "nohup sleep 30", 100);
+    request.detach = true;
+    let outcome = harness.core.remote_bash_hook()(
+        request,
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect("detach=true should not exempt deadline auto-background");
+    assert!(matches!(outcome, tools::RemoteBashOutcome::Backgrounded(_)));
+    assert_eq!(crate::bash_task::running_count_for_session(session_id), 1);
+    harness.core.abort_background_tasks(session_id);
+    state.lock().unwrap().running = false;
+}
+
+#[test]
+fn remote_bash_hook_conversion_failure_cancels_target_and_errors() {
+    let _sandbox = Sandbox::new("engine-remote-bash-convert-fail");
+    let harness = EngineHarness::start_ignoring(
+        &["crossWorkspaceRemoteBashRequested"],
+        Capture::new(),
+        |_request| Some(json!({})),
+    );
+    // 非法 sessionId 会让 task_output_path 拒绝落路径 → 转换失败分支
+    let error = harness.core.remote_bash_hook()(
+        remote_bash_test_request("../escape", "exec-convert-fail", "echo late", 100),
+        tools::RemoteBashControl {
+            cancel: Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                false,
+            ))),
+            manual_background: None,
+        },
+    )
+    .expect_err("conversion failure should return tool error");
+    assert!(
+        error.contains("background conversion failed"),
+        "unexpected error: {error}"
+    );
+    assert!(wait_until(
+        || ignored_remote_bash_request(&harness).is_some(),
+        2_000
+    ));
+    assert!(wait_until(
+        || harness
+            .sink
+            .event_of("crossWorkspaceRemoteBashCancelRequested")
+            .is_some(),
+        2_000
+    ));
+    let event = harness
+        .sink
+        .event_of("crossWorkspaceRemoteBashCancelRequested")
+        .unwrap();
+    assert_eq!(event["executionId"], json!("exec-convert-fail"));
+    assert_eq!(crate::bash_task::running_count_for_session("../escape"), 0);
+}

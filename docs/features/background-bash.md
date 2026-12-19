@@ -14,7 +14,10 @@ last_reviewed: 2026-11-29
 `Read` / `Grep` / `Glob` 优先规则与 FR-009 的 `sed` Reminder——把 `sed` 当读 / 改文件器
 用时，在工具结果之后补一条 silent 消息引导改用 `Read` / `Edit`）。后台任务的注册 /
 完成通知 / 中止不在本规格内；运行时事实（`backgroundRunning`）的归属见
-[docs/core/session-runtime.md](../core/session-runtime.md)。
+[docs/core/session-runtime.md](../core/session-runtime.md)。RemoteBash 的自动 / 手动
+转后台复用同一套任务注册表、完成通知、提醒与中止语义，差异（目标工作区身份、无 pid /
+kill 命令、无运行中输出预览）见
+[docs/features/cross-workspace-remote-bash.md](cross-workspace-remote-bash.md)。
 
 交叉引用：UiEvent 词汇表见 [events.md 第 2.3 节](../architecture/events.md#23-uieventui--core单向)；
 「core 描述事实，UI 决定表现」见 [principles.md 第 6 节](../architecture/principles.md#6-core-描述事实ui-决定表现)、
@@ -184,7 +187,9 @@ Bash 的每次调用在执行前过一道闸门：`restricted` 参数（布尔�
 唯一的开关。闸门只覆盖 `sleep` 一类：`cat` 是只读命令、还有 `cat > f <<EOF` 这类写形态，
 「优先用 `Read` / `Grep` 代替 `cat` / `sed` / `rg` 看内容」是系统提示词的规则（FR-008）；
 `sed` 读 / 改文件走结果之后补发的 Reminder 消息（FR-009），不产生工具失败
-（[US-78](user-stories/tools.md#us-78-读文件优先用-read-工具)）。
+（[US-78](user-stories/tools.md#us-78-读文件优先用-read-工具)）。本闸门只约束 `Bash`；
+`RemoteBash` 没有 `restricted` 入参、固定不受本闸门约束
+（[cross-workspace-remote-bash.md](cross-workspace-remote-bash.md)）。
 
 判定口径：
 

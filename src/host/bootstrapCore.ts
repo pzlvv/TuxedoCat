@@ -70,10 +70,17 @@ export interface CoreBootstrapOptions {
    */
   crossWorkspaceAgent: boolean;
   /**
-   * 宿主是否支持跨工作区文件传输（specs/028 FR-005）：随 `hostEnvironmentProvided`
-   * 下发给 Core，只作用于 `Transfer` 工具的执行。Electron true，VS Code / TUI false。
+   * 宿主是否支持跨工作区文件传输（specs/028 FR-005 / specs/068 FR-006）：随
+   * `hostEnvironmentProvided` 下发给 Core，约束 `Transfer` 的工具暴露与执行。
+   * Electron true，VS Code / TUI / PyCharm false。
    */
   crossWorkspaceTransfer: boolean;
+  /**
+   * 宿主是否支持跨工作区命令执行（specs/068 FR-006）：随 `hostEnvironmentProvided`
+   * 下发给 Core，约束 `RemoteBash` 的工具暴露、执行与 `@` reminder。Electron true，
+   * VS Code / TUI / PyCharm false。
+   */
+  crossWorkspaceRemoteBash: boolean;
   /**
    * 测试注入：为一个工作区打开 Core 通道。
    * 默认经 daemon 启动配置中的 Core 可执行文件。
@@ -157,6 +164,7 @@ export function bootstrapCore(
     mcpServers: settingsStore.getMcpServers(),
     crossWorkspaceAgent: options.crossWorkspaceAgent,
     crossWorkspaceTransfer: options.crossWorkspaceTransfer,
+    crossWorkspaceRemoteBash: options.crossWorkspaceRemoteBash,
   });
 
   // ── 1. Client 与总线：注册全局总线 ──

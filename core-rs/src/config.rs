@@ -30,9 +30,12 @@ pub struct HostEnvironment {
     pub config_dir_name: String,
     /// 宿主是否支持跨工作区代理（specs/023 FR-009）：Electron true，VS Code / TUI false。
     pub cross_workspace_agent: bool,
-    /// 宿主是否支持跨工作区文件传输（specs/028 FR-005）：Electron true，
-    /// VS Code / TUI false。只作用于 `Transfer` 工具的执行；工具定义与提示词恒定注入。
+    /// 宿主是否支持跨工作区文件传输（specs/028 FR-005 / specs/068 FR-006）：Electron true，
+    /// VS Code / TUI / PyCharm false。同时约束 `Transfer` 的工具暴露与执行。
     pub cross_workspace_transfer: bool,
+    /// 宿主是否支持跨工作区命令执行（specs/068 FR-006）：Electron true，其余宿主 false。
+    /// 同时约束 `RemoteBash` 的工具暴露、执行与 `@` reminder 的描述。
+    pub cross_workspace_remote_bash: bool,
 }
 
 static HOST_ENV: Mutex<Option<HostEnvironment>> = Mutex::new(None);
@@ -65,13 +68,24 @@ pub fn cross_workspace_agent() -> bool {
         .unwrap_or(false)
 }
 
-/// 宿主是否支持跨工作区文件传输（specs/028 FR-005）；快照未到达时按不支持处理。
+/// 宿主是否支持跨工作区文件传输（specs/028 FR-005 / specs/068 FR-006）；快照未到达时按
+/// 不支持处理。
 pub fn cross_workspace_transfer() -> bool {
     HOST_ENV
         .lock()
         .unwrap()
         .as_ref()
         .map(|env| env.cross_workspace_transfer)
+        .unwrap_or(false)
+}
+
+/// 宿主是否支持跨工作区命令执行（specs/068 FR-006）；快照未到达时按不支持处理。
+pub fn cross_workspace_remote_bash() -> bool {
+    HOST_ENV
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|env| env.cross_workspace_remote_bash)
         .unwrap_or(false)
 }
 

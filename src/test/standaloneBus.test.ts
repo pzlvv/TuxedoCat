@@ -147,6 +147,7 @@ function createFakeCore(
     userChoice: async () => ({ kind: 'permission', index: 1, reply: null }),
     crossWorkspaceAgentRequested: async () => ({ error: 'not supported' }),
     crossWorkspaceTransferRequested: async () => ({ error: 'not supported' }),
+    crossWorkspaceRemoteBashRequested: async () => ({ error: 'not supported' }),
   },
 ): FakeCore {
   const recording = createRecordingCoreEventHandlers();
@@ -417,6 +418,7 @@ async function run(): Promise<void> {
       mcpServers: [],
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
     });
     await core.bus.whenReady();
     check(
@@ -577,6 +579,7 @@ async function run(): Promise<void> {
       sessionTodosRequested: async () => [],
       spinDesignSaveRequested: async () => ({ status: 'ok' as const }),
       watchWorkspaceFileRequested: async () => ({ ok: true as const }),
+      remoteBashRequested: async () => ({ error: 'not supported' }),
       unwatchWorkspaceFileRequested: async () => null,
     };
     core.bus.onUiRequests(handlers);
@@ -651,6 +654,7 @@ async function run(): Promise<void> {
       userChoice: async () => ({ kind: 'permission', index: 0, reply: null }),
       crossWorkspaceAgentRequested: async () => ({ error: 'not supported' }),
       crossWorkspaceTransferRequested: async () => ({ error: 'not supported' }),
+      crossWorkspaceRemoteBashRequested: async () => ({ error: 'not supported' }),
     });
     channel.handshake();
 
@@ -738,6 +742,7 @@ async function run(): Promise<void> {
       userChoice: async () => ({ kind: 'permission', index: 0, reply: null }),
       crossWorkspaceAgentRequested: async () => ({ error: 'not supported' }),
       crossWorkspaceTransferRequested: async () => ({ error: 'not supported' }),
+      crossWorkspaceRemoteBashRequested: async () => ({ error: 'not supported' }),
     });
     throwing.handshake();
     let dispatchThrew = false;
@@ -795,6 +800,7 @@ async function run(): Promise<void> {
       mcpServers: [],
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
     });
     core.bus.emitToCore({ type: 'conversationOpened', sessionId: 's1' });
     await core.bus.whenReady();
@@ -890,6 +896,7 @@ async function run(): Promise<void> {
         userChoice: async () => ({ kind: 'permission', index: 0, reply: null }),
         crossWorkspaceAgentRequested: async () => ({ error: 'not supported' }),
     crossWorkspaceTransferRequested: async () => ({ error: 'not supported' }),
+    crossWorkspaceRemoteBashRequested: async () => ({ error: 'not supported' }),
       });
       bus.emitToCore({
         type: 'hostEnvironmentProvided',
@@ -900,6 +907,7 @@ async function run(): Promise<void> {
         mcpServers: [],
         crossWorkspaceAgent: false,
         crossWorkspaceTransfer: false,
+        crossWorkspaceRemoteBash: false,
       });
       await bus.whenReady();
       check('real core handshake reaches ready', bus.isReady());

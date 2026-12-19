@@ -138,6 +138,7 @@ function createClientHarness(): ClientHarness {
       mcpServers: [],
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
     }),
     openChannel: () => {
       const channel = createRecordingBus();
@@ -188,12 +189,14 @@ function createClientHarness(): ClientHarness {
     crossWorkspaceAgentAbortRequested: () => undefined,
     crossWorkspaceAgentEnded: () => undefined,
     crossWorkspaceAgentAppendMessageRequested: () => undefined,
+    crossWorkspaceRemoteBashCancelRequested: () => undefined,
   });
   client.onCoreRequests({
     toolPermissionRequested: async () => ({ behavior: 'allow' }),
     userChoice: async () => ({ kind: 'permission', index: 0, reply: null }),
     crossWorkspaceAgentRequested: async () => ({ error: 'not supported' }),
     crossWorkspaceTransferRequested: async () => ({ error: 'not supported' }),
+    crossWorkspaceRemoteBashRequested: async () => ({ error: 'not supported' }),
   });
 
   return {
@@ -262,6 +265,7 @@ async function run(): Promise<void> {
       mcpServers: [],
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
     });
     check(
       '配置快照推给每个 Connection',
@@ -599,6 +603,7 @@ async function run(): Promise<void> {
       extensionPath: '/tmp/ext',
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
       openStandaloneChannel: () => {
         const bus = createStandaloneCoreBus({
           binaryPath: process.execPath,

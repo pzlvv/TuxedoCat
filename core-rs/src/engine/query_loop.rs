@@ -44,11 +44,15 @@ pub(crate) fn run_query_loop(
         let base: Vec<Value> = all_tool_definitions(session_id)
             .into_iter()
             .filter(|tool| {
-                provider.web_search
-                    || !matches!(
-                        tool.get("name").and_then(Value::as_str),
-                        Some("WebSearch") | Some("WebFetch")
-                    )
+                let name = tool.get("name").and_then(Value::as_str);
+                match name {
+                    Some("WebSearch") | Some("WebFetch") => provider.web_search,
+                    // specs/068 FR-006：Transfer / RemoteBash 只在具备对应能力位的宿主
+                    // （Electron）进入会话工具清单；提示词详情段跟随同一份清单拼接。
+                    Some("Transfer") => config::cross_workspace_transfer(),
+                    Some("RemoteBash") => config::cross_workspace_remote_bash(),
+                    _ => true,
+                }
             })
             .collect();
         match role_tools {

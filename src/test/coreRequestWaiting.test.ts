@@ -84,8 +84,8 @@ interface Scenario {
   permHoldMs: number;
   /** userChoice 到达后压住应答的时长；0 = 该场景不等到 userChoice */
   choiceHoldMs: number;
-  /** 首轮工具调用：缺省 Bash；`Agent` / `Transfer` 驱动跨工作区请求（specs/023 / specs/028） */
-  tool?: 'Bash' | 'Agent' | 'Transfer';
+  /** 首轮工具调用：缺省 Bash；`Agent` / `Transfer` / `RemoteBash` 驱动跨工作区请求（specs/023 / specs/028 / specs/068） */
+  tool?: 'Bash' | 'Agent' | 'Transfer' | 'RemoteBash';
 }
 
 /**
@@ -143,6 +143,8 @@ async function runRoundtrip(scenario: Scenario): Promise<RoundtripObservation> {
   let agentReleasedAt = -1;
   let transferArrivedAt = -1;
   let transferReleasedAt = -1;
+  let remoteBashArrivedAt = -1;
+  let remoteBashReleasedAt = -1;
 
   let buffer = '';
   child.stdout.setEncoding('utf8');
@@ -199,6 +201,19 @@ async function runRoundtrip(scenario: Scenario): Promise<RoundtripObservation> {
                   result: { error: 'target workspace is not open: HOST:/b' },
                 });
               });
+            } else if (frame.request?.type === 'crossWorkspaceRemoteBashRequested') {
+              // specs/068：RemoteBash 走 cancellable_request 往返，在途期间不算等用户
+              remoteBashArrivedAt = frames.length - 1;
+              const id = frame.id;
+              void sleep(400).then(() => {
+                remoteBashReleasedAt = frames.length;
+                send({
+                  kind: 'response',
+                  id,
+                  ok: true,
+                  result: { error: 'target workspace is not open: HOST:/b' },
+                });
+              });
             }
           }
         } catch {
@@ -238,6 +253,7 @@ async function runRoundtrip(scenario: Scenario): Promise<RoundtripObservation> {
         mcpServers: [],
         crossWorkspaceAgent: true,
         crossWorkspaceTransfer: true,
+        crossWorkspaceRemoteBash: true,
       },
     });
     send({ kind: 'uiEvent', event: { type: 'sessionWorkspaceAssigned', sessionId: SESSION_ID, workspacePath: workspace } });
@@ -319,6 +335,24 @@ async function runRoundtrip(scenario: Scenario): Promise<RoundtripObservation> {
       preconditionFailures: problems,
     };
   }
+  if (scenario.tool === 'RemoteBash') {
+    const remoteBashRequests = frames.filter(
+      (frame) =>
+        frame.kind === 'request' && frame.request?.type === 'crossWorkspaceRemoteBashRequested',
+    );
+    if (remoteBashRequests.length !== 1) {
+      problems.push(`crossWorkspaceRemoteBashRequested 恰一次，实际 ${remoteBashRequests.length}`);
+    }
+    if (remoteBashArrivedAt < 0 || remoteBashReleasedAt < 0) {
+      problems.push('crossWorkspaceRemoteBashRequested 未完成往返');
+      return { waitingTrueDuringInflight: -1, settled: false, preconditionFailures: problems };
+    }
+    return {
+      waitingTrueDuringInflight: countWaitingTrue(remoteBashArrivedAt, remoteBashReleasedAt),
+      settled: waitingFlags.filter((snapshot) => snapshot.waiting).length === 0,
+      preconditionFailures: problems,
+    };
+  }
 
   if (scenario.choiceHoldMs === 0) {
     // 渲染往返场景：全程不该有 userChoice，也不该有任何 waiting=true
@@ -358,7 +392,7 @@ async function runRoundtrip(scenario: Scenario): Promise<RoundtripObservation> {
 /** 假 LLM：先回一次 Bash 工具调用，再回最终文本（对齐 standaloneCorePermission 的驱动方式） */
 function startFakeLlm(
   command: string,
-  tool: 'Bash' | 'Agent' | 'Transfer',
+  tool: 'Bash' | 'Agent' | 'Transfer' | 'RemoteBash',
 ): Promise<{ url: string; close: () => Promise<void> }> {
   let hits = 0;
   const server = http.createServer((request, response) => {
@@ -391,7 +425,13 @@ function startFakeLlm(
                                   targetPath: '/nonexistent/dst',
                                   destTarget: 'HOST:/same-as-origin',
                                 }
-                              : { command, description: 'waiting probe' },
+                              : tool === 'RemoteBash'
+                                ? {
+                                    command: 'echo hi',
+                                    description: 'waiting probe',
+                                    target: 'HOST:/b',
+                                  }
+                                : { command, description: 'waiting probe' },
                         ),
                       },
                     },
@@ -441,6 +481,11 @@ const WAITING_REGISTRY: Record<string, { waiting: boolean; run: () => Promise<Ro
   crossWorkspaceTransferRequested: {
     waiting: false,
     run: () => runRoundtrip({ mode: 'risk', command: '', permHoldMs: 400, choiceHoldMs: 0, tool: 'Transfer' }),
+  },
+  // 渲染往返（`cancellable_request`）：RemoteBash 在途期间不算等用户（specs/068）
+  crossWorkspaceRemoteBashRequested: {
+    waiting: false,
+    run: () => runRoundtrip({ mode: 'risk', command: '', permHoldMs: 400, choiceHoldMs: 0, tool: 'RemoteBash' }),
   },
   // 用户阻塞（`waiting_request`）：真确认框在途期间必须标 waiting。
   // choiceHoldMs 给到 1200：waiting=true 快照须在压答窗口内入账（帧序号 ≤ choiceReleasedAt），

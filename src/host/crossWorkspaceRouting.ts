@@ -8,19 +8,23 @@
  * 4. 唯一命中 → `target`。
  */
 
-import type { UiEvent } from '../shared/AssistantEventBus.js';
+import type { UiEvent, UiRequest, UiRequestResultMap } from '../shared/AssistantEventBus.js';
 import { resolveWorkspaceByIdentity, workspaceAgentId } from './workspaceIdentity.js';
 import { sameWorkspaceRef } from './workspaceRef.js';
 import type { WorkspaceRef } from './workspaceRef.js';
 
 /**
  * 跨工作区代理需要的 Connection 形状（`Client` 的 `Connection` 结构上满足它）。
- * 只声明用到的三个成员：工作区引用、就绪判定、下发 UiEvent。
+ * 只声明用到的成员：工作区引用、就绪判定、下发 UiEvent 与向该 Core 发 UiRequest
+ * （RemoteBash 需要目标 Core 执行并应答，specs/068 FR-002）。
  */
 export interface CrossWorkspaceRoute {
   readonly workspaceRef: WorkspaceRef;
   isReady(): boolean;
   emitToCore(event: UiEvent): void;
+  requestCore<T extends UiRequest['type']>(
+    request: Extract<UiRequest, { type: T }>,
+  ): Promise<UiRequestResultMap[T]>;
 }
 
 /** 跨工作区代理的路由能力（由 `Client` 提供；测试可用同形桩） */

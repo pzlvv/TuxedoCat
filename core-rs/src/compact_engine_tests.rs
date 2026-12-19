@@ -866,6 +866,7 @@ fn todo_ctx(sandbox: &Sandbox, session_id: &str) -> crate::tools::ToolContext {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     }
 }

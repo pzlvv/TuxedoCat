@@ -42,17 +42,29 @@ pub(crate) fn parse_mention_identity(text: &str) -> Option<String> {
     }
 }
 
-/// `@` 命令的 reminder 文案（specs/023 FR-008，正文全英文，不夹中文）：点名目标身份
-/// 与 `Agent.target`；只提示用户任务需要跨工作区 `Agent`，是否远程调用由模型理解
-/// 用户意图后自主决定。
-pub(crate) fn build_mention_reminder(identity: &str) -> String {
-    format!(
-        "<Reminder>\n\
-         The user addressed workspace \"{identity}\" with @. This means the user's task needs \
-         the cross-workspace Agent tool. After understanding the user's intent, call the Agent \
-         tool with target=\"{identity}\".\n\
-         </Reminder>"
-    )
+/// `@` 命令的 reminder 文案（specs/023 FR-008 / specs/068 FR-007，正文全英文，不夹中文）：
+/// 点名目标身份与 `target`；宿主支持 `RemoteBash` 时同时说明该工具可在目标工作区执行
+/// shell 命令并返回结果，否则保持只描述 `Agent` 的降级形态。
+pub(crate) fn build_mention_reminder(identity: &str, with_remote_bash: bool) -> String {
+    if with_remote_bash {
+        format!(
+            "<Reminder>\n\
+             The user addressed workspace \"{identity}\" with @. This means the user's task may \
+             need the cross-workspace tools. After understanding the user's intent, call the Agent \
+             tool with target=\"{identity}\" to delegate a task to a sub-agent in that workspace, \
+             or call the RemoteBash tool with target=\"{identity}\" to run a shell command in that \
+             workspace and get its output.\n\
+             </Reminder>"
+        )
+    } else {
+        format!(
+            "<Reminder>\n\
+             The user addressed workspace \"{identity}\" with @. This means the user's task needs \
+             the cross-workspace Agent tool. After understanding the user's intent, call the Agent \
+             tool with target=\"{identity}\".\n\
+             </Reminder>"
+        )
+    }
 }
 
 /// 消息是内置命令时返回它的调用（注册名 + 参数）。
@@ -72,7 +84,9 @@ pub(crate) fn classify_injection(text: &str, cwd: &str) -> UserMessageInjection 
     // `@` 只在宿主声明支持跨工作区代理时生效（specs/023 FR-009）；身份是否存在
     // 不在这里校验——不存在时由 `Agent.target` 执行时报错（FR-008）。
     let mention_reminder = if crate::config::cross_workspace_agent() {
-        parse_mention_identity(text).map(|identity| build_mention_reminder(&identity))
+        parse_mention_identity(text).map(|identity| {
+            build_mention_reminder(&identity, crate::config::cross_workspace_remote_bash())
+        })
     } else {
         None
     };
@@ -456,8 +470,10 @@ pub(crate) fn background_reminder(session_id: &str, state: &mut SessionState) ->
         return None;
     }
 
-    // 直接按当前 OS 生成可执行的 kill 命令，省得 LLM 自己判断平台
-    // （Windows 用 taskkill /T 连子进程树一起杀）。
+    // specs/069：RemoteBash 后台任务没有发起方可见的 pid / kill 命令，且没有部分输出；
+    // 本地 Bash 任务条目与指令保持原样。
+    let has_remote = tasks.iter().any(|task| task.target_workspace_id.is_some());
+    let has_local = tasks.iter().any(|task| task.target_workspace_id.is_none());
     let lines = tasks
         .iter()
         .map(|task| {
@@ -466,6 +482,12 @@ pub(crate) fn background_reminder(session_id: &str, state: &mut SessionState) ->
             } else {
                 String::new()
             };
+            if let Some(target) = &task.target_workspace_id {
+                return format!(
+                    "- {} (workspace {}): {}{}",
+                    task.task_id, target, task.description, command_part
+                );
+            }
             let kill_part = if cfg!(windows) {
                 format!("\n  kill: taskkill /T /F /PID {}", task.pid)
             } else {
@@ -479,22 +501,42 @@ pub(crate) fn background_reminder(session_id: &str, state: &mut SessionState) ->
         .collect::<Vec<_>>()
         .join("\n");
 
-    Some(
-        [
-            "<reminder>".to_string(),
-            format!(
-                "You still have {} background bash command(s) running:",
-                tasks.len()
-            ),
-            lines,
-            String::new(),
-            "Review them once and act accordingly:".to_string(),
-            "- If any of them is no longer needed, run the \"kill:\" command shown next to it (already adapted to this OS).".to_string(),
-            "- If all of them are still needed, do NOT sleep, poll, or repeatedly check their output. Simply finish this turn and wait — you will be notified automatically when a background command completes.".to_string(),
-            "</reminder>".to_string(),
-        ]
-        .join("\n"),
-    )
+    let header = if has_remote {
+        format!(
+            "You still have {} background command(s) running:",
+            tasks.len()
+        )
+    } else {
+        format!(
+            "You still have {} background bash command(s) running:",
+            tasks.len()
+        )
+    };
+    let mut message = vec![
+        "<reminder>".to_string(),
+        header,
+        lines,
+        String::new(),
+        "Review them once and act accordingly:".to_string(),
+    ];
+    if has_local {
+        message.push(
+            "- If any of them is no longer needed, run the \"kill:\" command shown next to it (already adapted to this OS)."
+                .to_string(),
+        );
+    }
+    if has_remote {
+        message.push(
+            "- If a task running in another workspace is no longer needed, stop it by aborting the session or closing the conversation."
+                .to_string(),
+        );
+    }
+    message.push(
+        "- If all of them are still needed, do NOT sleep, poll, or repeatedly check their output. Simply finish this turn and wait — you will be notified automatically when a background command completes."
+            .to_string(),
+    );
+    message.push("</reminder>".to_string());
+    Some(message.join("\n"))
 }
 
 /// 本轮结束后计算 `pendingReminder`（对齐 `QueryEngine.runQuery` 的收尾判定）。

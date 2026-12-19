@@ -25,7 +25,7 @@ diff，无变化不发事件）。内部按来源分列（多个来源会重叠�
 | `queryRunning` | 会话自身有活跃查询 / 引擎在消费 | 消费循环（`run_consumer` / `run_query_loop`）的进入与收尾、子代理轮次 |
 | `compacting` | 正在压缩上下文（会整体替换消息数组） | `compact.rs` 的 `mark_compacting` / `unmark_compacting`（`compact_conversation` 的进出） |
 | `pendingCompact` | 手动压缩已登记、等前台工作收尾（当前轮次结束、队列排空）时执行（排队不是正在执行的工作，不参与 `idle`） | `Core::request_compact` 先 `mark_pending_compact` 再判前台：前台仍在工作时留下来等（前台已停下时同一入口立刻取走并执行）；`run_query_loop` 每轮 `aiBegin` 前、`run_consumer` 队列排空分支、`Core::request_compact` 自己都经原子的 `take_pending_compact` 取走同一条登记（循环在排空分支看到登记时把 `running` 标回真再回顶部出队）；中止 / `Core::drop_session` 清理时 `unmark_pending_compact` |
-| `backgroundRunning` | 有运行中的后台 Bash 任务 | `bash_task.rs` 的任务注册 / 结束 / 中止（按剩余任务数同步） |
+| `backgroundRunning` | 有运行中的后台任务（Bash / RemoteBash） | `bash_task.rs` 的任务注册 / 结束 / 中止（按剩余任务数同步） |
 | `subAgentRunning` | 该会话已注册子代理（idle 递归看子代理当前是否非 idle，本标志只作变更信号；跨工作区子代理在 `crossWorkspaceAgentCompleted` 前恒算非 idle） | `subagent.rs` 的 `register` / `unregister` / `register_remote` / `unregister_remote` |
 | `waiting` | 正在等待用户操作 | `Core::on_user_choice_pending`（宿主上报）；`waiting_request` 入队时提前标记，等待结束（应答 / 回复超时 / 会话中止）时归零 |
 
@@ -56,8 +56,8 @@ diff，无变化不发事件）。内部按来源分列（多个来源会重叠�
 | `queryRunning` | `query` 来源（前台查询 / 引擎在消费） |
 | `compacting` | `compacting` 来源（正在压缩上下文） |
 | `pendingCompact` | `pendingCompact` 来源（手动压缩已登记、等待前台工作收尾时执行；不参与 `idle`） |
-| `backgroundRunning` | `background` 来源（有运行中的后台 Bash 任务） |
-| `backgroundTasks` | 运行中的后台 Bash 任务清单（specs/019），按注册序逐项 `taskId` / `description` / `command` / `startedAt`；空集为 `[]`。与 `backgroundRunning` 同源（同一注册表、同一次 `emit_runtime` 产出），abort 按钮的悬停明细据此列出任务与已执行时间（[docs/features/abort-button.md](../features/abort-button.md)）。`startedAt` 是任务的开始时刻（wall clock 毫秒），注册时写定 |
+| `backgroundRunning` | `background` 来源（有运行中的后台任务：Bash / RemoteBash） |
+| `backgroundTasks` | 运行中的后台任务清单（specs/019；RemoteBash 转后台任务与 Bash 任务混排，specs/069），按注册序逐项 `taskId` / `description` / `command` / `startedAt`；空集为 `[]`。与 `backgroundRunning` 同源（同一注册表、同一次 `emit_runtime` 产出），abort 按钮的悬停明细据此列出任务与已执行时间（[docs/features/abort-button.md](../features/abort-button.md)）。`startedAt` 是任务的开始时刻（wall clock 毫秒），注册时写定 |
 | `subAgentRunning` | 派生字段：存在非 idle 的已登记子代理（递归到子代理自身的查询 / 压缩 / 后台任务 / 下层子代理）；跨工作区子代理没有本地会话状态，登记期间恒算非 idle，结束事件到达后注销 |
 | `subAgentDescription` | 子代理会话为创建时 Agent 工具调用的 description（specs/019）；普通会话与恢复路径取不到时为 `null`，UI 显示回退文案。悬停明细据此列出子代理 |
 | `subAgentStartedAt` | 本地子代理的登记时刻（wall clock 毫秒，specs/054）；普通会话、跨工作区对话与恢复路径取不到时为 `null`。悬停明细据此显示子代理的已执行时间，`null` 时只省略时长、不猜值 |
@@ -93,7 +93,8 @@ engine。按钮表现按工作模式归入黄色档（`workMode` 单独注入推
 `tick_background_reminders` 调度线程）。周期提醒只在该会话 `queryRunning` / `compacting`
 均为假（abort 按钮为黄）时推进每个运行中任务的时钟——只看引擎状态，不看查询由什么
 触发——按 5 / 10 / 20 / 30min（此后 30min）向 LLM 投递 reminder，投递时刷新该任务的
-「上次访问时刻」（规格见 [docs/features/background-bash.md](../features/background-bash.md)）。
+「上次访问时刻」（Bash 规格见 [docs/features/background-bash.md](../features/background-bash.md)，
+RemoteBash 规格见 [docs/features/cross-workspace-remote-bash.md](../features/cross-workspace-remote-bash.md)）。
 
 ## 3. 分发与读取
 

@@ -81,6 +81,7 @@ fn todo_write_updates_the_session_table() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let outcome = execute(
@@ -120,6 +121,7 @@ fn todo_write_empty_list_clears_the_table() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     execute(
@@ -150,6 +152,7 @@ fn todo_write_failure_keeps_the_previous_table() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     execute(
@@ -326,6 +329,7 @@ fn ask_user_question_cancel_marks_the_session_cancel_and_returns_canceled() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let outcome = execute(
@@ -408,6 +412,7 @@ fn ask_user_question_sends_question_payload() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     execute(

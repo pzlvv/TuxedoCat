@@ -299,7 +299,8 @@ class HostUi(
                 // 内置命令就地执行：清排队项（对齐 onCommandSend 的排队清理；spin 设计器无 surface）
                 postToWebview(sessionId ?: return, buildJsonObject { put("type", "clearQueuedMessage") })
             }
-            "crossWorkspaceAgentReplyRequested", "crossWorkspaceAgentAbortRequested", "crossWorkspaceAgentEnded" ->
+            "crossWorkspaceAgentReplyRequested", "crossWorkspaceAgentAbortRequested", "crossWorkspaceAgentEnded",
+            "crossWorkspaceRemoteBashCancelRequested" ->
                 log("[ui] cross-workspace event ignored (capability not supported)")
             "log" -> log(str(event, "message"))
             else -> log("[ui] unknown core event type: $type")
@@ -327,6 +328,7 @@ class HostUi(
             // 能力位 false，core 不应派发；如实报错不悬挂
             "crossWorkspaceAgentRequested" -> buildJsonObject { put("error", "cross-workspace agent is not supported by this host") }
             "crossWorkspaceTransferRequested" -> buildJsonObject { put("error", "cross-workspace transfer is not supported by this host") }
+            "crossWorkspaceRemoteBashRequested" -> buildJsonObject { put("error", "cross-workspace remote bash is not supported by this host") }
             else -> {
                 log("[ui] no handler for core request $type")
                 null

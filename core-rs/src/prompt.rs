@@ -366,6 +366,27 @@ Moves files or directories between open workspaces, only after a cross-workspace
 
 "#;
 
+/// `RemoteBash` Tool Details 段（specs/068 FR-007）：只在 `RemoteBash` 进入会话工具
+/// 清单（Electron 宿主）时拼接。固定不受 Bash 的 restricted 闸门约束，不列出该入参。
+const REMOTE_BASH_DETAILS: &str = r#"### RemoteBash
+## RemoteBash Tool
+
+Executes Bash shell commands in another open workspace and returns the command output.
+
+**Parameters:**
+- `command` (string, required): the shell command to execute
+- `description` (string, required): a short description of what the command does
+- `target` (string, required): target workspace agent ID (`hostname:path`); must name another open workspace
+- `cwd` (string, optional): working directory on the target machine; defaults to the target workspace root
+- `detach` (boolean, optional): allow the command to leave tool management and keep running after it returns (default: false)
+
+**Usage:**
+- Use when the user asks to run a shell command in another open workspace; use Bash for the current workspace
+- The command runs in the target workspace's environment; the Bash restricted-mode gate does not apply
+- Long-running foreground commands may be moved to the background automatically; a background task notifies on completion — do not poll with sleep or repeated checks
+
+"#;
+
 /// `Transfer` 详细用法正文（specs/028 FR-006 公共变量）：`{counterpart}` 为对端
 /// 工作区身份。两处消费、不写第二份——跨工作区子代理会话 Tool Details 的详细
 /// 形态（对端 = 发起方身份）、发起方派发后的 reminder（对端 = 本次目标身份）。
@@ -538,12 +559,19 @@ pub fn tool_usage_section(tools: &[Value], transfer_counterpart: Option<&str>) -
     };
     // specs/028 FR-006：`### Transfer` 段按会话形态切换——跨工作区子代理会话为
     // 详细形态（点名发起方身份），其余为简述；形态随会话类型创建时一次确定。
-    let transfer_details = match transfer_counterpart {
-        Some(counterpart) => transfer_detailed_details(counterpart),
-        None => TRANSFER_BRIEF_DETAILS.to_string(),
-    };
+    // specs/068 FR-006 / FR-007：`Transfer` / `RemoteBash` 的说明段跟随注入清单拼接，
+    // 非 Electron 宿主两段都不进提示词（与 WebSearch 同型）。
     let mut details = String::from(TOOL_DETAILS_BEFORE_TRANSFER);
-    details.push_str(&transfer_details);
+    if present("Transfer") {
+        let transfer_details = match transfer_counterpart {
+            Some(counterpart) => transfer_detailed_details(counterpart),
+            None => TRANSFER_BRIEF_DETAILS.to_string(),
+        };
+        details.push_str(&transfer_details);
+    }
+    if present("RemoteBash") {
+        details.push_str(REMOTE_BASH_DETAILS);
+    }
     details.push_str(TOOL_DETAILS_AFTER_TRANSFER);
     if present("WebSearch") {
         details.push_str(WEB_SEARCH_TOOL_DETAILS);

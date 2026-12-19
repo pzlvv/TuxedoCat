@@ -46,7 +46,7 @@ TUI 不提供本能力。
   - **AC-20**（FR-007）：GIVEN 目标身份含空格 WHEN 从菜单选中 THEN 插入 `@"<身份>" `，保留光标之后的原文，光标置于输入末尾。
   - **AC-21**（FR-007）：GIVEN 输入首字符不是 `@` WHEN 在正文任意位置输入 `@` THEN 不弹出候选菜单。
   - **AC-22**（FR-007）：GIVEN 首行已输入 `@<身份>` WHEN 继续输入多行正文 THEN 菜单关闭且正文可继续换行。
-  - **AC-23**（FR-008）：GIVEN 宿主声明支持跨工作区代理 WHEN 发送以 `@<身份>` 开头的消息 THEN 上下文里用户消息之后紧跟一条 reminder，点名 `target=<身份>` 与 `Agent` 工具。
+  - **AC-23**（FR-008）：GIVEN 宿主声明支持跨工作区代理 WHEN 发送以 `@<身份>` 开头的消息 THEN 上下文里用户消息之后紧跟一条 reminder，点名 `target="<身份>"`、`Agent` 工具与 `RemoteBash` 工具，并描述 `RemoteBash` 可在该工作区执行 shell 命令并返回结果（specs/068 FR-007）；仅有 `Agent` 能力位的宿主保持只描述 `Agent` 的降级形态。
   - **AC-24**（FR-008）：GIVEN 用户消息不以 `@` 开头 WHEN 该消息进入轮次边界 THEN 不注入 `@` 命令的 reminder。
   - **AC-25**（FR-009）：GIVEN 宿主声明不支持跨工作区代理 WHEN 发送以 `@<身份>` 开头的消息 THEN 不注入 reminder、按普通文本处理，`Agent` 传 `target` 返回「当前宿主不支持」的工具错误。
 - 场景 6：错误路径与生命周期
@@ -155,7 +155,9 @@ TUI 不提供本能力。
 - Core 在消息入队时按内容识别 `@` 命令：用户消息去首尾空白后以 `@` 开头，且宿主声明
   支持跨工作区代理（[user-message-pipeline.md FR-002](user-message-pipeline.md#fr-002消息的处置在入队时确定与出队时机无关)）。
 - 在用户消息之后注入一条 silent reminder（模型可见、UI 消息流不可见），点名目标身份、
-  `target` 参数名与 `Agent` 工具，并说明用户任务需要跨工作区 `Agent`；是否远程调用
+  `target` 参数名与 `Agent` 工具；宿主同时具备 `crossWorkspaceRemoteBash` 能力位时（Electron）
+  追加 `RemoteBash` 工具描述（在该工作区执行 shell 命令并返回结果，specs/068 FR-007），
+  否则保持只描述 `Agent` 的降级形态。reminder 说明用户任务需要跨工作区工具；是否远程调用
   由模型在理解用户意图后自主决定，不强制代理、不禁止本工作区执行。
 - 注入与消息一起走、不存会话侧槽位：查询中途追加的 `@` 消息在下一次 LLM 请求前进入
   上下文时同样带上 reminder，与空闲时发送结果相同；撤回该消息则注入一并消失。

@@ -179,8 +179,11 @@ impl Host {
             "configDirName": crate::settings::CONFIG_DIR_NAME,
             "settings": snapshot_to_payload(snapshot),
             "mcpServers": mcp_servers,
-            // TUI 是单工作区宿主：不提供跨工作区代理（specs/022 FR-009）
+            // TUI 是单工作区宿主：不提供跨工作区代理（specs/023 FR-009）与跨工作区工具
+            // （specs/068 FR-006）
             "crossWorkspaceAgent": false,
+            "crossWorkspaceTransfer": false,
+            "crossWorkspaceRemoteBash": false,
         }));
     }
 

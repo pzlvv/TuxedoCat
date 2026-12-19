@@ -256,6 +256,7 @@ export const zhDict: Record<string, string> = {
   'tool.bash.clickFullCommand': '点击查看完整命令',
   'tool.bash.copyCommand': '复制命令',
   'tool.bash.moveBackground': '转入后台',
+  'tool.remoteBash.target': '目标工作区',
 
   /* ── tools/EditFile.tsx ──────────────────────────────────── */
   'tool.editFile.noSessionForRollback': '未找到当前会话，无法回滚',

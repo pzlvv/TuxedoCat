@@ -68,6 +68,7 @@ async function run(): Promise<void> {
     logToConsole: false,
     crossWorkspaceAgent: false,
     crossWorkspaceTransfer: false,
+    crossWorkspaceRemoteBash: false,
     extensionPath: '/tmp/ext',
     openStandaloneChannel: () => openChannel(),
   });
@@ -97,13 +98,14 @@ async function run(): Promise<void> {
       : new Promise((resolve) => setTimeout(resolve, 5));
   await waitFirst(snapshots);
   check('连接建立即推送宿主环境与配置快照', snapshots >= 1);
-  // 能力位随宿主环境一次给齐：Electron 双 true、VS Code / TUI 双 false
-  // （specs/023 FR-009 / specs/028 FR-005）；本骨架按 VS Code 形态接线。
+  // 能力位随宿主环境一次给齐：Electron 全 true、VS Code / TUI 全 false
+  // （specs/023 FR-009 / specs/028 FR-005 / specs/068 FR-006）；本骨架按 VS Code 形态接线。
   check(
-    'hostEnvironmentProvided 携带跨工作区能力位（本骨架为双 false）',
+    'hostEnvironmentProvided 携带跨工作区能力位（本骨架为全 false）',
     (lastEnvironment as Record<string, unknown> | null) !== null
       && (lastEnvironment as Record<string, unknown>).crossWorkspaceAgent === false
-      && (lastEnvironment as Record<string, unknown>).crossWorkspaceTransfer === false,
+      && (lastEnvironment as Record<string, unknown>).crossWorkspaceTransfer === false
+      && (lastEnvironment as Record<string, unknown>).crossWorkspaceRemoteBash === false,
   );
 
   const store = getSettingsStore();

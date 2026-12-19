@@ -38,6 +38,7 @@
     "crossWorkspaceAgentAbortRequested",
     "crossWorkspaceAgentEnded",
     "crossWorkspaceAgentAppendMessageRequested",
+    "crossWorkspaceRemoteBashCancelRequested",
     "conversationRewoundDone",
     "userChoiceCanceled"
   ],
@@ -45,12 +46,14 @@
     "toolPermissionRequested",
     "userChoice",
     "crossWorkspaceAgentRequested",
-    "crossWorkspaceTransferRequested"
+    "crossWorkspaceTransferRequested",
+    "crossWorkspaceRemoteBashRequested"
   ],
   "uiEvents": [
     "userMessageSubmitted",
     "queryRetryRequested",
     "abortRequested",
+    "remoteBashCancelRequested",
     "bashBackgroundRequested",
     "queuedMessageDiscarded",
     "compactRequested",
@@ -92,6 +95,7 @@
     "watchWorkspaceFileRequested",
     "unwatchWorkspaceFileRequested",
     "workViewChangesRequested",
-    "workViewFileDiffRequested"
+    "workViewFileDiffRequested",
+    "remoteBashRequested"
   ]
 }

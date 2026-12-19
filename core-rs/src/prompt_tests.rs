@@ -471,7 +471,74 @@ fn reply_promise_matches_delivery_capability() {
 
 // ==================== Transfer 简详双形态（specs/028 FR-006）====================
 
-/// 简述形态位于 `Reply` 与 `AskUserQuestion` 之间、不展开参数表；
+// ==================== RemoteBash 段与条件拼接（specs/068 FR-007）====================
+
+/// `### RemoteBash` 段与工具清单同步：全量清单含该段且位于 Transfer 与 AskUserQuestion
+/// 之间；去掉 RemoteBash 后段与 Tool Usage bullet 一起消失；去掉 Transfer + RemoteBash
+/// 后两段都不出现（非 Electron 宿主的提示词形态）。
+#[test]
+fn remote_bash_details_follow_tool_presence() {
+    let full = crate::tools::definitions();
+    let full_usage = tool_usage_section(&full, None);
+    let transfer = full_usage.find("### Transfer").expect("Transfer 段");
+    let remote = full_usage.find("### RemoteBash").expect("RemoteBash 段");
+    let ask = full_usage
+        .find("### AskUserQuestion")
+        .expect("AskUserQuestion 段");
+    assert!(
+        transfer < remote && remote < ask,
+        "RemoteBash 段应位于 Transfer 与 AskUserQuestion 之间"
+    );
+    let section = &full_usage[remote..ask];
+    assert!(section.contains("## RemoteBash Tool"));
+    assert!(section.contains("`target`"));
+    assert!(section.contains("another open workspace"));
+    assert!(section.contains("restricted-mode gate does not apply"));
+    assert!(
+        section.contains("moved to the background") && section.contains("do not poll with sleep"),
+        "应说明前台长命令可能自动转后台、完成后通知且不要轮询：{section}"
+    );
+    assert!(
+        !section.contains("run_in_background"),
+        "不列出 run_in_background 入参"
+    );
+    assert!(
+        !section.contains("`restricted` (boolean"),
+        "不列出 restricted 入参"
+    );
+
+    let without_remote: Vec<Value> = full
+        .iter()
+        .filter(|tool| tool.get("name").and_then(Value::as_str) != Some("RemoteBash"))
+        .cloned()
+        .collect();
+    let without_remote_usage = tool_usage_section(&without_remote, None);
+    assert!(!without_remote_usage.contains("### RemoteBash"));
+    assert!(!without_remote_usage.contains("**RemoteBash**"));
+    assert!(
+        without_remote_usage.contains("### Transfer"),
+        "Transfer 独立于 RemoteBash"
+    );
+
+    let without_both: Vec<Value> = full
+        .iter()
+        .filter(|tool| {
+            !matches!(
+                tool.get("name").and_then(Value::as_str),
+                Some("Transfer") | Some("RemoteBash")
+            )
+        })
+        .cloned()
+        .collect();
+    let without_both_usage = tool_usage_section(&without_both, None);
+    assert!(!without_both_usage.contains("### Transfer"));
+    assert!(!without_both_usage.contains("### RemoteBash"));
+    assert!(!without_both_usage.contains("**Transfer**"));
+    assert!(!without_both_usage.contains("**RemoteBash**"));
+    assert!(without_both_usage.contains("### Agent"));
+}
+
+/// `### Transfer` 简述形态位于 `Reply` 与 `AskUserQuestion` 之间、不展开参数表；
 /// `### Agent` 段定义 cross-workspace ToolAgent 术语（唯一的既有段落改动）。
 #[test]
 fn transfer_brief_details_position_and_agent_term() {

@@ -27,6 +27,7 @@ export const TOOL_COMPONENT_MAP: Record<string, React.ComponentType<any>> = {
   'Agent': ToolComponents.Agent,
   'Reply': ToolComponents.ReplyTool,
   'Transfer': ToolComponents.Transfer,
+  'RemoteBash': ToolComponents.RemoteBash,
   'Skill': ToolComponents.Skill,
   'AskUserQuestion': ToolComponents.AskUserQuestion,
   'QueryUserMemory': ToolComponents.QueryUserMemory,

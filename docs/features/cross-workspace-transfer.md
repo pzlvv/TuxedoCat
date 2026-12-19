@@ -11,8 +11,8 @@ last_reviewed: 2026-11-25
 两端以工作区代理身份寻址（与 `Agent.target` 同一口径，见
 [docs/features/cross-workspace-agent.md 第 2 节](cross-workspace-agent.md#fr-001工作区代理身份)）：
 `sourceTarget` / `destTarget` **有且只有一个为空**——不传、`null`、空串（含纯空白）都算空，
-空的那一端即发起对话所属的工作区。VS Code 宿主与 TUI 不提供本能力（调用返回工具错误），
-但工具定义与提示词段恒定注入。
+空的那一端即发起对话所属的工作区。VS Code / TUI / PyCharm 宿主不提供本能力：工具不进会话
+工具清单与系统提示词，直接构造调用返回「当前宿主不支持」（specs/068 FR-006）。
 
 交叉引用：工作区身份与跨工作区路由见
 [docs/features/cross-workspace-agent.md](cross-workspace-agent.md)；
@@ -32,7 +32,7 @@ SSH 接入（SFTP 同源的凭证与链路）见
   - **AC-4**（FR-002）：GIVEN 任一 target 未命中打开集合或匹配多项 WHEN 调用 THEN 工具错误与 `Agent.target` 同族点名身份。
 - 场景 3：能力边界
   - **AC-5**（FR-004）：GIVEN manual 模式 WHEN 调 `Transfer` THEN 弹出含源 → 目标路径的确认框；Explorer 角色的工具清单不含 `Agent` 也不含 `Transfer`。
-- **AC-7**（FR-005）：GIVEN VS Code 宿主 WHEN 调 `Transfer` THEN 返回「当前宿主不支持」；三宿主的工具定义与提示词段逐字节一致。
+- **AC-7**（FR-005）：GIVEN 非 Electron 宿主 WHEN 组装会话工具清单与提示词 THEN 不出现 `Transfer` 定义与说明段；直接构造调用 THEN 返回「当前宿主不支持」且两端零写入。
   - **AC-6**（FR-006）：GIVEN 跨工作区子代理会话 WHEN 组装提示词 THEN `### Transfer` 段为详细形态并点名发起方身份；普通会话为简述且不含参数表。
 - **AC-8**（FR-007）：GIVEN 传输进行中 WHEN 发起会话被中止 THEN 传输取消、按「工具被中止」收尾，已完成文件保留且无半写文件。
 - 场景 4：工具卡片
@@ -102,12 +102,14 @@ SSH 接入（SFTP 同源的凭证与链路）见
 - 确认框展示源 → 目标路径；`Transfer` 与 `Agent` 工具绑定——角色白名单不含
   `Agent` 的角色同样不含 `Transfer`（Explorer 两者皆无）。
 
-### FR-005：宿主能力位与恒定清单
+### FR-005：宿主能力位与 Electron-only 工具清单
 
-- 能力位 `hostEnvironmentProvided.crossWorkspaceTransfer` 只作用于执行
-  （Electron true，VS Code / TUI false；位假时报「current host does not support
-  cross-workspace transfer」）。工具定义与提示词段恒定注入所有宿主——前缀缓存按
-  内容寻址、跨会话共享，会话中途增删工具会使前缀一次性全量失效。
+- 能力位 `hostEnvironmentProvided.crossWorkspaceTransfer` 同时约束工具暴露与执行：
+  Electron 为 true，VS Code / TUI / PyCharm 为 false（旧宿主缺字段按 false）。位假时
+  `Transfer` 不进入会话工具清单与系统提示词的 `## Tool Usage` / `## Tool Details`；
+  直接调用报「current host does not support cross-workspace transfer」，零写入。
+- 能力位按宿主进程固定；同一宿主内的工具清单稳定，不做会话中途动态增删
+  （specs/068 FR-006）。
 
 ### FR-006：提示词双形态与 reminder
 
@@ -235,7 +237,8 @@ Moves files or directories between open workspaces, only after a cross-workspace
   无半写文件（暂存名带 `.tuxedo-transfer-tmp` 后缀，rename 前失败即清理）。
 - 传输进行中发起会话被中止：宿主取消传输，工具结果按「工具被中止」收尾；已完成
   文件保留、无半写文件。
-- 非 Electron 宿主：工具恒在清单，执行报「当前宿主不支持」，两端零写入。
+- 非 Electron 宿主：工具不在会话清单与系统提示词中；直接调用报「当前宿主不支持」，
+  两端零写入。
 - 旧宿主缺 `crossWorkspaceTransfer` 字段按不支持处理（与 `crossWorkspaceAgent` 同款
   兼容口径，`core-rs/src/ui_event.rs` 的 `unwrap_or(false)`）。
 - 远程端非 `ssh` scheme 或没有可用凭证（`WorkspaceEndpoint.auth` 为 `null`）：
@@ -252,7 +255,7 @@ Moves files or directories between open workspaces, only after a cross-workspace
 
 ## 5. 非目标
 
-- VS Code 宿主与 TUI 的跨工作区传输。
+- VS Code / TUI / PyCharm 宿主的跨工作区传输。
 - 断点续传、差量同步、镜像删除（`--delete` 语义）、排除规则、权限位 / 修改时间
   保留、符号链接本身的复制。
 - 传输进度的流式上报。
@@ -276,7 +279,7 @@ Moves files or directories between open workspaces, only after a cross-workspace
 | FR-002 | `src/host/crossWorkspaceRouting.ts` 的 `resolveTransferEnds`；`src/host/WebViewUI.ts` 的 `requestCrossWorkspaceTransfer`；`core-rs/src/engine/subagent.rs` 的 `transfer_hook` | `src/test/crossWorkspaceTransfer.test.ts`、`src/test/standaloneTransfer.test.ts` | 自动 |
 | FR-003 | `src/host/workspaceTransfer.ts`（递归 / 覆盖合并 / 暂存改名 / 符号链接 / 中继）；`src/host/standalone/sshClient.ts` 的 `transferEndpoint` | `src/test/workspaceTransfer.test.ts`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
 | FR-004 | `core-rs/src/permission.rs` 的 `base_check` `Transfer` 分支 | `core-rs/src/tools_agent_transfer_tests.rs`（角色绑定不变式） | 自动 |
-| FR-005 | `src/shared/AssistantEventBus.ts`、三宿主发送点、`core-rs/src/config.rs` | `src/test/bootstrapWiring.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs` | 自动 |
+| FR-005 | `src/shared/AssistantEventBus.ts`、三宿主发送点、`core-rs/src/config.rs`、`core-rs/src/engine/query_loop.rs`、`core-rs/src/prompt.rs` | `src/test/bootstrapWiring.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs`、`core-rs/src/engine_turn_tests.rs`（`transfer_and_remote_bash_follow_host_capabilities`） | 自动 |
 | FR-006 | `core-rs/src/prompt.rs` 的 `transfer_usage_lines` / `TRANSFER_BRIEF_DETAILS` / `transfer_reminder`；`core-rs/src/engine/state.rs` 的 `transfer_counterpart` | `core-rs/src/prompt_tests.rs`、`core-rs/src/tools_agent_transfer_tests.rs` | 自动 |
 | FR-007 | `src/host/ui/webviewMessageHandler.ts` 的 abort 中转取消；`core-rs/src/engine/permission.rs` 的 `cancellable_request` | `src/test/workspaceTransfer.test.ts`、`core-rs/src/engine_tests.rs` | 自动 |
 | FR-008 | `src/webview/transferCard.ts` 的 `buildTransferCardModel`；`src/webview/tools/Transfer.tsx`；`core-rs/src/tools/transfer.rs` 的 `format_transfer_paths` | `src/test/transferCard.test.ts`、`core-rs/src/tools_agent_transfer_tests.rs`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |

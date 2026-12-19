@@ -90,6 +90,10 @@ pub struct Core {
     /// 会话独占锁注册表（specs/032）：键 = sessionId，持有者 = 会话实例。
     /// 宿主断开 / detach / 孤儿化（specs/031）不动它——认领换宿主是同 Core 重入。
     pub session_locks: Mutex<HashMap<String, crate::session_lock::SessionLockHandle>>,
+    /// 在途跨工作区 RemoteBash 执行的取消标记（specs/068 FR-004）：
+    /// 键 = executionId，值 = 执行线程轮询的取消位；`UiEvent.remoteBashCancelRequested`
+    /// 置位，执行收尾时注销。
+    pub remote_bash_cancels: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
 }
 
 impl Core {
@@ -101,6 +105,15 @@ impl Core {
             session_order: Mutex::new(Vec::new()),
             last_runtime: Mutex::new(Vec::new()),
             session_locks: Mutex::new(HashMap::new()),
+            remote_bash_cancels: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// 置位一次在途 RemoteBash 执行的取消标记（specs/068 FR-004 幂等取消）。
+    pub fn cancel_remote_bash(&self, execution_id: &str) {
+        let cancels = self.remote_bash_cancels.lock().unwrap();
+        if let Some(flag) = cancels.get(execution_id) {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

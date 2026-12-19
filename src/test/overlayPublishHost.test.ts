@@ -73,6 +73,7 @@ function otherHandlers(): Omit<
       reason: '',
     }),
     watchWorkspaceFileRequested: async () => ({ ok: true }),
+    remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async () => null,
   };
 }

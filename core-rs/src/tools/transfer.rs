@@ -312,7 +312,8 @@ pub(crate) fn run_transfer(input: &Value, ctx: &ToolContext) -> ToolOutcome {
         Ok(targets) => targets,
         Err(error) => return ToolOutcome::Error(error),
     };
-    // 能力位只作用于执行；定义与提示词恒定注入（FR-005）
+    // specs/028 FR-005 / specs/068 FR-006：能力位约束工具暴露与执行；会话清单与提示词
+    // 按能力位过滤，这里保留执行侧兜底（直接构造调用时仍报宿主不支持）。
     if !crate::config::cross_workspace_transfer() {
         return ToolOutcome::Error(
             "current host does not support cross-workspace transfer".to_string(),

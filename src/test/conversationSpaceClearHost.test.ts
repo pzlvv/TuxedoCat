@@ -299,6 +299,7 @@ async function run(): Promise<void> {
       logToConsole: false,
       crossWorkspaceAgent: false,
       crossWorkspaceTransfer: false,
+      crossWorkspaceRemoteBash: false,
       extensionPath: path.resolve(__dirname, '../..'),
       openStandaloneChannel: (ref) => {
         if (!ref.endpoint) {

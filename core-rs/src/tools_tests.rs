@@ -22,6 +22,7 @@ pub(super) fn context(sandbox: &Sandbox) -> ToolContext {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     }
 }
@@ -83,6 +84,7 @@ pub(super) fn background_context(
         background: Some(background_hooks(&captured)),
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     }
 }
@@ -281,6 +283,7 @@ pub(super) fn ask_context(sandbox: &Sandbox, response: Value) -> ToolContext {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     }
 }
@@ -304,6 +307,7 @@ pub(super) fn set_cross_workspace_capability(enabled: bool) {
         config_dir_name: ".test-core".to_string(),
         cross_workspace_agent: enabled,
         cross_workspace_transfer: enabled,
+        cross_workspace_remote_bash: enabled,
     });
 }
 
@@ -372,6 +376,7 @@ pub(super) fn transfer_test_context(
         background: None,
         subagent: None,
         transfer: hook,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     }
 }
@@ -430,6 +435,7 @@ fn skill_tool_is_last_in_definitions() {
             "Agent",
             "Reply",
             "Transfer",
+            "RemoteBash",
             "AskUserQuestion",
             "WebSearch",
             "WebFetch",
@@ -458,6 +464,7 @@ fn definitions_cover_every_builtin_tool() {
             "Agent",
             "Reply",
             "Transfer",
+            "RemoteBash",
             "AskUserQuestion",
             "WebSearch",
             "WebFetch",

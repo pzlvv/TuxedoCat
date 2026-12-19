@@ -236,6 +236,55 @@ test('Bash 在远端执行：输出来自目标机器（uname=Linux、pwd=远端
   expect(result).toContain(remoteWs);
 });
 
+test('US-82 RemoteBash：本地会话把命令发给远端 SSH 工作区执行并回传', async () => {
+  // 同时打开本地与 SSH 远端工作区：建链 + 引导远端 Core 的启动预算超出 60s 档
+  test.setTimeout(120_000);
+  const localWs = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-remote-bash-local-'));
+  try {
+    mockLlm = await startMockLlm({ workspaceDir: localWs, listenHost: '0.0.0.0', reverseTunnel: SSH });
+    app = await launchApp({
+      repoRoot: process.cwd().replace(/[\\/]e2e$/, ''),
+      mockLlm,
+      workspaceDir: localWs,
+      openWorkspaces: [localWs, remoteRef],
+      activeWorkspace: localWs,
+      agentMode: 'auto',
+      startupChatWaitMs: 180_000,
+    });
+    const chatPage = await app.chatPage({ workspaceIncludes: path.basename(localWs) }, 180_000);
+    await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+
+    mockLlm.setHandler((req) => {
+      if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
+        return { kind: 'text', text: 'REMOTE-SSH-BASH-DONE' };
+      }
+      const text = lastUserText(req.body.messages);
+      if (text.includes('远端 RemoteBash')) {
+        return {
+          kind: 'tool',
+          name: 'RemoteBash',
+          args: {
+            command: "printf 'from-ssh-target\\n'; pwd",
+            description: 'remote ssh bash probe',
+            target: `${SSH.host}:${remoteWs}`,
+          },
+        };
+      }
+      return { kind: 'text', text: 'OK' };
+    });
+
+    await chatPage.fill('textarea.input-textarea', '远端 RemoteBash 探针');
+    await chatPage.press('textarea.input-textarea', 'Enter');
+    await expect(chatPage.getByText('REMOTE-SSH-BASH-DONE').first()).toBeVisible({ timeout: 60_000 });
+
+    const result = lastToolResult(mockLlm.requests[1]);
+    expect(result).toContain('from-ssh-target');
+    expect(result).toContain(remoteWs);
+  } finally {
+    fs.rmSync(localWs, { recursive: true, force: true });
+  }
+});
+
 test('Write 写进远端工作区：SFTP 直读核实内容', async () => {
   const chatPage = await launchWithRemoteWorkspace();
   const target = `${remoteWs}/e2e-write.txt`;
