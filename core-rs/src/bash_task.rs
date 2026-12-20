@@ -166,6 +166,8 @@ pub struct FinishedTask {
     pub status: TaskStatus,
     pub exit_code: i32,
     pub duration_ms: u64,
+    /// `Some(目标工作区身份)` = RemoteBash 后台任务；`None` = 本地 Bash 后台任务
+    pub target_workspace_id: Option<String>,
 }
 
 /// 运行中的后台任务快照（提醒调度用）
@@ -177,6 +179,8 @@ pub struct RunningTask {
     pub pid: u32,
     /// 任务开始时间（wall clock，毫秒），用于报告「已执行时间」
     pub start_time: u64,
+    /// `Some(目标工作区身份)` = RemoteBash 后台任务；`None` = 本地 Bash 后台任务
+    pub target_workspace_id: Option<String>,
 }
 
 struct TaskRecord {
@@ -191,6 +195,10 @@ struct TaskRecord {
     /// kill 请求标记：置位后等待线程杀掉子进程；记录已被移除时结果直接丢弃
     /// （对齐 `abortBackgroundTasksForSession` 的「先移除再 kill」）。
     kill: Arc<AtomicBool>,
+    /// RemoteBash 后台任务的目标工作区身份；本地 Bash 任务为 `None`。
+    target_workspace_id: Option<String>,
+    /// 远程任务的中止回调（发跨工作区取消事件）；本地任务为 `None`，由 watch 线程看 kill 位。
+    on_kill: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 static TASKS: Mutex<Vec<TaskRecord>> = Mutex::new(Vec::new());
@@ -218,6 +226,7 @@ pub fn running_tasks_for_session(session_id: &str) -> Vec<RunningTask> {
             command: task.command.clone(),
             pid: task.pid,
             start_time: task.start_time,
+            target_workspace_id: task.target_workspace_id.clone(),
         })
         .collect()
 }
@@ -254,6 +263,9 @@ pub fn abort_tasks_for_session(session_id: &str) -> usize {
     let count = removed.len();
     for task in removed {
         task.kill.store(true, Ordering::Relaxed);
+        if let Some(on_kill) = &task.on_kill {
+            on_kill();
+        }
     }
     count
 }
@@ -266,12 +278,20 @@ pub fn reset_for_test() {
 
 /// 把一条记录标记为完成并返回快照；记录已被移除（中止 / 清理）时返回 `None`。
 fn finish_task(task_id: &str, exit_code: i32) -> Option<FinishedTask> {
+    finish_task_with_status(task_id, exit_code, false)
+}
+
+fn finish_task_with_status(
+    task_id: &str,
+    exit_code: i32,
+    force_failed: bool,
+) -> Option<FinishedTask> {
     let mut tasks = TASKS.lock().unwrap();
     let record = tasks.iter_mut().find(|task| task.task_id == task_id)?;
     if record.status != TaskStatus::Running {
         return None;
     }
-    record.status = if exit_code == 0 {
+    record.status = if exit_code == 0 && !force_failed {
         TaskStatus::Completed
     } else {
         TaskStatus::Failed
@@ -284,6 +304,7 @@ fn finish_task(task_id: &str, exit_code: i32) -> Option<FinishedTask> {
         status: record.status,
         exit_code,
         duration_ms: util::now_millis().saturating_sub(record.start_time),
+        target_workspace_id: record.target_workspace_id.clone(),
     })
 }
 
@@ -339,6 +360,16 @@ pub fn format_duration(ms: u64) -> String {
 ///
 /// 纯文本、不用 markdown：UI 按普通消息渲染（不走 markdown 路径）。
 pub fn build_completion_notification(finished: &FinishedTask, stdout: &str) -> String {
+    build_completion_notification_with(finished, stdout, None)
+}
+
+/// 完成通知的统一构造：`failure` 非空时追加 `Error:` 行（远程任务失败原因）；
+/// `finished.target_workspace_id` 非空时在 `Task:` 后追加 `Workspace:` 行。
+fn build_completion_notification_with(
+    finished: &FinishedTask,
+    stdout: &str,
+    failure: Option<&str>,
+) -> String {
     let summary = match finished.status {
         TaskStatus::Completed => format!(
             "Background command \"{}\" completed (exit code {})",
@@ -356,9 +387,18 @@ pub fn build_completion_notification(finished: &FinishedTask, stdout: &str) -> S
     let mut lines = vec![
         "Background task completed".to_string(),
         format!("Task: {}", finished.task_id),
-        format!("Description: {summary}"),
-        format!("Duration: {}", format_duration(finished.duration_ms)),
     ];
+    if let Some(target) = &finished.target_workspace_id {
+        lines.push(format!("Workspace: {target}"));
+    }
+    lines.push(format!("Description: {summary}"));
+    lines.push(format!(
+        "Duration: {}",
+        format_duration(finished.duration_ms)
+    ));
+    if let Some(reason) = failure {
+        lines.push(format!("Error: {reason}"));
+    }
     if !stdout.is_empty() {
         lines.push("Output (first 500 chars):".to_string());
         let mut preview = util::utf16_take(stdout, NOTIFICATION_OUTPUT_CHARS);
@@ -482,6 +522,36 @@ pub fn build_background_reminder_text(
     lines.join("\n")
 }
 
+/// RemoteBash 后台任务的周期提醒文案（specs/069 FR-004）。
+///
+/// 与本地 Bash 提醒的差异：带目标工作区身份；不含 pid / kill 命令（发起方不持有目标
+/// pid，停止走会话中止 / 关闭）；不含运行中输出预览（输出仅在完成时返回）。
+pub fn build_remote_background_reminder_text(
+    task_id: &str,
+    description: &str,
+    command: &str,
+    target_workspace_id: &str,
+    elapsed_ms: u64,
+    next_interval_label: &str,
+) -> String {
+    let command_part = if !command.is_empty() && command != description {
+        format!("\nCommand: {command}")
+    } else {
+        String::new()
+    };
+    [
+        "<reminder>".to_string(),
+        format!("Background task {task_id} is still running in workspace {target_workspace_id}."),
+        format!("Description: {description}{command_part}"),
+        format!("Elapsed: {}", format_duration(elapsed_ms)),
+        "Output will be returned when the task completes.".to_string(),
+        format!("Next reminder in {next_interval_label}."),
+        "Do not sleep or poll; if there is nothing else to do, end this turn.".to_string(),
+        "</reminder>".to_string(),
+    ]
+    .join("\n")
+}
+
 // ==================== 运行中清单（压缩携带） ====================
 
 /// 清单章节标题。构建（[`build_running_tasks_section`]）与剥离
@@ -514,10 +584,15 @@ pub fn build_running_tasks_section(tasks: &[RunningTask]) -> Option<String> {
     if tasks.is_empty() {
         return None;
     }
+    let has_remote = tasks.iter().any(|task| task.target_workspace_id.is_some());
     let mut lines = vec![
         RUNNING_TASKS_HEADING.to_string(),
         String::new(),
-        "压缩开始时以下后台 Bash 任务仍在运行：".to_string(),
+        if has_remote {
+            "压缩开始时以下后台任务仍在运行：".to_string()
+        } else {
+            "压缩开始时以下后台 Bash 任务仍在运行：".to_string()
+        },
         String::new(),
     ];
     for task in tasks.iter().take(COMPACT_TASKS_MAX) {
@@ -526,9 +601,14 @@ pub fn build_running_tasks_section(tasks: &[RunningTask]) -> Option<String> {
         } else {
             String::new()
         };
+        let workspace_part = task
+            .target_workspace_id
+            .as_ref()
+            .map(|target| format!("（工作区：`{target}`）"))
+            .unwrap_or_default();
         lines.push(format!(
-            "- {}：{}{}",
-            task.task_id, task.description, command_part
+            "- {}：{}{}{}",
+            task.task_id, task.description, command_part, workspace_part
         ));
     }
     let hidden = tasks.len().saturating_sub(COMPACT_TASKS_MAX);
@@ -647,6 +727,8 @@ pub fn spawn_background_with_view(
         status: TaskStatus::Running,
         exit_code: None,
         kill: Arc::clone(&kill),
+        target_workspace_id: None,
+        on_kill: None,
     });
     if let Some(hooks) = &hooks {
         (hooks.sync_background)(session_id);
@@ -704,6 +786,8 @@ fn spawn_background_through_proxy(
         status: TaskStatus::Running,
         exit_code: None,
         kill: Arc::clone(&kill),
+        target_workspace_id: None,
+        on_kill: None,
     });
     if let Some(hooks) = &hooks {
         (hooks.sync_background)(session_id);
@@ -761,11 +845,94 @@ pub fn register_running(
         status: TaskStatus::Running,
         exit_code: None,
         kill: Arc::clone(&kill),
+        target_workspace_id: None,
+        on_kill: None,
     });
     if let Some(hooks) = &hooks {
         (hooks.sync_background)(session_id);
     }
     kill
+}
+
+/// 登记一个 RemoteBash 后台任务并发起跨工作区执行（specs/069 FR-003）。
+///
+/// 发起方不持有目标 pid：`pid` 记 0，`on_kill` 由调用方提供（发
+/// `CoreEvent.crossWorkspaceRemoteBashCancelRequested`）；中止时注册表先移除记录再调它。
+/// 创建空的任务输出文件并立即同步 `background` 事实。
+#[allow(clippy::too_many_arguments)]
+pub fn register_remote_task(
+    task_id: &str,
+    description: &str,
+    command: &str,
+    session_id: &str,
+    target_workspace_id: &str,
+    on_kill: Arc<dyn Fn() + Send + Sync>,
+    hooks: Option<Hooks>,
+) -> Result<PathBuf, String> {
+    let path = task_output_path(session_id, task_id)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| format!("mkdir task output dir failed: {err}"))?;
+    }
+    std::fs::File::create(&path)
+        .map_err(|err| format!("Failed to open output file for background command: {err}"))?;
+    TASKS.lock().unwrap().push(TaskRecord {
+        task_id: task_id.to_string(),
+        description: description.to_string(),
+        command: command.to_string(),
+        session_id: session_id.to_string(),
+        pid: 0,
+        start_time: util::now_millis(),
+        status: TaskStatus::Running,
+        exit_code: None,
+        kill: Arc::new(AtomicBool::new(false)),
+        target_workspace_id: Some(target_workspace_id.to_string()),
+        on_kill: Some(on_kill),
+    });
+    if let Some(hooks) = &hooks {
+        (hooks.sync_background)(session_id);
+    }
+    Ok(path)
+}
+
+/// 收尾一个 RemoteBash 后台任务（specs/069 FR-003）。
+///
+/// 记录不存在 / 已被中止移除时返回 `false`：丢弃输出与通知。否则标记完成（`failure`
+/// 非空强制失败）、把完整输出写入任务输出文件、发完成通知并同步 `background` 事实。
+pub fn finish_remote_task(
+    task_id: &str,
+    exit_code: i32,
+    output: &str,
+    failure: Option<&str>,
+    hooks: Option<&Hooks>,
+) -> bool {
+    let Some(finished) = finish_task_with_status(task_id, exit_code, failure.is_some()) else {
+        return false;
+    };
+    // 完成事件：其它前台命令（Bash / RemoteBash）的自动转后台监听它
+    emit_task_completed(&finished);
+    let persisted = if !output.is_empty() {
+        output
+    } else {
+        failure.unwrap_or("")
+    };
+    if !persisted.is_empty() {
+        if let Ok(path) = task_output_path(&finished.session_id, task_id) {
+            if let Err(err) = std::fs::write(&path, persisted.as_bytes()) {
+                eprintln!("[core] write remote task output failed ({task_id}): {err}");
+            }
+        }
+    }
+    let notification = build_completion_notification_with(
+        &finished,
+        if failure.is_some() { "" } else { output },
+        failure,
+    );
+    if let Some(hooks) = hooks {
+        (hooks.notify)(&finished.session_id, &notification);
+        (hooks.sync_background)(&finished.session_id);
+    }
+    true
 }
 
 /// 把已在运行的子进程交给等待线程（自动转后台用）：线程只负责轮询退出 + 收尾通知。

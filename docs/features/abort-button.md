@@ -19,12 +19,12 @@ webview 侧投影见 [docs/hosts/webview-ui.md 第 8 节](../hosts/webview-ui.md
 
 - 场景 1：运行中终止前台
   - **AC-1**（FR-001）：GIVEN 会话非 spin 且 `queryRunning` 或 `compacting` 为真 WHEN 渲染按钮 THEN 红色且可点
-  - **AC-2**（FR-002）：GIVEN 前台有工作 WHEN 点击 abort THEN 只中止前台，该会话的后台 Bash 任务与子代理保持运行
+  - **AC-2**（FR-002）：GIVEN 前台有工作 WHEN 点击 abort THEN 只中止前台，该会话的后台任务（Bash / RemoteBash）与子代理保持运行
 - 场景 2：收尾中收尾后台
-  - **AC-3**（FR-001）：GIVEN 前台无工作且仍有后台 Bash 任务或非 idle 子代理 WHEN 渲染按钮 THEN 黄色且可点
-  - **AC-4**（FR-002）：GIVEN 前台空闲 WHEN 点击 abort THEN 后台 Bash 任务全部终止（结果不再通知 LLM）、已登记子代理递归中止
+  - **AC-3**（FR-001）：GIVEN 前台无工作且仍有后台任务（Bash / RemoteBash）或非 idle 子代理 WHEN 渲染按钮 THEN 黄色且可点
+  - **AC-4**（FR-002）：GIVEN 前台空闲 WHEN 点击 abort THEN 后台任务全部终止（RemoteBash 任务发取消事件终止目标进程树；结果不再通知 LLM）、已登记子代理递归中止
 - 场景 3：spin 模式
-  - **AC-5**（FR-001）：GIVEN 会话工作模式为 spin 且 SpinLoop 占用消费循环（或仍有后台 Bash 任务 / 非 idle 子代理）WHEN 渲染按钮 THEN 黄色且可点（`queryRunning` 为真不显示红色）
+  - **AC-5**（FR-001）：GIVEN 会话工作模式为 spin 且 SpinLoop 占用消费循环（或仍有后台任务 / 非 idle 子代理）WHEN 渲染按钮 THEN 黄色且可点（`queryRunning` 为真不显示红色）
   - **AC-6**（FR-002）：GIVEN spin 运行中且有运行中的子代理 WHEN 点击 abort THEN 子代理递归中止，SpinLoop 在下一个检查点停下，会话保持 spin；全部停下后按钮回灰
   - **AC-7**（FR-002）：GIVEN 恢复态 spin（没有运行中的 SpinLoop，全部空闲）WHEN 渲染按钮 THEN 灰色不可点；点击入口不存在即「不做任何事」（spin 单向，不退出、输入框保持禁用）
 - 场景 4：空闲
@@ -56,7 +56,7 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
 | 状态 | 判据 | 颜色 | 可点 |
 | --- | --- | --- | --- |
 | 运行中 | 前台有工作：查询在跑或正在压缩（spin 模式除外） | 红色 | 是 |
-| 收尾中 | spin 模式且 SpinLoop 占用消费循环（或仍有后台 Bash 任务 / 非 idle 子代理），或非 spin 且前台无工作但仍有后台 Bash 任务或非 idle 子代理 | 黄色 | 是 |
+| 收尾中 | spin 模式且 SpinLoop 占用消费循环（或仍有后台任务 / 非 idle 子代理），或非 spin 且前台无工作但仍有后台任务或非 idle 子代理 | 黄色 | 是 |
 | 空闲 | 前台无工作，且无后台任务、无子代理 | 灰色 | 否 |
 
 - 「前台工作」＝ `sessionRuntime` 的 `query` 或 `compacting` 来源为真。压缩会整体替换
@@ -71,7 +71,8 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
   （完成 / 中止 / 失败）与应用重启后从 `meta.json` 恢复出的 spin 会话全部空闲时为
   **灰色**（不可点，等价于「点击不做任何事」）；SpinLoop 在跑或仍有后台任务 /
   非 idle 子代理时保持黄色可点。
-- 「后台任务」＝ 该会话有运行中的后台 Bash 任务（`background` 来源）。
+- 「后台任务」＝ 该会话有运行中的后台任务（Bash 或 RemoteBash 转后台任务，共用
+  `background` 来源与 `backgroundTasks` 清单）。
 - 「子代理」＝ 该会话已登记的子代理中存在非 idle 者；判定递归到子代理自身的查询 /
   压缩 / 后台任务 / 下层子代理（与 `idle` 的递归口径一致）。
 
@@ -83,7 +84,7 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
 
 1. **spin 模式**（父会话没有 query engine）→ 中止运行中的子代理：
    - 已登记子代理递归中止：每个子代理的前台查询、后台任务与下层子代理一并停止；
-   - 该会话的后台 Bash 任务同样终止；
+   - 该会话的后台任务（Bash / RemoteBash）同样终止；RemoteBash 后台任务经取消事件终止目标进程树；
    - 该会话的 `cancel` 一并置位，SpinLoop 在下一个检查点停下；`workMode` 保持
      `spin`（单向模式，不写回 `normal`、不广播退出事件）；
    - 恢复态 spin（没有运行中的 SpinLoop 且完全空闲）不做任何事（幂等）。
@@ -97,9 +98,9 @@ abort 按钮常驻输入区。它的可用性与颜色由**当前会话**的运�
    - 被中止的会话本身若是子代理，同样向创建者回报取消（前台已停、不会再有 `Reply`）；
    - 丢弃尚未消费的排队用户消息、后台任务完成通知与过期 reminder；
    - 中止当前活动的 LLM 请求。
-   - 该会话的后台 Bash 任务与子代理**保持运行**。
-3. **前台无工作，但仍有后台 Bash 任务或子代理** → 中止它们：
-   - 该会话的后台 Bash 任务全部终止，被中止任务的结果不再通知 LLM；
+   - 该会话的后台任务（Bash / RemoteBash）与子代理**保持运行**。
+3. **前台无工作，但仍有后台任务或子代理** → 中止它们：
+   - 该会话的后台任务全部终止（RemoteBash 任务发取消事件终止目标进程树），被中止任务的结果不再通知 LLM；
    - 已登记子代理递归中止：每个子代理的前台查询、后台任务与下层子代理一并停止；
    - 被中止的子代理向创建者回报一条「已被用户取消、不会再 `Reply`」的自动消息
      （`origin='agent'`，落盘 / 进上下文 / 上消息流）；创建者空闲时立刻拉起一轮，

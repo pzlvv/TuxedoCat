@@ -276,6 +276,7 @@ fn bash_manual_background_converts_and_requests_loop_pause() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let handle = std::thread::spawn(move || {
@@ -633,6 +634,7 @@ fn bash_sleep_timeout_is_the_default_deadline_when_below_the_sleep_duration() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
@@ -737,6 +739,7 @@ fn bash_abort_kills_a_sleep_command() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let flag = std::sync::Arc::clone(&cancel);
@@ -823,6 +826,7 @@ fn bash_abort_still_lands_while_a_grandchild_holds_the_pipe() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let flag = std::sync::Arc::clone(&cancel);
@@ -870,6 +874,7 @@ fn bash_completion_wins_over_a_cancel_that_lands_after_the_shell_exits() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let flag = std::sync::Arc::clone(&cancel);
@@ -1233,6 +1238,7 @@ fn bash_reports_streaming_progress() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
@@ -1277,6 +1283,7 @@ fn bash_progress_preview_is_capped_at_four_kilobytes() {
         background: None,
         subagent: None,
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 

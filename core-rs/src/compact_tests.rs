@@ -521,6 +521,7 @@ mod strip_running_tasks_tests {
                 command: "npm test".to_string(),
                 pid: 1,
                 start_time: 0,
+                target_workspace_id: None,
             }])
             .expect("非空集应有章节");
         let summary =
@@ -555,6 +556,7 @@ mod strip_running_tasks_tests {
                 command: "跑测试".to_string(),
                 pid: 1,
                 start_time: 0,
+                target_workspace_id: None,
             }])
             .expect("非空集应有章节");
         assert_eq!(strip_running_tasks_section(&section), "");

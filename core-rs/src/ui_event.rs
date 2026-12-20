@@ -63,14 +63,18 @@ pub(super) fn dispatch_ui_event(core: &Arc<Core>, bus: &engine::SharedBus, event
                     .and_then(Value::as_str)
                     .unwrap_or(config::DEFAULT_CONFIG_DIR_NAME)
                     .to_string(),
-                // specs/023 FR-009 / specs/028 FR-005：宿主能力位；缺字段按不支持处理
-                // （旧宿主 / TUI）。
+                // specs/023 FR-009 / specs/028 FR-005 / specs/068 FR-006：宿主能力位；
+                // 缺字段按不支持处理（旧宿主 / TUI）。
                 cross_workspace_agent: event
                     .get("crossWorkspaceAgent")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 cross_workspace_transfer: event
                     .get("crossWorkspaceTransfer")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                cross_workspace_remote_bash: event
+                    .get("crossWorkspaceRemoteBash")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             });
@@ -127,6 +131,17 @@ pub(super) fn dispatch_ui_event(core: &Arc<Core>, bus: &engine::SharedBus, event
                 .and_then(Value::as_str)
                 .unwrap_or("");
             core.on_cross_workspace_agent_completed(&session_id, sub_session_id);
+        }
+        // 目标工作区 Core 收到发起方的 RemoteBash 取消请求（specs/068 FR-004）：
+        // 按 executionId 置位在途执行线程轮询的取消标记；未知 / 已结束的执行幂等忽略。
+        "remoteBashCancelRequested" => {
+            let execution_id = event
+                .get("executionId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !execution_id.is_empty() {
+                core.cancel_remote_bash(execution_id);
+            }
         }
         // ===== 会话生命周期 =====
         "conversationStarted" => {

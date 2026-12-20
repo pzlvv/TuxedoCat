@@ -22,7 +22,7 @@ last_reviewed: 2026-12-12
 | [对话与输入](user-stories/dialog-core.md) | EP-1 对话核心、EP-2 输入区与会话配置、EP-13 会话交互增强 | US-1～11、US-46～49、US-51～52、US-73、US-75、US-79、US-81 |
 | [消息呈现与确认](user-stories/messages.md) | EP-3 消息呈现、EP-4 权限与用户确认、EP-11 通知与国际化 | US-12～18、US-40～41 |
 | [会话管理与 LLM 配置](user-stories/sessions-and-llm.md) | EP-5 会话管理、EP-6 LLM 配置 | US-19～26 |
-| [工具与技能](user-stories/tools.md) | EP-7 工具与技能、US-50 联网搜索（客户端工具） | US-27～29、US-45、US-50、US-67、US-74、US-76～78 |
+| [工具与技能](user-stories/tools.md) | EP-7 工具与技能、US-50 联网搜索（客户端工具） | US-27～29、US-45、US-50、US-67、US-74、US-76～78、US-82 |
 | [桌面端](user-stories/desktop.md) | EP-8 桌面端窗口与标题栏、EP-9 多工作区、EP-10 预览与 Spin、EP-12 侧栏文件浏览器、EP-14 远程终端（桌面端） | US-30～39、US-42～44、US-53～57、US-61～65 |
 | [PyCharm 宿主](user-stories/pycharm-plugin.md) | EP-15 PyCharm 插件宿主 | US-68～72 |
 | 附录：US | [与 e2e 场景用例映射](#附录us-与-e2e-场景用例映射) | — |
@@ -53,7 +53,7 @@ last_reviewed: 2026-12-12
 | `e2e/electron/sessions.spec.ts` | US-19、US-20、US-21、US-22 | Electron 整应用 |
 | `e2e/electron/workspace.spec.ts` | US-30、US-35、US-36、US-53（标签页快捷键切换与环绕） | Electron 整应用 |
 | `e2e/electron/remoteWorkspace.spec.ts` | US-36（SSH 连接表单与历史） | Electron 整应用 |
-| `e2e/electron/remoteSshExecution.spec.ts` | US-37、US-38（远程变更档：两侧原文经远端 git 与 SFTP 取回）、US-42（远端文件浏览：树读取 / 刷新 / 永久删除）、US-54（打开终端 / 标题含工作区路径 / shell 退出关窗）、US-62（远端条目修改时间）、US-63（远端文档视图：git 口径 / 行数 / 远端哨兵自动刷新） | Electron 整应用 |
+| `e2e/electron/remoteSshExecution.spec.ts` | US-37、US-38（远程变更档：两侧原文经远端 git 与 SFTP 取回）、US-42（远端文件浏览：树读取 / 刷新 / 永久删除）、US-54（打开终端 / 标题含工作区路径 / shell 退出关窗）、US-62（远端条目修改时间）、US-63（远端文档视图：git 口径 / 行数 / 远端哨兵自动刷新）、US-82（`RemoteBash` 本地→真实 SSH 工作区往返） | Electron 整应用 |
 | `e2e/electron/remoteChangeList.spec.ts` | US-63（远端变更清单的取数形态：条目数与往返次数解耦 / 已删除剔除 / 未跟踪行数 / 子目录工作区相对路径 / 取数不触发哨兵 / 非 git 失败语义） | Electron 整应用（真实 SSH 远端，`electron-ssh` 车道） |
 | `e2e/remoteWorkspace/picker.spec.ts` | US-36（远端目录选择器：路径框编辑 / 选中项 / Tab 补全 / 焦点常驻） | 远端目录选择器页面 |
 | `e2e/electron/fileExplorer.spec.ts` | US-42、US-43、US-44、US-61、US-62、US-63 | Electron 整应用 |
@@ -66,6 +66,7 @@ last_reviewed: 2026-12-12
 | `e2e/electron/subagentInheritance.spec.ts` | US-51（Master 子代理继承思考强度：落盘 / 视图显示 / 请求体） | Electron 整应用 |
 | `e2e/electron/crossWorkspaceAgent.spec.ts` | US-56（跨工作区派发 / 占位对话 / 跳转 / 中止） | Electron 整应用 |
 | `e2e/electron/crossWorkspaceTransfer.spec.ts` | US-60（本地↔本地递归传输 / 守卫零写入） | Electron 整应用 |
+| `e2e/electron/crossWorkspaceRemoteBash.spec.ts` | US-82（本地↔本地执行 / `@` reminder / 同工作区守卫 / 手动转后台与完成通知） | Electron 整应用 |
 | `e2e/electron/overlayMountProxyRemote.spec.ts` | US-60（Overlay 会话的视图端：视图内文件搬出去 / 搬进来的只落视图） | Electron 整应用（真实 SSH 远端，`electron-ssh` 车道） |
 | `e2e/webview/workspaceMention.spec.ts` | US-57（`@` 候选 / 插入 / 排除本工作区） | webview UI |
 | `e2e/webview/todoProgress.spec.ts` | US-59（进度按钮 / 悬停 100ms / 0.3 秒关闭宽限 / 当前任务居中 / 恢复 / 压缩不丢） | webview UI |

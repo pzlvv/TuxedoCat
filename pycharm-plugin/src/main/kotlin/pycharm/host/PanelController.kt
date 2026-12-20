@@ -109,6 +109,7 @@ class PanelController(private val project: Project) {
             "userChoice" to { request -> hostUi.onCoreRequest(request) },
             "crossWorkspaceAgentRequested" to { request -> hostUi.onCoreRequest(request) },
             "crossWorkspaceTransferRequested" to { request -> hostUi.onCoreRequest(request) },
+            "crossWorkspaceRemoteBashRequested" to { request -> hostUi.onCoreRequest(request) },
         )
         val panel = WebViewPanel(
             webviewDir = webviewDir,
@@ -143,6 +144,7 @@ class PanelController(private val project: Project) {
                 put("mcpServers", JsonArray(settingsStore.getMcpServers()))
                 put("crossWorkspaceAgent", false)
                 put("crossWorkspaceTransfer", false)
+                put("crossWorkspaceRemoteBash", false)
             })
         }
         emitEnvironment()

@@ -54,6 +54,7 @@ export interface TestBusOptions {
   /** 跨工作区派发的答复，默认「宿主不支持」 */
   crossWorkspaceAgentRequested?: CoreRequestHandlers['crossWorkspaceAgentRequested'];
   crossWorkspaceTransferRequested?: CoreRequestHandlers['crossWorkspaceTransferRequested'];
+  crossWorkspaceRemoteBashRequested?: CoreRequestHandlers['crossWorkspaceRemoteBashRequested'];
 }
 
 export interface RecordingCoreEventHandlers {
@@ -117,6 +118,8 @@ export function createRecordingCoreEventHandlers(): RecordingCoreEventHandlers {
     crossWorkspaceAgentEnded: (e) => record('crossWorkspaceAgentEnded', e),
     crossWorkspaceAgentAppendMessageRequested: (e) =>
       record('crossWorkspaceAgentAppendMessageRequested', e),
+    crossWorkspaceRemoteBashCancelRequested: (e) =>
+      record('crossWorkspaceRemoteBashCancelRequested', e),
   };
 
   const list = <T extends CoreEvent['type']>(type: T): Array<Extract<CoreEvent, { type: T }>> =>
@@ -149,6 +152,9 @@ export function makeTestBus(options: TestBusOptions = {}): TestBus {
       ?? (async () => ({ error: 'not supported' })),
     crossWorkspaceTransferRequested:
       options.crossWorkspaceTransferRequested
+      ?? (async () => ({ error: 'not supported' })),
+    crossWorkspaceRemoteBashRequested:
+      options.crossWorkspaceRemoteBashRequested
       ?? (async () => ({ error: 'not supported' })),
   });
 

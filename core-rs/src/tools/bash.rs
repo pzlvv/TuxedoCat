@@ -1105,6 +1105,13 @@ pub(crate) struct PipeSink {
     file: Option<std::fs::File>,
 }
 
+impl PipeSink {
+    /// 已累积输出文本的快照（前台执行被中止 / 超时时收尾用）。
+    pub(crate) fn snapshot_text(&self) -> String {
+        self.full.clone()
+    }
+}
+
 /// 前台命令转入后台继续执行。
 ///
 /// 触发条件：前台预算超时、（sleep / 普通命令的）后台任务完成通知，或用户在

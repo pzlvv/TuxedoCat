@@ -259,6 +259,7 @@ export const enDict: Record<string, string> = {
   'tool.bash.clickFullCommand': 'Click to view full command',
   'tool.bash.copyCommand': 'Copy command',
   'tool.bash.moveBackground': 'Move to background',
+  'tool.remoteBash.target': 'Target workspace',
 
   /* ── tools/EditFile.tsx ──────────────────────────────────── */
   'tool.editFile.noSessionForRollback': 'No active session found, cannot roll back',

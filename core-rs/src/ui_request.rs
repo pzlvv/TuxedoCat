@@ -526,6 +526,26 @@ pub(super) fn dispatch_ui_request(core: &Core, request: &Value) -> Result<Value,
             core.file_watch.unwatch(watch_id)?;
             Ok(Value::Null)
         }
+        // 跨工作区命令执行（specs/068 FR-003）：目标 Core 在本机前台执行 shell 并回结果。
+        // 取消标记先登记再执行（`UiEvent.remoteBashCancelRequested` 按 executionId 置位），
+        // 收尾无论成功失败都注销；未知 executionId 的取消幂等忽略。
+        "remoteBashRequested" => {
+            let execution_id = request
+                .get("executionId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "remoteBashRequested without executionId".to_string())?;
+            let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            core.remote_bash_cancels
+                .lock()
+                .unwrap()
+                .insert(execution_id.to_string(), std::sync::Arc::clone(&cancel));
+            let result = crate::tools::execute_remote_bash_request(request, cancel);
+            core.remote_bash_cancels
+                .lock()
+                .unwrap()
+                .remove(execution_id);
+            result
+        }
         other => Err(format!("unknown UI request type: {other}")),
     }
 }

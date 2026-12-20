@@ -23,19 +23,20 @@ use crate::web_search;
 mod bash;
 mod edit;
 mod read;
+mod remote_bash;
 mod search;
 mod todo_ask;
 mod transfer;
 
 // 父模块里 execute() / validate_input() 等直接调用的工具入口
-use self::{bash::*, edit::*, read::*, search::*, todo_ask::*, transfer::*};
+use self::{bash::*, edit::*, read::*, remote_bash::*, search::*, todo_ask::*, transfer::*};
 
 // 原本在本模块公开的条目原样转出：外部路径（crate::tools::xxx）保持不变。
 // 其中少数只被测试用例引用，非测试构建下看似未用——这是模块对外面的一部分，保留。
 #[allow(unused_imports)]
 pub(crate) use self::bash::{
     bash_restricted, contains_sleep_command, find_detach_construct, gate_segments,
-    is_cd_sed_only_command, js_coerce_bool, restricted_sleep_blocked,
+    is_cd_sed_only_command, js_coerce_bool, restricted_sleep_blocked, should_auto_background,
     BASH_RESTRICTED_SLEEP_BUDGET_MS,
 };
 #[allow(unused_imports)]
@@ -44,6 +45,11 @@ pub(crate) use self::edit::{
 };
 #[allow(unused_imports)]
 pub(crate) use self::read::{base64_encode, image_validation_failure, strip_png_text_chunks};
+#[allow(unused_imports)]
+pub(crate) use self::remote_bash::{
+    execute_remote_bash_request, validate_remote_bash_input, REMOTE_BASH_CWD_FIELD,
+    REMOTE_BASH_DESCRIPTION, REMOTE_BASH_DETACH_FIELD, REMOTE_BASH_TARGET_FIELD,
+};
 #[allow(unused_imports)]
 pub(crate) use self::search::ripgrep_path;
 #[allow(unused_imports)]
@@ -369,6 +375,63 @@ pub type TransferHook = std::sync::Arc<
         + Sync,
 >;
 
+/// `RemoteBash` 的跨工作区执行请求（specs/068 FR-002 / specs/069 FR-001）：
+/// 经 `CoreRequest.crossWorkspaceRemoteBashRequested` 交给宿主解析目标并由目标 Core 执行。
+#[derive(Clone, Debug)]
+pub struct RemoteBashRequest {
+    pub session_id: String,
+    /// 本次调用的唯一标识（取消事件按它寻址；宿主与目标 Core 原样透传）
+    pub execution_id: String,
+    pub target_workspace_id: String,
+    pub command: String,
+    /// 调用 description（后台任务卡片 / 完成通知 / 提醒展示用）
+    pub description: String,
+    /// `None` = 目标工作区根目录
+    pub cwd: Option<String>,
+    pub detach: bool,
+    /// 发起方前台死线（毫秒；0 = 不设死线）；由 `run_remote_bash` 计算
+    pub timeout_ms: u64,
+}
+
+/// 目标工作区的前台执行结果（宿主应答载荷；发起方 Core 据此组装 `ToolOutcome`）。
+#[derive(Clone, Debug)]
+pub struct RemoteBashResult {
+    pub output: String,
+    pub exit_code: i32,
+    pub canceled: bool,
+}
+
+/// 手动转后台控制信号（`run_remote_bash` 注入）：会话取消位 + 卡片「转后台」请求位。
+#[derive(Clone, Default)]
+pub struct RemoteBashControl {
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    pub manual_background: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// 前台 `RemoteBash` 被转入后台时交回工具层的任务事实（specs/069 FR-001 / FR-002）。
+#[derive(Clone, Debug)]
+pub struct RemoteBashBackground {
+    pub task_id: String,
+    pub elapsed_ms: u64,
+    pub output_path: String,
+    pub target_workspace_id: String,
+    /// true = 用户点击卡片「转后台」触发；false = 超时 / 通知驱动自动触发
+    pub manual: bool,
+}
+
+/// `RemoteBash` 钩子的两种成功形态：目标执行完成，或前台已转入后台。
+#[derive(Clone, Debug)]
+pub enum RemoteBashOutcome {
+    Completed(RemoteBashResult),
+    Backgrounded(RemoteBashBackground),
+}
+
+/// `RemoteBash` 的引擎钩子：发 `crossWorkspaceRemoteBashRequested` 给宿主并阻塞等待；
+/// 前台等待期间负责超时 / 通知驱动 / 手动标记的转后台与后台等待线程。
+pub type RemoteBashHook = std::sync::Arc<
+    dyn Fn(RemoteBashRequest, RemoteBashControl) -> Result<RemoteBashOutcome, String> + Send + Sync,
+>;
+
 pub struct ToolContext {
     pub session_id: String,
     pub cwd: String,
@@ -394,6 +457,8 @@ pub struct ToolContext {
     pub subagent: Option<SubAgentHooks>,
     /// 跨工作区传输钩子（`Transfer`，specs/028）。单测不设置时该工具报错。
     pub transfer: Option<TransferHook>,
+    /// 跨工作区命令执行钩子（`RemoteBash`，specs/068）。单测不设置时该工具报错。
+    pub remote_bash: Option<RemoteBashHook>,
     /// 对话工作视图（specs/045 + specs/051 FR-010）。
     ///
     /// 三态判别，因为「该会话不是隔离归属」与「隔离归属但视图不可用」是两件事：前者
@@ -920,8 +985,9 @@ pub fn definitions() -> Vec<Value> {
                 "required": ["message"]
             }
         }),
-        // specs/028：跨工作区传输。定义恒定注入所有宿主（FR-005 前缀一致性），
-        // 能力位只在 run_transfer 执行时拦截；入参描述不引用模型不可见的记号（FR-006）。
+        // specs/028 / specs/068：跨工作区传输。定义保留在静态清单（工具 schema 对照表
+        // 以它为准），会话工具清单与提示词由 query_loop / prompt 按 crossWorkspaceTransfer
+        // 能力位过滤（仅 Electron 注入）；入参描述不引用模型不可见的记号（FR-006）。
         json!({
             "name": "Transfer",
             "description": "Transfer files or directories between open workspaces, for cross-workspace agent workflows only.",
@@ -934,6 +1000,23 @@ pub fn definitions() -> Vec<Value> {
                     "destTarget": { "type": "string", "description": "Destination workspace agent ID (`hostname:path`). Give exactly one of sourceTarget / destTarget; the omitted end is the current conversation's workspace" }
                 },
                 "required": ["sourcePath", "targetPath"]
+            }
+        }),
+        // specs/068：跨工作区命令执行。只在 Electron 宿主进入会话工具清单（能力位在
+        // query_loop 过滤）；无 restricted 入参，固定不受 Bash 的 sleep 闸门约束。
+        json!({
+            "name": "RemoteBash",
+            "description": REMOTE_BASH_DESCRIPTION,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "要执行的 shell 命令" },
+                    "description": { "type": "string", "description": BASH_DESCRIPTION_FIELD },
+                    "target": { "type": "string", "description": REMOTE_BASH_TARGET_FIELD },
+                    "cwd": { "type": "string", "description": REMOTE_BASH_CWD_FIELD },
+                    "detach": { "type": "boolean", "description": REMOTE_BASH_DETACH_FIELD }
+                },
+                "required": ["command", "description", "target"]
             }
         }),
         json!({
@@ -1050,6 +1133,7 @@ pub fn execute(name: &str, input: &Value, ctx: &ToolContext) -> ToolOutcome {
         "Agent" => run_agent(input, ctx),
         "Reply" => run_reply(input, ctx),
         "Transfer" => run_transfer(input, ctx),
+        "RemoteBash" => run_remote_bash(input, ctx),
         "AskUserQuestion" => run_ask_user_question(input, ctx),
         "WebSearch" => web_search::run_web_search(input),
         "WebFetch" => web_search::run_web_fetch(input),
@@ -1072,6 +1156,12 @@ pub fn is_concurrency_safe(name: &str, input: &Value) -> bool {
     match name {
         "Read" | "Grep" | "Glob" | "Agent" | "Reply" | "WebSearch" | "WebFetch" => true,
         "Bash" => input
+            .get("command")
+            .and_then(Value::as_str)
+            .map(crate::permission::is_read_only_command)
+            .unwrap_or(false),
+        // specs/068：与 Bash 同口径（只读命令可并行，其余串行）。
+        "RemoteBash" => input
             .get("command")
             .and_then(Value::as_str)
             .map(crate::permission::is_read_only_command)
@@ -1138,6 +1228,8 @@ pub fn validate_input(name: &str, input: &Value, cwd: &str) -> Option<String> {
                 }
             }
         }
+        // specs/068：RemoteBash 的语义校验（命令非空 / 长度上限 / description 与 target 非空）
+        "RemoteBash" => return validate_remote_bash_input(input),
         // specs/028：路径非空 + 两端 target「有且只有一个为空」的语义校验
         // （类型形状由 `parse_input` 的 schema 先行把关）
         "Transfer" => {
@@ -1436,6 +1528,10 @@ mod bash_lifecycle_tests;
 #[cfg(test)]
 #[path = "tools_agent_transfer_tests.rs"]
 mod agent_transfer_tests;
+
+#[cfg(test)]
+#[path = "tools_remote_bash_tests.rs"]
+mod remote_bash_tests;
 
 #[cfg(test)]
 #[path = "tools_skill_tests.rs"]

@@ -351,19 +351,18 @@ Linux 两份均取 `unknown-linux-musl` 静态链接目标。
 - 载荷字段名与 TypeScript 类型逐项一致（`camelCase` 原样）。
 - `CoreEvent` 的每个 `type` 语义唯一确定（[docs/architecture/events.md 第 2.1 节](../architecture/events.md#21-coreeventcore--ui单向)）。
 - `CoreRequest` 的两个请求（`toolPermissionRequested` / `userChoice`）由 Core 发起、UI 应答。`userChoice` 的载荷与结果按 `kind` 判别：`permission` 带 `message` / `choices`、结果为 `index` / `reply`；`question`（AskUserQuestion）带 `questions`、结果为 `answers`。
-- `UiRequest` 的二十一个请求（`conversationListRequested` / `storageCapabilitiesRequested` / `workViewFilesRequested` / `workViewChangesRequested` / `workViewFileDiffRequested` / `workViewFileIoRequested` / `workViewPublishStateRequested` / `workViewPublishRequested` / `smartNamingRequested` / `balanceRequested` /
+- `UiRequest` 的二十二个请求（`conversationListRequested` / `storageCapabilitiesRequested` / `workViewFilesRequested` / `workViewChangesRequested` / `workViewFileDiffRequested` / `workViewFileIoRequested` / `workViewPublishStateRequested` / `workViewPublishRequested` / `smartNamingRequested` / `balanceRequested` /
   `compactArchiveRequested` / `mcpServersRequested` / `conversationSpacesRequested` / `flushSessionRequested` /
   `conversationLoadRequested` / `sessionTodosRequested` / `skillsRequested` / `spinDesignRequested` /
-  `spinDesignSaveRequested` / `watchWorkspaceFileRequested` / `unwatchWorkspaceFileRequested`）由 UI 发起、Core 应答：
+  `spinDesignSaveRequested` / `watchWorkspaceFileRequested` / `unwatchWorkspaceFileRequested` / `remoteBashRequested`）由 UI 发起、Core 应答：
   宿主不直接读 core 的磁盘数据（[docs/core/standalone-core-boundaries.md 第 2 节](standalone-core-boundaries.md#2-宿主侧的-core-事实读取)）。未知类型一律回 `ok:false` 的响应，
   不做静默降级。
-  - `balanceRequested`：唯一的异步应答——请求交独立线程执行、应答异步回写同 `id` 的
-    `response` 帧；整体超时 3 秒，超时 / 非 2xx / 缺 `balance_infos` 都回 `null`。
-  - `spinDesignRequested { sessionId }`：按会话工作目录读 `spin.json` + 设计器技能清单；
-    返回 `{ status: 'ok', data, skills }`（`data: null` = 没有设计文件）或
-    `{ status: 'error', message }`。
+  - `balanceRequested`：唯一的异步应答——请求交独立线程执行、应答异步回写同 `id` 的 `response` 帧；整体超时 3 秒，超时 / 非 2xx / 缺 `balance_infos` 都回 `null`。
+  - `spinDesignRequested { sessionId }`：按会话工作目录读 `spin.json` + 设计器技能清单；返回 `{ status: 'ok', data, skills }`（`data: null` = 没有设计文件）或 `{ status: 'error', message }`。
   - `spinDesignSaveRequested { sessionId, data }`：按会话工作目录写 `spin.json`，与 SpinLoop
     的节点 meta 更新共用同一把写锁；返回 `{ status: 'ok' }` 或 `{ status: 'error', message }`。
+  - `remoteBashRequested { executionId, workspacePath, command, cwd, detach }`：目标 Core 在本机执行一次 `RemoteBash` 命令（不自行超时，执行到自然退出或被取消；取消时终止进程树），返回 `{ output, exitCode, canceled }` 或 `{ error }`；
+    `UiEvent.remoteBashCancelRequested` 按 `executionId` 置位取消标记。
 - 配置不走请求：Core 不读 `settings.json` / `mcp.json`，也不请求写配置；配置由 UI 经
   `hostEnvironmentProvided` 的快照下发（[docs/architecture/core-ui-separation.md 第 4 节](../architecture/core-ui-separation.md#4-配置归-ui)）。
   设置面板的整段 mutation（provider 表 + `modelConfigs` 补齐 + 顶层默认值 + MCP

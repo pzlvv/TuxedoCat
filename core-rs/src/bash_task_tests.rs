@@ -53,6 +53,7 @@ fn finished(status: TaskStatus, exit_code: i32, duration_ms: u64) -> FinishedTas
         status,
         exit_code,
         duration_ms,
+        target_workspace_id: None,
     }
 }
 
@@ -483,6 +484,7 @@ fn running_task(task_id: &str, description: &str, command: &str) -> RunningTask 
         command: command.to_string(),
         pid: 4242,
         start_time: 1_700_000_000_000,
+        target_workspace_id: None,
     }
 }
 
@@ -556,5 +558,178 @@ fn running_tasks_section_is_deterministic_for_the_same_input() {
     assert_eq!(
         build_running_tasks_section(&tasks),
         build_running_tasks_section(&tasks)
+    );
+}
+
+// ==================== RemoteBash 后台任务（specs/069） ====================
+
+#[test]
+fn remote_task_register_finish_notifies_with_target_and_output_file() {
+    let _sandbox = Sandbox::new("bash-task-remote-finish");
+    reset_for_test();
+    let captured = Arc::new(Captured::default());
+    let hook = hooks(&captured);
+
+    let path = register_remote_task(
+        "bg-auto-remote-1",
+        "Build project",
+        "npm run build",
+        "s-remote",
+        "HOST:/b",
+        Arc::new(|| {}),
+        Some(hook.clone()),
+    )
+    .expect("register remote task");
+    assert_eq!(running_count_for_session("s-remote"), 1);
+    assert!(path.exists(), "转后台时应创建空输出文件");
+    let running = running_tasks_for_session("s-remote");
+    assert_eq!(running.len(), 1);
+    assert_eq!(running[0].pid, 0);
+    assert_eq!(running[0].target_workspace_id.as_deref(), Some("HOST:/b"));
+
+    assert!(finish_remote_task(
+        "bg-auto-remote-1",
+        0,
+        "remote-output",
+        None,
+        Some(&hook),
+    ));
+    assert_eq!(running_count_for_session("s-remote"), 0);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "remote-output",
+        "完整输出应写入发起方任务输出文件"
+    );
+    let (session_id, notification) = wait_for_notification(&captured, 1_000).expect("完成通知");
+    assert_eq!(session_id, "s-remote");
+    assert!(
+        notification.contains("Background task completed"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("Task: bg-auto-remote-1"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("Workspace: HOST:/b"),
+        "远程任务完成通知应带目标身份：{notification}"
+    );
+    assert!(
+        notification.contains("Output (first 500 chars):\nremote-output"),
+        "{notification}"
+    );
+    assert_eq!(captured.background_syncs.lock().unwrap().len(), 2);
+    reset_for_test();
+}
+
+#[test]
+fn remote_task_failure_notification_names_error_and_target() {
+    let _sandbox = Sandbox::new("bash-task-remote-failure");
+    reset_for_test();
+    let captured = Arc::new(Captured::default());
+    let hook = hooks(&captured);
+    let path = register_remote_task(
+        "bg-auto-remote-fail",
+        "Build project",
+        "npm run build",
+        "s-remote-fail",
+        "HOST:/b",
+        Arc::new(|| {}),
+        Some(hook.clone()),
+    )
+    .expect("register remote task");
+    assert!(finish_remote_task(
+        "bg-auto-remote-fail",
+        -1,
+        "",
+        Some("target workspace connection lost"),
+        Some(&hook),
+    ));
+    let (_, notification) = wait_for_notification(&captured, 1_000).expect("失败通知");
+    assert!(
+        notification.contains("failed with exit code -1"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("Error: target workspace connection lost"),
+        "{notification}"
+    );
+    assert!(
+        notification.contains("Workspace: HOST:/b"),
+        "{notification}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "target workspace connection lost"
+    );
+    assert_eq!(running_count_for_session("s-remote-fail"), 0);
+    reset_for_test();
+}
+
+#[test]
+fn remote_task_abort_invokes_kill_callback_and_suppresses_completion() {
+    let _sandbox = Sandbox::new("bash-task-remote-abort");
+    reset_for_test();
+    let kills = Arc::new(Mutex::new(0usize));
+    let kill_counter = Arc::clone(&kills);
+    let captured = Arc::new(Captured::default());
+    let hook = hooks(&captured);
+    register_remote_task(
+        "bg-auto-remote-abort",
+        "Long task",
+        "sleep 30",
+        "s-remote-abort",
+        "HOST:/b",
+        Arc::new(move || *kill_counter.lock().unwrap() += 1),
+        Some(hook.clone()),
+    )
+    .expect("register remote task");
+    assert_eq!(abort_tasks_for_session("s-remote-abort"), 1);
+    assert_eq!(*kills.lock().unwrap(), 1, "中止应调用远程任务的 on_kill");
+    assert_eq!(running_count_for_session("s-remote-abort"), 0);
+    assert!(
+        !finish_remote_task("bg-auto-remote-abort", 0, "late output", None, Some(&hook),),
+        "记录已移除后迟到的完成应答应丢弃"
+    );
+    assert!(
+        captured.notifications.lock().unwrap().is_empty(),
+        "被中止任务不得发完成通知"
+    );
+    reset_for_test();
+}
+
+#[test]
+fn remote_reminder_text_omits_pid_kill_and_output_but_names_target() {
+    let text = build_remote_background_reminder_text(
+        "bg-auto-1",
+        "Build project",
+        "npm run build",
+        "HOST:/b",
+        90_000,
+        "10min",
+    );
+    assert!(text.contains("in workspace HOST:/b"), "{text}");
+    assert!(text.contains("Description: Build project"), "{text}");
+    assert!(text.contains("Command: npm run build"), "{text}");
+    assert!(text.contains("Elapsed: 1m 30s"), "{text}");
+    assert!(text.contains("Next reminder in 10min."), "{text}");
+    assert!(!text.contains("pid"), "{text}");
+    assert!(!text.contains("kill"), "{text}");
+    assert!(!text.contains("Current output"), "{text}");
+}
+
+#[test]
+fn remote_running_tasks_section_lists_target_workspace() {
+    let mut remote = running_task("bg-auto-1", "Build project", "npm run build");
+    remote.target_workspace_id = Some("HOST:/b".to_string());
+    let section = build_running_tasks_section(&[remote]).expect("非空集应有章节");
+    assert!(
+        section.contains("压缩开始时以下后台任务仍在运行："),
+        "{section}"
+    );
+    assert!(
+        section
+            .contains("- bg-auto-1：Build project（命令：`npm run build`）（工作区：`HOST:/b`）"),
+        "{section}"
     );
 }

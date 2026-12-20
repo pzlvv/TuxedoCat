@@ -347,6 +347,7 @@ fn classify_injection_adds_reminder_only_when_capable() {
         config_dir_name: sandbox.config_dir_name.clone(),
         cross_workspace_agent: false,
         cross_workspace_transfer: false,
+        cross_workspace_remote_bash: false,
     });
     assert!(
         classify_injection(text, "").mention_reminder.is_none(),
@@ -354,13 +355,21 @@ fn classify_injection_adds_reminder_only_when_capable() {
     );
 }
 
-/// reminder 文案点名目标身份与 `Agent.target`；只提示自主决定，不强制代理。
+/// reminder 文案点名目标身份与 `Agent` / `RemoteBash`；只提示自主决定，不强制代理。
 #[test]
 fn mention_reminder_names_target_and_agent_tool() {
-    let text = build_mention_reminder("HOST:/b");
+    let text = build_mention_reminder("HOST:/b", true);
     assert!(text.starts_with("<Reminder>"));
     assert!(text.contains("target=\"HOST:/b\""));
     assert!(text.contains("Agent tool"));
+    assert!(
+        text.contains("RemoteBash tool"),
+        "支持 RemoteBash 时应补充其描述"
+    );
+    assert!(
+        text.contains("run a shell command in that workspace and get its output"),
+        "reminder 应说明 RemoteBash 的能力：{text}"
+    );
     assert!(text.contains("After understanding the user's intent"));
     // 旧文案的强制措辞不再出现：是否远程调用交给模型判断
     assert!(!text.contains("Delegate this task"));
@@ -371,6 +380,14 @@ fn mention_reminder_names_target_and_agent_tool() {
         ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{FF00}'..='\u{FFEF}').contains(&c)
     }));
     assert!(text.trim_end().ends_with("</Reminder>"));
+
+    // 仅 Agent 能力时保持降级形态：不点名不存在的 RemoteBash
+    let agent_only = build_mention_reminder("HOST:/b", false);
+    assert!(agent_only.contains("Agent tool"));
+    assert!(
+        !agent_only.contains("RemoteBash"),
+        "无 RemoteBash 能力时不得提及它"
+    );
 }
 
 /// `@` 命令由**查询中途**的 flush 出口出队时，reminder 同样要在用户消息之后进上下文。

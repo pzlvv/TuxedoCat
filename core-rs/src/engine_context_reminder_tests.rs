@@ -571,3 +571,39 @@ fn truncated_stop_reason_triggers_a_reminder_follow_up() {
         "第二轮请求缺少 stop_reason reminder: {second:?}"
     );
 }
+
+#[test]
+fn fallback_reminder_for_remote_task_names_target_without_pid_or_kill() {
+    let sandbox = Sandbox::new("engine-fallback-remote");
+    let harness = EngineHarness::allow_all();
+    let state = harness.core.session("s-fb-remote");
+    crate::bash_task::register_remote_task(
+        "bg-remote-sleep",
+        "Remote sleep",
+        "sleep 600",
+        "s-fb-remote",
+        "HOST:/b",
+        Arc::new(|| {}),
+        None,
+    )
+    .expect("register remote task");
+
+    let text = {
+        let mut guard = state.lock().unwrap();
+        background_reminder("s-fb-remote", &mut guard).expect("sleep 豁免应兜底远程任务")
+    };
+    assert!(
+        text.contains("- bg-remote-sleep (workspace HOST:/b): Remote sleep — `sleep 600`"),
+        "{text}"
+    );
+    assert!(!text.contains("(pid"), "{text}");
+    assert!(!text.contains("kill:"), "{text}");
+    assert!(
+        text.contains("stop it by aborting the session or closing the conversation"),
+        "{text}"
+    );
+
+    crate::bash_task::abort_tasks_for_session("s-fb-remote");
+    crate::bash_task::reset_for_test();
+    drop(sandbox);
+}

@@ -284,6 +284,19 @@ export type CoreEvent =
    */
   | { type: 'crossWorkspaceAgentAppendMessageRequested'; sessionId: string; content: string }
   /**
+   * 跨工作区 RemoteBash 的取消请求（specs/068 FR-004）。
+   *
+   * 发起方 Core 在会话中止时发出：`sessionId` 是发起方会话，`targetWorkspaceId` 是目标
+   * 工作区代理身份，`executionId` 定位目标 Core 里在途的那一次执行。宿主按目标身份解析
+   * Connection 后翻译成 `UiEvent.remoteBashCancelRequested` 下发。
+   */
+  | {
+      type: 'crossWorkspaceRemoteBashCancelRequested';
+      sessionId: string;
+      targetWorkspaceId: string;
+      executionId: string;
+    }
+  /**
    * 瞬时状态提示（`docs/architecture/core-ui-separation.md` 第 4.9 节）。
    *
    * core 不拼文案：只给「键 + 参数」，翻译与呈现由 UI 承担（键在 `coreText.ts` 登记）。
@@ -392,6 +405,24 @@ export type CoreRequest =
       sourceRelative: string | null;
       /** 目标端的同形相对路径（语义同 `sourceRelative`）。 */
       targetRelative: string | null;
+    }
+  /**
+   * 跨工作区命令执行（specs/068 FR-002 / FR-003）。
+   *
+   * 发起方 Core 在 `RemoteBash` 执行时发出并阻塞等待；宿主解析目标工作区身份、把请求
+   * 转给目标 Core 执行后原样回传结果。失败返回 `{ error }`（目标未打开 / 歧义 / 同工作区 /
+   * 未就绪 / 执行失败）。
+   */
+  | {
+      type: 'crossWorkspaceRemoteBashRequested';
+      sessionId: string;
+      /** 本次调用的唯一标识：取消事件按它寻址 */
+      executionId: string;
+      targetWorkspaceId: string;
+      command: string;
+      /** null = 目标工作区根目录 */
+      cwd: string | null;
+      detach: boolean;
     };
 
 /** 请求 → 结果的类型映射（判别联合，字段完整） */
@@ -552,6 +583,18 @@ export type CoreRequestResultMap = {
         paths: string[];
       }
     | { error: string };
+  /**
+   * 远程命令执行结果（specs/069 FR-006）：`{ output, exitCode, canceled }`（输出文本已按
+   * Bash 口径组装，含 `(无输出)` / `Exit code: N` / `Command was interrupted`）或失败原因。
+   * 目标 Core 不自行超时；前台死线与转后台由发起方 Core 掌握。
+   */
+  crossWorkspaceRemoteBashRequested:
+    | {
+        output: string;
+        exitCode: number;
+        canceled: boolean;
+      }
+    | { error: string };
 };
 
 // ==================== UI → core：单向事件 ====================
@@ -620,11 +663,21 @@ export type UiEvent =
     }
   | { type: 'abortRequested'; sessionId: string }
   /**
-   * 用户请求把某台**正在前台运行**的 Bash 命令转入后台（Bash 卡片「转后台」按钮）。
+   * 目标工作区 Core 收到发起方的 RemoteBash 取消请求（specs/068 FR-004）。
    *
-   * core 侧由引擎触发 `tools/bash/ManualBackground` 注册表里该 `toolUseId` 的
+   * 由宿主把 `CoreEvent.crossWorkspaceRemoteBashCancelRequested` 翻译后投给目标
+   * Connection；`executionId` 对应在途的 `UiRequest.remoteBashRequested`。未知或已结束的
+   * executionId 幂等忽略。
+   */
+  | { type: 'remoteBashCancelRequested'; executionId: string }
+  /**
+   * 用户请求把某台**正在前台运行**的 Bash / RemoteBash 命令转入后台（工具卡片「转后台」
+   * 按钮，specs/069）。
+   *
+   * core 侧由引擎触发 `tools/ManualBackground` 注册表里该 `toolUseId` 的
    * 转换；转换成功后暂停下一轮 LLM 请求（结果照常进上下文）。没有匹配的
-   * 前台执行时幂等忽略（规格见 `docs/features/background-bash.md`）。
+   * 前台执行时幂等忽略（规格见 `docs/features/background-bash.md` /
+   * `docs/features/cross-workspace-remote-bash.md`）。
    */
   | { type: 'bashBackgroundRequested'; sessionId: string; toolUseId: string }
   /**
@@ -783,12 +836,19 @@ export type UiEvent =
        */
       crossWorkspaceAgent: boolean;
       /**
-       * 宿主是否支持跨工作区文件传输（specs/028 FR-005）。
+       * 宿主是否支持跨工作区文件传输（specs/028 FR-005 / specs/068 FR-006）。
        *
-       * Electron 为 true；VS Code / TUI 为 false。只作用于 `Transfer` 工具的执行
-       * （位假时调用报「当前宿主不支持」）；工具定义与提示词恒定注入，不随本位收敛。
+       * Electron 为 true；VS Code / TUI / PyCharm 为 false。同时约束 `Transfer` 的工具
+       * 暴露与执行：位假时工具不进清单与提示词，直接调用报「当前宿主不支持」。
        */
       crossWorkspaceTransfer: boolean;
+      /**
+       * 宿主是否支持跨工作区命令执行（specs/068 FR-006）。
+       *
+       * Electron 为 true；VS Code / TUI / PyCharm 为 false（旧宿主缺字段按 false）。
+       * 同时约束 `RemoteBash` 的工具暴露、执行与 `@` reminder 的描述。
+       */
+      crossWorkspaceRemoteBash: boolean;
     }
   // ===== 用户选择 =====
   /**
@@ -933,6 +993,21 @@ export type UiRequest =
    * 对真实磁盘的读写：那会把「看起来是这个对话的文件、实际是磁盘」的形态交给调用方。
    */
   | { type: 'workViewFileIoRequested'; sessionId: string; payload: WorkViewFileIoPayload }
+  /**
+   * 目标工作区 Core 执行一次 RemoteBash 命令（specs/068 FR-002 / FR-003）。
+   *
+   * 宿主在 `CoreRequest.crossWorkspaceRemoteBashRequested` 的处理里发给目标 Connection，
+   * 目标 Core 在目标机器上以前台方式执行后回结果。`cwd` 为 `null` 时取 `workspacePath`
+   * （目标工作区根）；取消走 `UiEvent.remoteBashCancelRequested`。
+   */
+  | {
+      type: 'remoteBashRequested';
+      executionId: string;
+      workspacePath: string;
+      command: string;
+      cwd: string | null;
+      detach: boolean;
+    }
   /**
    * Overlay 对话的发布状态（specs/065 FR-002）。
    *
@@ -1099,6 +1174,17 @@ export type UiRequestResultMap = {
   workViewChangesRequested: WorkViewChangesResult;
   workViewFileDiffRequested: WorkViewFileDiffResult;
   workViewFileIoRequested: WorkViewFileIoResult;
+  /**
+   * 目标 Core 的 RemoteBash 执行结果（specs/068 FR-003 / specs/069 FR-006）：成功带输出
+   * 文本、退出码与取消位，失败带 `{ error }`（能力位 / 目录 / 执行器错误都属于业务失败）。
+   */
+  remoteBashRequested:
+    | {
+        output: string;
+        exitCode: number;
+        canceled: boolean;
+      }
+    | { error: string };
   workViewPublishStateRequested: WorkViewPublishState;
   workViewPublishRequested: WorkViewPublishResult;
   smartNamingRequested: { title: string };

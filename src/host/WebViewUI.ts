@@ -420,6 +420,13 @@ export class WebViewUI implements WebViewUiPort {
       // （specs/063 FR-002），目标 Core 按既有 agentReplyReceived 语义入队。
       crossWorkspaceAgentAppendMessageRequested: (e) =>
         this.onCrossWorkspaceAgentAppendMessageRequested(e.sessionId, e.content),
+      // 发起方 RemoteBash 中止（specs/068 FR-004）：按目标身份路由取消事件到目标 Core。
+      crossWorkspaceRemoteBashCancelRequested: (e) =>
+        this.onCrossWorkspaceRemoteBashCancelRequested(
+          e.sessionId,
+          e.targetWorkspaceId,
+          e.executionId,
+        ),
 
       // ===== 用户选择作废（specs/050 FR-001）=====
       // Core 宣告这次 userChoice 已放弃（回复超时 / 会话 abort）：按请求标识拒答队列、
@@ -440,6 +447,7 @@ export class WebViewUI implements WebViewUiPort {
       userChoice: (r) => this.requestUserChoice(r.sessionId, r.options),
       crossWorkspaceAgentRequested: (r) => Promise.resolve(this.requestCrossWorkspaceAgent(r)),
       crossWorkspaceTransferRequested: (r) => this.requestCrossWorkspaceTransfer(r),
+      crossWorkspaceRemoteBashRequested: (r) => this.requestCrossWorkspaceRemoteBash(r),
     };
   }
 
@@ -514,6 +522,114 @@ export class WebViewUI implements WebViewUiPort {
       sessionId: originSessionId,
       subSessionId,
     });
+  }
+
+  /**
+   * 跨工作区 RemoteBash 中止（specs/068 FR-004）：按发起会话解析来源工作区，再把
+   * `targetWorkspaceId` 解析成目标 Connection 下发 `UiEvent.remoteBashCancelRequested`。
+   *
+   * 目标未打开 / 歧义 / 已关闭 / 连接不存在都只记日志丢弃——取消是 fire-and-forget，
+   * 发起方工具调用已经按中断收尾，不需要回执。
+   */
+  private onCrossWorkspaceRemoteBashCancelRequested(
+    originSessionId: string,
+    targetWorkspaceId: string,
+    executionId: string,
+  ): void {
+    let origin: CrossWorkspaceRoute;
+    try {
+      origin = this.router.connectionForSession(originSessionId);
+    } catch (error) {
+      this.log(
+        `[cross-workspace] cancel origin session ${originSessionId} unresolved: ${String(error)}`,
+      );
+      return;
+    }
+    const machineName = resolveMachineName(process.platform, process.env, osHostname());
+    const resolved = resolveCrossWorkspaceTarget(
+      this.host.getOpenWorkspaceRefs(),
+      origin.workspaceRef,
+      targetWorkspaceId,
+      machineName,
+    );
+    if (resolved.kind !== 'target') {
+      this.log(
+        `[cross-workspace] cancel target unavailable (${resolved.kind}): ${targetWorkspaceId}`,
+      );
+      return;
+    }
+    const target = this.router.connectionForWorkspace(resolved.ref);
+    if (!target) {
+      this.log(`[cross-workspace] cancel target workspace is not open: ${targetWorkspaceId}`);
+      return;
+    }
+    target.emitToCore({ type: 'remoteBashCancelRequested', executionId });
+  }
+
+  /**
+   * 跨工作区命令执行（specs/068 FR-002 / FR-003）：解析目标工作区身份 → 向目标
+   * Connection 发 `UiRequest.remoteBashRequested` → 原样回传结果或 `{ error }`。
+   *
+   * 目标解析与 `Agent.target` 同口径；目标等于发起工作区一律报错（同工作区请用 Bash）。
+   */
+  private async requestCrossWorkspaceRemoteBash(
+    request: Extract<
+      import('../shared/AssistantEventBus.js').CoreRequest,
+      { type: 'crossWorkspaceRemoteBashRequested' }
+    >,
+  ): Promise<
+    | {
+        output: string;
+        exitCode: number;
+        canceled: boolean;
+      }
+    | { error: string }
+  > {
+    let origin: CrossWorkspaceRoute;
+    try {
+      origin = this.router.connectionForSession(request.sessionId);
+    } catch (error) {
+      return { error: `cannot resolve origin session ${request.sessionId}: ${String(error)}` };
+    }
+    const machineName = resolveMachineName(process.platform, process.env, osHostname());
+    const resolved = resolveCrossWorkspaceTarget(
+      this.host.getOpenWorkspaceRefs(),
+      origin.workspaceRef,
+      request.targetWorkspaceId,
+      machineName,
+    );
+    if (resolved.kind === 'local') {
+      return {
+        error: 'target workspace must be another workspace; use Bash for the current workspace',
+      };
+    }
+    if (resolved.kind === 'missing') {
+      return { error: `target workspace is not open: ${request.targetWorkspaceId}` };
+    }
+    if (resolved.kind === 'ambiguous') {
+      return { error: `target workspace identity is ambiguous: ${request.targetWorkspaceId}` };
+    }
+    const target = this.router.connectionForWorkspace(resolved.ref);
+    if (!target) {
+      return { error: `target workspace is not connected: ${request.targetWorkspaceId}` };
+    }
+    if (!target.isReady()) {
+      return { error: `target workspace is not ready: ${request.targetWorkspaceId}` };
+    }
+    try {
+      return await target.requestCore({
+        type: 'remoteBashRequested',
+        executionId: request.executionId,
+        workspacePath: resolved.ref.path,
+        command: request.command,
+        cwd: request.cwd,
+        detach: request.detach,
+      });
+    } catch (error) {
+      return {
+        error: `target workspace is not available (${request.targetWorkspaceId}): ${String(error)}`,
+      };
+    }
   }
 
   /**

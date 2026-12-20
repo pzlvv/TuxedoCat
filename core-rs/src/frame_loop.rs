@@ -187,6 +187,8 @@ pub(super) fn is_slow_ui_request(request: &Value) -> bool {
             | Some("workViewFileDiffRequested")
             // 传输的分块读写要经代理往返，量级同一次文件操作（specs/056 FR-002）
             | Some("workViewFileIoRequested")
+            // 跨工作区命令执行会阻塞到目标命令结束（specs/068 FR-003）
+            | Some("remoteBashRequested")
             // 发布状态要拉起视图 / 跑 git；发布要生成 bundle 并写真实仓库（specs/065）
             | Some("workViewPublishStateRequested")
             | Some("workViewPublishRequested")

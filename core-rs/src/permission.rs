@@ -581,6 +581,31 @@ fn base_check(
                 ask_choices(tool_name, args, cwd, files),
             )
         }
+        // specs/068：RemoteBash 的权限路径与 Bash 一致，但固定不受 `restricted` 闸门
+        // 约束（没有该入参，连检测都不做）；只读命令直接放行，其余走 ask 由 agentMode 加工。
+        "RemoteBash" => {
+            let command = match args.get("command").and_then(Value::as_str) {
+                Some(value) if !value.is_empty() => value.to_string(),
+                _ => {
+                    return CheckResult::deny(
+                        "Invalid command: command is required and must be a string".to_string(),
+                    )
+                }
+            };
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            if crate::util::js_trim(target).is_empty() {
+                return CheckResult::deny(
+                    "Invalid target: target is required and must be a non-empty string".to_string(),
+                );
+            }
+            if is_read_only_command(&command) {
+                return CheckResult::allow_with_input(args);
+            }
+            CheckResult::ask(
+                ask_message(tool_name, args, cwd, files),
+                ask_choices(tool_name, args, cwd, files),
+            )
+        }
         // 先校验入参，非法直接 deny
         // （deny 不被 auto / risk 加工，永远弹不出确认框）。
         "Write" => {
@@ -778,19 +803,19 @@ pub fn decide(tool_name: &str, args: &Value, agent_mode: &str, cwd: &str) -> Dec
 ///
 /// 其余非只读命令（含 git 的写子命令）在 risk 模式下放行，只有 manual 才逐条询问。
 pub fn is_operation_risky(tool_name: &str, args: &Value) -> bool {
-    if tool_name != "Bash" {
+    if !matches!(tool_name, "Bash" | "RemoteBash") {
         return false;
     }
     let command = args.get("command").and_then(Value::as_str).unwrap_or("");
     is_destructive_command(command) || is_detach_escape(tool_name, args)
 }
 
-/// Bash 调用是否为 detach 逃生：声明脱离管理（`detach: true`）**且**命令真的命中
-/// 后台化构造（specs/034-bash-detach-field FR-003）。`detach: true` 但无构造时字段
+/// Bash / RemoteBash 调用是否为 detach 逃生：声明脱离管理（`detach: true`）**且**命令真的
+/// 命中后台化构造（specs/034 FR-003 / specs/068 FR-005）。`detach: true` 但无构造时字段
 /// 惰性（spec AC-12），不算危险。检测与工具闸门共用 `tools::find_detach_construct`
 /// ——同一判据单源（spec FR-004）。
 fn is_detach_escape(tool_name: &str, args: &Value) -> bool {
-    if tool_name != "Bash" {
+    if !matches!(tool_name, "Bash" | "RemoteBash") {
         return false;
     }
     let command = args.get("command").and_then(Value::as_str).unwrap_or("");
@@ -817,6 +842,20 @@ pub fn ask_message(
                 format!("⚠️ 请求执行：{command}")
             } else {
                 format!("请求执行：{command}")
+            }
+        }
+        // specs/068：确认文案点名目标工作区身份与命令；破坏性 / detach 逃生同 Bash 用 ⚠️。
+        "RemoteBash" => {
+            let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+            let target = args.get("target").and_then(Value::as_str).unwrap_or("");
+            if is_detach_escape(tool_name, args) {
+                format!(
+                    "⚠️ 请求在目标工作区 {target} 脱离管理执行：{command}\n（进程将脱离工具追踪：无完成通知、中止会话不会杀掉它、命令返回后继续运行；适用于系统级服务等常驻场景）"
+                )
+            } else if is_destructive_command(command) {
+                format!("⚠️ 请求在目标工作区 {target} 执行：{command}")
+            } else {
+                format!("请求在目标工作区 {target} 执行：{command}")
             }
         }
         "Write" => {
@@ -850,7 +889,7 @@ pub fn ask_choices(
     files: &crate::tools::WorkViewState,
 ) -> Value {
     match tool_name {
-        "Bash" => {
+        "Bash" | "RemoteBash" => {
             let command = args.get("command").and_then(Value::as_str).unwrap_or("");
             if is_detach_escape(tool_name, args) || is_destructive_command(command) {
                 json!([

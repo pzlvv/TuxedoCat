@@ -36,7 +36,7 @@ last_reviewed: 2026-11-21
   - **AC-9**（FR-005）：GIVEN 已压缩会话 WHEN 用户展开 THEN 只读重放「各代归档 + 保留区」给 webview，不改任何 core 状态，LLM 上下文不变
   - **AC-14**（FR-005）：GIVEN 会话已压缩 N 次 WHEN 用户第 k 次点击「展开压缩的对话历史」THEN 消息区显示第 N-k+1 到第 N 代 + 保留区，第 N 次点击后按钮消失
 - 场景 6：运行中后台任务
-  - **AC-10**（FR-006）：GIVEN 压缩开始时本会话有运行中的后台 Bash 任务 WHEN 生成摘要消息 THEN 正文含这些任务的 `taskId` 与描述，按注册序列出
+  - **AC-10**（FR-006）：GIVEN 压缩开始时本会话有运行中的后台任务（Bash / RemoteBash） WHEN 生成摘要消息 THEN 正文含这些任务的 `taskId` 与描述，按注册序列出
   - **AC-11**（FR-006）：GIVEN 运行中任务数超过上限 WHEN 生成章节 THEN 只列出上限内的任务并报出剩余条数
   - **AC-12**（FR-006）：GIVEN 压缩开始时没有运行中的后台任务 WHEN 生成摘要消息 THEN 正文不含该章节
   - **AC-13**（FR-006）：GIVEN 章节已写入压缩产物 WHEN 其中某个任务随后完成或被杀 THEN 压缩产物不回写（章节是压缩那一刻的时点事实，后续由完成通知接续）
@@ -213,7 +213,8 @@ webview 与 TUI 在「`pendingCompact === true` 且 `compacting === false`」期
 压缩因此额外产出一段「运行中后台任务」章节，并进摘要消息正文：
 
 - **来源**：压缩开始时按 `bash_task::running_tasks_for_session` 现算，不经由任何一条
-  `tool_result`；注册表是唯一事实来源（[background-bash.md](background-bash.md)）。
+  `tool_result`；注册表是唯一事实来源（[background-bash.md](background-bash.md)），
+  RemoteBash 转后台任务与 Bash 后台任务同表混排（[cross-workspace-remote-bash.md](cross-workspace-remote-bash.md)）。
   不进注册表的进程（`detach: true` 放行的自我脱离进程，见
   [bash-detach.md FR-002](bash-detach.md#fr-002detachtrue-的豁免语义)）不在清单内。
 - **落点**：摘要消息 `content` 的正文段，位于「用户输入历史」之后、固定尾注
@@ -222,7 +223,7 @@ webview 与 TUI 在「`pendingCompact === true` 且 `compacting === false`」期
   标题为 `### 后台任务`（与用户输入历史章节同级）。
   压缩产物仍是 `[边界标记, 摘要, ...保留区]` 三段形态，不新增消息。
 - **内容**：每任务一行 `taskId` + 描述；`command` 与描述不同时补命令（与后台提醒文案
-  同一口径）。超过上限（`COMPACT_TASKS_MAX`）只列前若干个并报剩余条数。
+  同一口径）；RemoteBash 后台任务另附目标工作区身份。超过上限（`COMPACT_TASKS_MAX`）只列前若干个并报剩余条数。
 - **不含易变字段**：不写已运行时长、pid、输出尾部——这些每秒都变，会让摘要消息在
   归档重放与上下文估算里反复抖动，且对决策没有增量信息。
 - **时点语义**：章节陈述「压缩开始时」的事实，不回写。之后完成的任务由完成通知

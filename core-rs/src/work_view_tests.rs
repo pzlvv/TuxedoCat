@@ -239,6 +239,7 @@ fn work_view_tools_and_bash_share_the_overlay() {
             background: None,
             subagent: None,
             transfer: None,
+            remote_bash: None,
             work_view: crate::tools::WorkViewState::View(handle),
         };
 
@@ -329,6 +330,7 @@ fn work_view_read_outside_workspace_reads_real_disk() {
             background: None,
             subagent: None,
             transfer: None,
+            remote_bash: None,
             work_view: crate::tools::WorkViewState::View(handle),
         };
 
@@ -391,6 +393,7 @@ fn work_view_bash_writes_stay_in_the_upper_layer() {
             background: None,
             subagent: None,
             transfer: None,
+            remote_bash: None,
             work_view: crate::tools::WorkViewState::View(handle),
         };
 

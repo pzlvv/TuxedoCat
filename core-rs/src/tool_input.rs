@@ -81,6 +81,7 @@ pub fn parse_input(tool: &str, input: &Value) -> Result<Value, String> {
         "Agent" => validate_object(input, &agent_fields(), true, &[]),
         "Reply" => validate_object(input, &reply_fields(), true, &[]),
         "Transfer" => validate_object(input, &transfer_fields(), true, &[]),
+        "RemoteBash" => validate_object(input, &remote_bash_fields(), true, &[]),
         _ => return Ok(input.clone()),
     };
     match result {
@@ -372,6 +373,39 @@ fn transfer_fields() -> Vec<Field<'static>> {
             name: "destTarget",
             required: false,
             kind: Kind::StrOrNull,
+        },
+    ]
+}
+
+/// specs/068：`RemoteBash` 的入参形状——`command` / `description` / `target` 必填，
+/// `cwd` 可选字符串，`detach` 可选布尔（与 Bash 的 coerce 口径一致）；语义空串由
+/// `tools::validate_remote_bash_input` 与运行期入口双查。
+fn remote_bash_fields() -> Vec<Field<'static>> {
+    vec![
+        Field {
+            name: "command",
+            required: true,
+            kind: Kind::Str(None),
+        },
+        Field {
+            name: "description",
+            required: true,
+            kind: Kind::Str(None),
+        },
+        Field {
+            name: "target",
+            required: true,
+            kind: Kind::Str(None),
+        },
+        Field {
+            name: "cwd",
+            required: false,
+            kind: Kind::Str(None),
+        },
+        Field {
+            name: "detach",
+            required: false,
+            kind: Kind::CoerceBool,
         },
     ]
 }

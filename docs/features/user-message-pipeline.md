@@ -122,7 +122,8 @@ reminder / `/skill` 注入），随消息走。同一条消息无论从轮次边
   `@` reminder。
 - **`@` 工作区命令**（[cross-workspace-agent.md](cross-workspace-agent.md) FR-008）由同一
   分类点识别：去首尾空白后以 `@` 开头的消息，身份取引号形态 `@"..."` 的引号内文本、或到
-  第一个空白为止；用户消息照常进上下文，随后注入一条 silent reminder（点名 `Agent.target`）。
+  第一个空白为止；用户消息照常进上下文，随后注入一条 silent reminder（点名目标身份与
+  `target`；宿主同时支持 `RemoteBash` 时一并描述它，specs/068 FR-007）。
   仅在宿主声明 `crossWorkspaceAgent` 时生效。
 - 处置跟着消息走，不存会话侧槽位：撤回（编辑 / 删除）、被新消息替换、中止丢弃时，
   随该消息算出的注入一并消失，不会挂到下一批用户消息上。

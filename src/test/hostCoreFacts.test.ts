@@ -118,6 +118,7 @@ async function run(): Promise<void> {
       sent.push(req);
       return { ok: true };
     },
+    remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async (req) => {
       sent.push(req);
       return null;

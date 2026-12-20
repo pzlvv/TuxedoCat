@@ -52,12 +52,13 @@ last_reviewed: 2026-11-29
 
 ### US-45 命令转入后台
 
-作为用户，我希望把正在前台执行的 Bash 命令转入后台继续运行，以便长命令不再挡住对话，
-等它完成或我发新消息时再继续（`docs/features/background-bash.md`）。
+作为用户，我希望把正在前台执行的 Bash / RemoteBash 命令转入后台继续运行，以便长命令不再挡住对话，
+等它完成或我发新消息时再继续（`docs/features/background-bash.md` /
+`docs/features/cross-workspace-remote-bash.md`）。
 
 验收标准：
 
-1. Bash 卡片执行中在「复制命令」左侧显示「转后台」按钮，点击后宿主收到
+1. Bash / RemoteBash 卡片执行中在「复制命令」左侧显示「转后台」按钮，点击后宿主收到
    `backgroundBashTool`（会话 ID + 工具调用 ID）；卡片完成后按钮消失，重复点击无副作用。
 2. 转换后结果照常作为 tool_result 回填（状态成功、带 `bg-auto-` 后台任务 ID），但本轮
    agent 循环暂停：不再发起下一次 LLM 请求，会话回到等待用户输入（终止按钮因仍有后台
@@ -131,6 +132,33 @@ last_reviewed: 2026-11-29
 3. 有上下游的文本加工照常执行且不补发提醒：`sed -n 1p f | head`、`rg x src | sed 's/a/b/'`、
    `git diff | sed -n '1,20p'`；`sed` 不在只读白名单，权限按既有口径判定
    （`manual` 询问、`risk` / `auto` 放行）。
+
+### US-82 `RemoteBash` 跨工作区命令执行
+
+作为用户，我希望模型能用 `RemoteBash` 把一条 shell 命令发到另一个已打开的工作区（本机或
+SSH 远程）执行并拿回结果，以便跨工作区排查环境、跑构建或读取那一侧的文件，而不用在
+当前工作区手工 `cd` / `ssh`。
+
+验收标准：
+
+1. `RemoteBash` 只在 Electron 宿主出现在工具清单与系统提示词中；入参为 `command` /
+   `description` / `target`（必填）与 `cwd` / `detach`（可选），不存在 `restricted`
+   （固定非 restricted，不受 Bash 的睡眠闸门约束）（specs/068 FR-001 / FR-006）。
+2. `target` 是工作区代理身份：解析目标已打开工作区（排除当前工作区）并把命令交给该工作区
+   的 Core 执行；本机与 SSH 工作区共用同一路径，目标未打开 / 歧义 / 未就绪 / 等于当前
+   工作区时报错且不执行（specs/068 FR-002）。
+3. 命令在目标工作区根目录（或显式 `cwd`）执行，输出与退出码按 Bash 口径返回；前台死线
+   到达仍运行时自动转入后台（`bg-auto-*`），也可点击卡片「转后台」手动转换；`detach`
+   沿用 Bash 的后台化构造闸门且无 `run_in_background`；前台与后台中止会经取消事件终止
+   目标进程树（specs/068 FR-003 / FR-004，specs/069 FR-001 / FR-002 / FR-005 / FR-006）。
+4. 只读命令免确认，其余按 `manual` / `risk` / `auto` 三档判定且文案含目标身份与命令；
+   Explorer 角色不含该工具（specs/068 FR-005）。
+5. 工具卡片展示目标工作区身份与 Bash 同形的输出呈现；前台运行中显示「转后台」按钮、完成后
+   消失；失败显示错误原文；历史会话重开后一致（specs/068 FR-008，specs/069 FR-007）。
+6. 转入后台后任务进入会话 `backgroundRunning` / `backgroundTasks` 事实（与 Bash 后台任务
+   混排），完成时注入带目标身份与输出预览的完成通知，失败 / 目标不可达按失败通知收敛；
+   周期 / 兜底提醒含任务与目标身份且不含 pid / kill 命令与部分输出；压缩清单包含该任务；
+   前台空闲时 abort / 关闭会话经取消事件终止目标进程树（specs/069 FR-003 / FR-004 / FR-009）。
 
 ## 联网搜索（客户端工具）
 

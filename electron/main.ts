@@ -6300,10 +6300,11 @@ function initCore(): void {
     },
     logToConsole: true,
     extensionPath: APP_ROOT,
-    // Electron 多工作区宿主：支持跨工作区代理（specs/023 FR-009）
-    // 与跨工作区文件传输（specs/028 FR-005）
+    // Electron 多工作区宿主：支持跨工作区代理（specs/023 FR-009）、
+    // 跨工作区文件传输与命令执行（specs/068 FR-006）
     crossWorkspaceAgent: true,
     crossWorkspaceTransfer: true,
+    crossWorkspaceRemoteBash: true,
   });
 
   host.setMainWindow(mainWindow!);

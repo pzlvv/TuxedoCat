@@ -88,14 +88,14 @@ export type CoreRequestHandlers = {
 
 ## 2. 事件词汇表
 
-四组词汇表，共 88 个事件：
+四组词汇表，共 92 个事件：
 
 | 词汇表 | 方向 | 语义 | 数量 | 处理方 |
 | --- | --- | --- | --- | --- |
-| `CoreEvent` | core → UI | 单向事实通知 | 35 | `WebViewUI`（`onCoreEvents` 映射表） |
-| `CoreRequest` | core → UI | 请求-响应（core 等 UI 返回结果） | 4 | `WebViewUI`（`onCoreRequests` 映射表） |
-| `UiEvent` | UI → core | 单向，报告用户动作与宿主环境 | 28 | Core 进程的 `dispatch_ui_event` 分派 |
-| `UiRequest` | UI → core | 请求-响应（UI 等 Core 返回结果；宿主索取 core 事实的通道） | 21 | Core 的应答（`dispatch_ui_request`）+ 宿主侧统一入口（[docs/core/standalone-core-boundaries.md 第 2 节](../core/standalone-core-boundaries.md#2-宿主侧的-core-事实读取)） |
+| `CoreEvent` | core → UI | 单向事实通知 | 36 | `WebViewUI`（`onCoreEvents` 映射表） |
+| `CoreRequest` | core → UI | 请求-响应（core 等 UI 返回结果） | 5 | `WebViewUI`（`onCoreRequests` 映射表） |
+| `UiEvent` | UI → core | 单向，报告用户动作与宿主环境 | 29 | Core 进程的 `dispatch_ui_event` 分派 |
+| `UiRequest` | UI → core | 请求-响应（UI 等 Core 返回结果；宿主索取 core 事实的通道） | 22 | Core 的应答（`dispatch_ui_request`）+ 宿主侧统一入口（[docs/core/standalone-core-boundaries.md 第 2 节](../core/standalone-core-boundaries.md#2-宿主侧的-core-事实读取)） |
 
 汇总数量由 `src/test/docsLint.test.ts` 对照类型联合校验，不手写维护。
 
@@ -166,6 +166,7 @@ export type CoreRequestHandlers = {
 | 32 | `conversationRewoundDone` | `sessionId`, `targetUuid`, `removed`, `files`（`{path, ok, error}` 数组）, `skipped`, `hadBash`, `error` | `ui_event.rs`（`conversationRewound` 的处理：截断后重发 `messagesReplaced`，再发本事件带结果摘要；`error` 非空 = 整次被拒） | `conversationRewoundDone`（处理器同名） | `conversationRewoundDone`（webview 收确认框并提示失败原因；成功态由回执 system 消息呈现） |
 | 33 | `userChoiceCanceled` | `sessionId`, `choiceRequestId`, `reason`（`'timedOut'` / `'aborted'`） | `engine/permission.rs`（`waiting_request`：回复超时，上限取 `settings.json` 的 `llm.userChoiceTimeoutSeconds`；`abort_session_scope`：会话中止时先 drop 该请求的应答通道打断等待，再由 `waiting_request` 统一宣告。两条路径都汇到 `engine/permission.rs` 的 `cancel_user_choice` 这一个出口） | `cancelUserChoice`（`UserChoiceManager`：按标识拒答队列 pending + 收框；`waiting` 由 core 自己置 false，宿主不补发 `userChoicePendingChanged`） | `userChoiceCanceled` |
 | 34 | `crossWorkspaceAgentAppendMessageRequested` | `sessionId`（远程子代理会话 id）, `content` | `engine/subagent.rs`（`deliver_agent_reply`：发起方对**已登记**的跨工作区子代理调用 Reply，目标会话不在本进程） | `onCrossWorkspaceAgentAppendMessageRequested`（按 link 表找到目标 Connection，翻译成 `UiEvent.agentReplyReceived`：sessionId = 子代理会话 id、fromSessionId = link 登记的发起方会话 id；link 缺失 / 连接不可达记日志丢弃） | 无（跨 Core 转发，不投递 webview） |
+| 35 | `crossWorkspaceRemoteBashCancelRequested` | `sessionId`（发起方会话）, `targetWorkspaceId`（目标工作区代理身份）, `executionId`（本次调用标识） | `engine/subagent.rs` 的 `remote_bash_hook`（等待目标工作区应答期间取消标记置位：发取消请求并按中断收敛） | `onCrossWorkspaceRemoteBashCancelRequested`（按目标身份解析 Connection，翻译成 `UiEvent.remoteBashCancelRequested`；目标不可达记日志丢弃） | 无（跨 Core 转发，不投递 webview） |
 
 第 1–10 项是渲染类 handler，第 11–32 项是控制面与事实通知 handler（`WebViewUI` 内部的分区，不是事件类型的分组）。
 >
@@ -182,13 +183,11 @@ export type CoreRequestHandlers = {
 | 2 | `userChoice` | `sessionId`, `options: UserChoiceOptions`（两种 `kind` 都带 `choiceRequestId`——core 发起时生成的请求标识，`userChoiceCanceled` 用同一个值精确撤回；`kind: 'permission'` 带 `toolName` / `message` / `choices`；`kind: 'question'` 带 `toolUseId` / `questions`，`toolUseId` 供 webview 在该工具收尾时收框） | `engine/permission.rs` 的 `waiting_request`（权限确认需要用户选择时、`AskUserQuestion` 提问时） | `requestUserChoice` | `UserChoiceResult`（`{ kind: 'permission'; index; reply }` / `{ kind: 'question'; answers }`） |
 | 3 | `crossWorkspaceAgentRequested` | `sessionId`（发起方会话）, `targetWorkspaceId`, `role`, `prompt`, `description`, `agentMode`, `thinkingEffort`, `model`, `provider`, `webSearch`, `mcpServers`（后六项 = 发起方会话生效值，specs/024 FR-004 继承链 / specs/025 FR-005） | `engine/subagent.rs` 的 `spawn_remote_agent`（`Agent` 带 `target` 时阻塞等宿主应答） | `requestCrossWorkspaceAgent`（解析目标工作区身份 → 目标 Connection 下发 `UiEvent.remoteSubAgentStarted`） | `{ sessionId }` / `{ local: true }` / `{ error }` |
 | 4 | `crossWorkspaceTransferRequested` | `sessionId`（发起方会话）, `sourcePath`, `targetPath`, `sourceTarget: string \| null`, `destTarget: string \| null`（null = 该端缺省，即发起会话所属工作区；契约成员必选，specs/028 FR-002）, `originInView: boolean`, `sourceRelative: string \| null`, `targetRelative: string \| null`（`originInView` = 本对话工作区那一端是否按叠加视图取放，由 Core 按会话归属一次判出；两个相对路径是该端相对发起工作区根的 POSIX 路径，不属于本端时为 `null`，specs/056 FR-001） | `engine/subagent.rs` 的 `transfer_hook`（`Transfer` 工具执行时阻塞等宿主应答，等待期间切片轮询取消标记，specs/028 FR-007；`originInView` 与相对路径由 `run_transfer` 按 `ToolContext.work_view` 三态算出，`ViewUnavailable` 在发请求前就报错） | `requestCrossWorkspaceTransfer`（两端经 `resolveTransferEnds` 解析守卫 → `planTransferChannels` 选通道 → 本地 fs / 传输专用 SshClient / 视图端点执行 → abort 中转时先取消活跃传输） | `{ files, bytes, skippedSymlinks, sourceWorkspaceId, destWorkspaceId, paths }` / `{ error }`（`paths` = 已搬运文件相对被传输子树根的路径，工具卡片展示清单用） |
+| 5 | `crossWorkspaceRemoteBashRequested` | `sessionId`（发起方会话）, `executionId`（本次调用标识，取消按它寻址）, `targetWorkspaceId`（目标工作区代理身份）, `command`, `cwd`（`string \| null`，null = 目标工作区根）, `detach`（boolean） | `engine/subagent.rs` 的 `remote_bash_hook`（`RemoteBash` 工具执行时等待宿主应答；等待期间轮询取消标记、手工转后台、前台死线与通知驱动信号，转后台后把 receiver 交给后台线程；取消时发 `CoreEvent.crossWorkspaceRemoteBashCancelRequested`） | `requestCrossWorkspaceRemoteBash`（按 `Agent.target` 同一身份算法解析目标 → 目标 Connection 发 `UiRequest.remoteBashRequested` → 原样回传结果或 `{ error }`） | `{ output, exitCode, canceled }` / `{ error }`（目标 Core 不自行超时；输出文本已按 Bash 口径组装，含 `(无输出)` / `Exit code: N` / `Command was interrupted`） |
 
-结果类型的映射写在 `CoreRequestResultMap`（第 2 节），保证 handler 返回类型与请求一一对应。
-超时口径见第 6 节。
+结果类型的映射写在 `CoreRequestResultMap`（第 2 节），保证 handler 返回类型与请求一一对应。超时口径见第 6 节。
 
-**没有 uiDynamicInfo 这类请求**：宿主当前工作目录不经过总线——它是宿主侧的环境事实，
-由 `WorkspaceProvider.getWorkspacePath()` 提供，消费方是宿主自己的界面（对话列表、
-Spin 设计器）。core 不感知「当前工作目录是谁」，因此没有对应的事件，也没有对应的请求。
+**没有 uiDynamicInfo 这类请求**：宿主当前工作目录不经过总线——它是宿主侧的环境事实，由 `WorkspaceProvider.getWorkspacePath()` 提供，消费方是宿主自己的界面（对话列表、Spin 设计器）。core 不感知「当前工作目录是谁」，因此没有对应的事件，也没有对应的请求。
 
 工作目录是**对话的属性**：Core 进程持有一份会话工作目录表（`core-rs/src/config.rs` 的
 `set_session_workspace` / `session_workspace`），登记时机为宿主在会话首次被 Core 解析目录
@@ -220,18 +219,19 @@ Spin 设计器）。core 不感知「当前工作目录是谁」，因此没有�
 | 14 | `mcpEnabledChanged` | `sessionId`, `name`, `enabled` | `setMcpEnabled` | `mcp_config::set_session_mcp_enabled` + `mcp::on_session_enabled_changed` → `sessionConfigChanged`（差量同步完成后） |
 | 15 | `mcpEnabledListChanged` | `sessionId`, `names`（**完整启用列表**，去重、保留顺序） | `setMcpEnabledList`（设置面板「应用到当前对话」）；宿主保存默认配置时直接发（写盘前先把当前对话钉在它当前的列表上） | `mcp_config::write_session_enabled` + `mcp::on_session_enabled_changed` → `sessionConfigChanged`（差量同步完成后）；与 `mcpEnabledChanged` 是同一条事实的两个粒度 |
 | 16 | `editRolledBack` | `sessionId`, `toolUseId`, `direction`, `filePath?` | `rollbackEdit` | `rollback.rs` 的 `rollback_edit`（`filePath` 作为 `input.file_path` 缺失时的兜底路径） |
-| 17 | `hostEnvironmentProvided` | `extensionPath`, `logToConsole`, `configDirName`, `settings`, `mcpServers`, `crossWorkspaceAgent`（宿主是否支持跨工作区代理）, `crossWorkspaceTransfer`（宿主是否支持跨工作区文件传输；只作用于 `Transfer` 执行，工具定义与提示词恒定注入，specs/028 FR-005） | `bootstrapCore`（每个 Connection 建立时推送一次；此后每次配置写盘由 `SettingsStore` 订阅重推整份快照给所有 Connection） | `ui_event.rs` 的 `hostEnvironmentProvided` 处理器 → `settings.rs` 的 `apply_from_host_environment` → `CoreEvent.coreReady` |
+| 17 | `hostEnvironmentProvided` | `extensionPath`, `logToConsole`, `configDirName`, `settings`, `mcpServers`, `crossWorkspaceAgent`（宿主是否支持跨工作区代理）, `crossWorkspaceTransfer`（宿主是否支持跨工作区文件传输；同时约束 `Transfer` 的工具暴露与执行，specs/028 FR-005 / specs/068 FR-006）, `crossWorkspaceRemoteBash`（宿主是否支持跨工作区命令执行；约束 `RemoteBash` 的暴露、执行与 `@` reminder，specs/068 FR-006） | `bootstrapCore`（每个 Connection 建立时推送一次；此后每次配置写盘由 `SettingsStore` 订阅重推整份快照给所有 Connection） | `ui_event.rs` 的 `hostEnvironmentProvided` 处理器 → `settings.rs` 的 `apply_from_host_environment` → `CoreEvent.coreReady` |
 | 18 | `userMessageSubmitted` | `sessionId`, `content`, `uuid`, `storage`, `images?`, `filePath?`, `fileSelectedLines?`, `fileHidden?`, `agentMode?`, `thinkingMode?`, `model?`, `webSearch?`, `workspacePath?`, `deferEcho?` | `sendMessage`（handler 组装载荷：wire 的 `selectedLines` 翻译成 `fileSelectedLines`；`uuid` 由宿主生成并回带；`workspacePath` 兜底 Core 重启恢复，完整链路见 [docs/features/user-message-pipeline.md](../features/user-message-pipeline.md)） | `Core::on_user_message` → 入队 / 落盘 / 命令解析 / 轮次消费 |
 | 19 | `userChoicePendingChanged` | `sessionId`, `pending: boolean` | `UserChoiceManager`（webview 弹出选择、用户应答、`dropSession` 释放视图时） | `Core::on_user_choice_pending` → 会话运行时状态的 `waiting` 来源（[docs/core/session-runtime.md](../core/session-runtime.md)） |
 | 20 | `sessionWorkspaceAssigned` | `sessionId`, `workspacePath: string \| null` | `WebviewMessageHandler.ensureSessionWorkspace`（会话首次被 core 解析目录之前）、`electron/main.ts` 的 `registerCoreSessionWorkspace`（多工作目录宿主按来源视图登记） | `config.rs` 的 `set_session_workspace`（`null` / 空串清除登记） |
 | 21 | `queuedMessageDiscarded` | `sessionId`, `uuid` | `discardQueuedMessage`（webview 排队项的「编辑 / 删除」，[docs/features/user-message-pipeline.md FR-003](../features/user-message-pipeline.md#fr-003排队状态与消息归属一致)） | `Core::on_queued_message_discarded`——按 `uuid` 丢弃引擎里尚未消费的同一消息，不置 abort 标记（不打断正在运行的查询） |
 | 22 | `conversationRewound` | `sessionId`, `targetUuid` | `rewindConversation`（时间线节点右键「从这里继续」，specs/039；webview 只在 `idle` 时放行） | `ui_event.rs` 的 `handle_conversation_rewind`（先按 `Core::is_session_idle` 判忙、再调 `rewind.rs` 的 `rewind` 截断 + 文件回滚） |
-| 23 | `bashBackgroundRequested` | `sessionId`, `toolUseId` | `backgroundBashTool`（Bash 卡片「转后台」按钮，[docs/features/background-bash.md](../features/background-bash.md)） | `Core::on_bash_background_requested`——按 `toolUseId` 触发该次前台执行转入后台，结果照常进上下文但暂停下一轮 LLM 请求；没有匹配的前台执行时幂等忽略 |
+| 23 | `bashBackgroundRequested` | `sessionId`, `toolUseId` | `backgroundBashTool`（Bash / RemoteBash 卡片「转后台」按钮，[docs/features/background-bash.md](../features/background-bash.md) / [docs/features/cross-workspace-remote-bash.md](../features/cross-workspace-remote-bash.md)） | `Core::on_bash_background_requested`——按 `toolUseId` 触发该次前台 Bash / RemoteBash 执行转入后台，结果照常进上下文但暂停下一轮 LLM 请求；没有匹配的前台执行时幂等忽略 |
 | 24 | `remoteSubAgentStarted` | `sessionId`, `workspacePath`, `role`, `prompt`, `description`, `originWorkspaceId`, `originSessionId`, `agentMode`, `thinkingEffort`, `model`, `provider`, `webSearch`, `mcpServers`（后六项 = 发起方会话生效值，目标 Core 全量应用不按角色裁剪，specs/024 FR-004 / specs/025 FR-005） | `WebViewUI.requestCrossWorkspaceAgent`（宿主直接下发到目标 Connection，不按会话路由——该会话在目标 Core 里尚不存在） | `Core::start_remote_sub_agent`（建顶层普通会话 + 写 `creator` meta + 组装 SystemPrompt + 起后台消费循环，specs/025 FR-001/FR-002/FR-006） |
 | 25 | `agentReplyReceived` | `sessionId`（发起方会话）, `fromSessionId`, `content` | `WebViewUI`（把目标 Core 的 `CoreEvent.crossWorkspaceAgentReplyRequested` 翻译成本事件；`CoreEvent.crossWorkspaceAgentAppendMessageRequested` 的反向路由复用本事件——sessionId = 子代理会话 id、fromSessionId = 发起方会话 id） | `Core::on_agent_reply_received` → 普通 agent 消息入队（与本地子代理 Reply 同口径；目标会话已中止时只落上下文与消息流，不拉起新一轮；落点会话是跨工作区子代理会话时只受理 creator 一致的投递） |
 | 26 | `crossWorkspaceAgentCompleted` | `sessionId`（发起方会话）, `subSessionId` | `WebViewUI`（把目标 Core 的 `CoreEvent.crossWorkspaceAgentEnded` 翻译成本事件） | `Core::on_cross_workspace_agent_completed`（注销远程登记 + 释放并发槽位 + 刷新运行时快照） |
 | 27 | `queryRetryRequested` | `sessionId` | `retryQuery`（失败 once 通知上的「重试」按钮，specs/036；webview 点击时本地剥除该 once 节点） | `Core::on_query_retry_requested`（以既有上下文重跑一轮：登记 `pending_retry` 槽位拉起消费循环跑 `run_turn(None)`，不追加、不落盘任何输入消息；忙碌 / spin / 已收尾子代理幂等丢弃并记日志） |
 | 28 | `storageChanged` | `sessionId`, `storage` | `setConversationStorage`（新建对话空状态的勾选框） | Core 的 `Core::set_session_storage`（改内存态归属；`meta.json` 已存在即忽略——归属仍是一次写定，[docs/core/conversation-work-view.md 第 2 节](../core/conversation-work-view.md#2-归属)） |
+| 29 | `remoteBashCancelRequested` | `executionId` | `WebViewUI`（把 `CoreEvent.crossWorkspaceRemoteBashCancelRequested` 翻译成本事件，投给目标 Connection） | `Core::cancel_remote_bash`（置位目标 Core 在途 `RemoteBash` 执行的取消标记；未知 / 已结束的执行幂等忽略） |
 
 **`changes` 数组而不是可选字段**：Core 的 `history.update_context` 是**部分合并**语义（未列出的字段保持原值），用数组而不是一组可选字段，是为了同时满足「一次可带多个字段」（如 `currentFile` + `selectedLines`）和「不用 `?`」。
 

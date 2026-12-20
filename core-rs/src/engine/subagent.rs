@@ -14,6 +14,47 @@ use super::*;
 /// 子代理 Reply 兜底提醒的最大重试次数（对齐 `AgentTool` 的 `MAX_REMINDER_RETRIES`）
 const SUB_AGENT_MAX_REMINDER_RETRIES: usize = 3;
 
+/// RemoteBash 前台等待期间挂的两个完成监听器；离开作用域自动退订（specs/069 FR-001）。
+struct RemoteBashListenerGuard {
+    bg_subscription: u64,
+    reply_subscription: u64,
+}
+
+impl Drop for RemoteBashListenerGuard {
+    fn drop(&mut self) {
+        crate::bash_task::off_task_completed(self.bg_subscription);
+        crate::subagent::off_reply_delivered(self.reply_subscription);
+    }
+}
+
+/// 解析目标 Core 的应答载荷为工具结果（specs/069 FR-006：无 `timedOut`）。
+fn parse_remote_bash_response(value: &Value) -> Result<tools::RemoteBashOutcome, String> {
+    if let Some(error) = value.get("error").and_then(Value::as_str) {
+        return Err(error.to_string());
+    }
+    let output = value
+        .get("output")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "cross-workspace remote bash response is missing output".to_string())?
+        .to_string();
+    let exit_code = value
+        .get("exitCode")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| "cross-workspace remote bash response is missing exitCode".to_string())?
+        as i32;
+    let canceled = value
+        .get("canceled")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "cross-workspace remote bash response is missing canceled".to_string())?;
+    Ok(tools::RemoteBashOutcome::Completed(
+        tools::RemoteBashResult {
+            output,
+            exit_code,
+            canceled,
+        },
+    ))
+}
+
 /// 子代理的后台驱动（对齐 `AgentTool.call` 里那个立即执行的后台 async IIFE）。
 ///
 /// 一对 `queryBegin` / `queryEnd` 覆盖**整个**子代理生命周期（含 Reminder 重试），
@@ -242,6 +283,228 @@ impl Core {
                         })
                         .unwrap_or_default(),
                 })
+            },
+        )
+    }
+
+    /// 跨工作区命令执行钩子（specs/068 FR-002 / FR-004，specs/069 FR-001 / FR-002 / FR-003）：
+    /// 发 `CoreRequest.crossWorkspaceRemoteBashRequested` 给宿主并在前台等待；等待期间轮询
+    /// 会话取消标记、手工转后台标记、前台死线与通知驱动的自动转后台信号。
+    ///
+    /// 任一转后台信号先到时，把仍在等待的 receiver 交给后台线程继续等目标应答，任务登记
+    /// 进 `bash_task` 统一后台任务表；后台线程收到应答后写输出文件、发完成 / 失败通知。
+    pub fn remote_bash_hook(self: &Arc<Self>) -> tools::RemoteBashHook {
+        let core = Arc::clone(self);
+        Arc::new(
+            move |request: tools::RemoteBashRequest,
+                  control: tools::RemoteBashControl|
+                  -> Result<tools::RemoteBashOutcome, String> {
+                let interrupted = || {
+                    tools::RemoteBashOutcome::Completed(tools::RemoteBashResult {
+                        output: "(无输出)\nCommand was interrupted".to_string(),
+                        exit_code: 130,
+                        canceled: true,
+                    })
+                };
+                let flag_set = |flag: &Option<Arc<std::sync::atomic::AtomicBool>>| {
+                    flag.as_ref()
+                        .map(|flag| flag.load(Ordering::Relaxed))
+                        .unwrap_or(false)
+                };
+                if flag_set(&control.cancel) {
+                    return Ok(interrupted());
+                }
+                let payload = json!({
+                    "type": "crossWorkspaceRemoteBashRequested",
+                    "sessionId": request.session_id.clone(),
+                    "executionId": request.execution_id.clone(),
+                    "targetWorkspaceId": request.target_workspace_id.clone(),
+                    "command": request.command.clone(),
+                    "cwd": request.cwd.clone(),
+                    "detach": request.detach,
+                });
+                let Some((request_id, receiver)) = core.start_request(payload) else {
+                    return Err(
+                        "cross-workspace remote bash request failed: host did not respond"
+                            .to_string(),
+                    );
+                };
+
+                // 与 Bash 前台一致的通知驱动判据：任一同会话后台任务完成 / 子代理 Reply 投递。
+                let bg_completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let session_completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let bg_subscription = crate::bash_task::on_task_completed({
+                    let any = Arc::clone(&bg_completed);
+                    let mine = Arc::clone(&session_completed);
+                    let session_id = request.session_id.clone();
+                    Arc::new(move |finished: &crate::bash_task::FinishedTask| {
+                        any.store(true, Ordering::Relaxed);
+                        if finished.session_id == session_id {
+                            mine.store(true, Ordering::Relaxed);
+                        }
+                    })
+                });
+                let reply_subscription = crate::subagent::on_reply_delivered({
+                    let mine = Arc::clone(&session_completed);
+                    let session_id = request.session_id.clone();
+                    Arc::new(move |target: &str, _from: &str, _message: &str| {
+                        if target == session_id {
+                            mine.store(true, Ordering::Relaxed);
+                        }
+                    })
+                });
+                let _listeners = RemoteBashListenerGuard {
+                    bg_subscription,
+                    reply_subscription,
+                };
+
+                let started = std::time::Instant::now();
+                let deadline = if request.timeout_ms == 0 {
+                    None
+                } else {
+                    started.checked_add(std::time::Duration::from_millis(request.timeout_ms))
+                };
+                let is_sleep = crate::tools::contains_sleep_command(&request.command);
+
+                loop {
+                    match receiver.recv_timeout(std::time::Duration::from_millis(
+                        crate::llm::CANCEL_POLL_SLICE_MS,
+                    )) {
+                        Ok(value) => return parse_remote_bash_response(&value),
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                            return Err(
+                                "cross-workspace remote bash request failed: host did not respond"
+                                    .to_string(),
+                            );
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+
+                    if flag_set(&control.cancel) {
+                        core.cancel_pending_request(request_id);
+                        core.emit(json!({
+                            "type": "crossWorkspaceRemoteBashCancelRequested",
+                            "sessionId": request.session_id,
+                            "targetWorkspaceId": request.target_workspace_id,
+                            "executionId": request.execution_id,
+                        }));
+                        return Ok(interrupted());
+                    }
+
+                    let manual_requested = flag_set(&control.manual_background);
+                    let deadline_passed = deadline
+                        .map(|deadline| std::time::Instant::now() >= deadline)
+                        .unwrap_or(false);
+                    let notify_triggered = crate::tools::should_auto_background(
+                        is_sleep,
+                        &session_completed,
+                        &bg_completed,
+                        started,
+                    );
+                    if !(manual_requested || deadline_passed || notify_triggered) {
+                        continue;
+                    }
+
+                    let task_id = crate::bash_task::generate_auto_task_id();
+                    let target = request.target_workspace_id.clone();
+                    let execution_id = request.execution_id.clone();
+                    let session_id = request.session_id.clone();
+                    let weak_core = Arc::downgrade(&core);
+                    let on_kill = {
+                        let session_id = session_id.clone();
+                        let target = target.clone();
+                        let execution_id = execution_id.clone();
+                        Arc::new(move || {
+                            let Some(core) = weak_core.upgrade() else {
+                                return;
+                            };
+                            core.emit(json!({
+                                "type": "crossWorkspaceRemoteBashCancelRequested",
+                                "sessionId": session_id,
+                                "targetWorkspaceId": target,
+                                "executionId": execution_id,
+                            }));
+                        })
+                    };
+                    let output_path = match crate::bash_task::register_remote_task(
+                        &task_id,
+                        &request.description,
+                        &request.command,
+                        &request.session_id,
+                        &target,
+                        on_kill,
+                        Some(core.background_hooks()),
+                    ) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            // 转换失败：取消目标进程树，返回错误，不残留后台事实。
+                            core.cancel_pending_request(request_id);
+                            core.emit(json!({
+                                "type": "crossWorkspaceRemoteBashCancelRequested",
+                                "sessionId": request.session_id,
+                                "targetWorkspaceId": request.target_workspace_id,
+                                "executionId": request.execution_id,
+                            }));
+                            return Err(format!(
+                                "RemoteBash background conversion failed: {error}"
+                            ));
+                        }
+                    };
+                    let hooks = core.background_hooks();
+                    let worker_task_id = task_id.clone();
+                    std::thread::spawn(move || match receiver.recv() {
+                        Ok(value) => {
+                            if let Some(error) = value.get("error").and_then(Value::as_str) {
+                                crate::bash_task::finish_remote_task(
+                                    &worker_task_id,
+                                    -1,
+                                    "",
+                                    Some(error),
+                                    Some(&hooks),
+                                );
+                            } else {
+                                let output = value
+                                    .get("output")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string();
+                                let raw_exit_code =
+                                    value.get("exitCode").and_then(Value::as_i64).unwrap_or(-1)
+                                        as i32;
+                                let canceled = value
+                                    .get("canceled")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let exit_code = if canceled { 130 } else { raw_exit_code };
+                                crate::bash_task::finish_remote_task(
+                                    &worker_task_id,
+                                    exit_code,
+                                    &output,
+                                    None,
+                                    Some(&hooks),
+                                );
+                            }
+                        }
+                        Err(_) => {
+                            crate::bash_task::finish_remote_task(
+                                &worker_task_id,
+                                -1,
+                                "",
+                                Some("target workspace connection lost"),
+                                Some(&hooks),
+                            );
+                        }
+                    });
+                    return Ok(tools::RemoteBashOutcome::Backgrounded(
+                        tools::RemoteBashBackground {
+                            task_id,
+                            elapsed_ms: started.elapsed().as_millis() as u64,
+                            output_path: output_path.to_string_lossy().to_string(),
+                            target_workspace_id: target,
+                            manual: manual_requested,
+                        },
+                    ));
+                }
             },
         )
     }

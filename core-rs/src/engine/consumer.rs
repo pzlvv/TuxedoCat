@@ -436,6 +436,8 @@ pub(crate) fn execute_tool(
         subagent: Some(core.subagent_hooks()),
         // 跨工作区传输钩子（Transfer，specs/028）
         transfer: Some(core.transfer_hook()),
+        // 跨工作区命令执行钩子（RemoteBash，specs/068）
+        remote_bash: Some(core.remote_bash_hook()),
         work_view,
     };
     // MCP 工具（`mcp__<server>__<tool>`）不在内置工具表里：必须先分流，

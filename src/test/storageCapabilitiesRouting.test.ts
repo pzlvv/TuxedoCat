@@ -83,6 +83,7 @@ async function run(): Promise<void> {
     spinDesignRequested: async () => ({ status: 'ok', data: null, skills: [] }),
     spinDesignSaveRequested: async () => ({ status: 'ok' }),
     watchWorkspaceFileRequested: async () => ({ ok: true }),
+    remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async () => null,
   };
   bus.onUiRequests(handlers);

@@ -216,6 +216,18 @@ impl Core {
         bus.request(request)
     }
 
+    /// 发一次 CoreRequest 并立刻把 `(id, receiver)` 交回调用方（specs/069）：RemoteBash
+    /// 前台等待需要在转后台时把仍在等待的 receiver 交给后台线程，不能在这里等待。
+    pub(super) fn start_request(&self, request: Value) -> Option<(u64, Receiver<Value>)> {
+        self.send_request(request)
+    }
+
+    /// 主动放弃一次待应答请求（转后台失败 / 前台取消时用），避免 pending 表悬挂。
+    pub(super) fn cancel_pending_request(&self, id: u64) {
+        let mut bus = self.bus.lock().unwrap();
+        bus.cancel_request(id);
+    }
+
     /// 等一次应答；超时从 pending 表移除，避免反复超时导致无界增长
     fn await_response(&self, id: u64, receiver: Receiver<Value>) -> Option<Value> {
         let response = bus::wait_response(receiver, Duration::from_secs(3_600));

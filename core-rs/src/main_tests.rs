@@ -43,6 +43,8 @@ fn host_environment_event_populates_config() {
     let env = config::host_environment().expect("host env");
     assert_eq!(env.extension_path, "D:/ext");
     assert!(env.log_to_console);
+    // specs/068 FR-006：旧宿主缺 `crossWorkspaceRemoteBash` 字段按 false 处理
+    assert!(!env.cross_workspace_remote_bash);
     assert!(config::conversations_root().unwrap().is_dir());
 }
 
@@ -2041,6 +2043,7 @@ fn slow_ui_requests_run_off_the_frame_loop() {
         "workViewChangesRequested",
         "workViewFileDiffRequested",
         "workViewFileIoRequested",
+        "remoteBashRequested",
     ] {
         assert!(
             is_slow_ui_request(&json!({ "type": request_type })),
@@ -2051,6 +2054,83 @@ fn slow_ui_requests_run_off_the_frame_loop() {
     assert!(!is_slow_ui_request(
         &json!({ "type": "conversationListRequested" })
     ));
+}
+
+/// RemoteBash 目标执行请求与取消事件（specs/068 FR-003 / FR-004）：
+/// 缺 executionId 是协议错误；合法请求在目标工作区真实执行并返回结构化结果；
+/// `remoteBashCancelRequested` 置位对应 executionId 的取消标记。
+#[test]
+fn remote_bash_ui_request_and_cancel_event() {
+    let sandbox = Sandbox::new("main-remote-bash");
+    let core = test_core();
+    assert!(
+        dispatch_ui_request(&core, &json!({ "type": "remoteBashRequested" })).is_err(),
+        "缺 executionId 应报协议错误"
+    );
+    let workspace = sandbox.workspace.to_string_lossy().to_string();
+    let response = dispatch_ui_request(
+        &core,
+        &json!({
+            "type": "remoteBashRequested",
+            "executionId": "exec-main-1",
+            "workspacePath": workspace,
+            "command": "echo dispatch-ok",
+            "cwd": null,
+            "detach": false,
+        }),
+    )
+    .expect("执行应答");
+    assert_eq!(response["exitCode"], json!(0));
+    assert_eq!(response["canceled"], json!(false));
+    assert!(response.get("timedOut").is_none());
+    assert!(
+        response["output"]
+            .as_str()
+            .unwrap_or("")
+            .contains("dispatch-ok"),
+        "输出应含命令结果：{response}"
+    );
+    assert!(
+        !core
+            .remote_bash_cancels
+            .lock()
+            .unwrap()
+            .contains_key("exec-main-1"),
+        "执行结束后应注销取消登记"
+    );
+
+    // 取消事件：按 executionId 置位在途执行轮询的标记；未知 id 幂等 no-op；
+    // 同一 Core 内多个在途执行的取消标记互不串扰
+    let harness = EngineHarness::allow_all();
+    let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let other_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    harness
+        .core
+        .remote_bash_cancels
+        .lock()
+        .unwrap()
+        .insert("exec-cancel".to_string(), Arc::clone(&flag));
+    harness
+        .core
+        .remote_bash_cancels
+        .lock()
+        .unwrap()
+        .insert("exec-other".to_string(), Arc::clone(&other_flag));
+    dispatch(
+        &harness,
+        json!({ "type": "remoteBashCancelRequested", "executionId": "exec-cancel" }),
+    );
+    assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
+    assert!(!other_flag.load(std::sync::atomic::Ordering::Relaxed));
+    // 重复 / 未知取消幂等
+    dispatch(
+        &harness,
+        json!({ "type": "remoteBashCancelRequested", "executionId": "exec-cancel" }),
+    );
+    dispatch(
+        &harness,
+        json!({ "type": "remoteBashCancelRequested", "executionId": "unknown" }),
+    );
 }
 
 /// 事件词汇对照：`dispatch_ui_event` 的 match 必须给 `eventTypesParity.json` 里的

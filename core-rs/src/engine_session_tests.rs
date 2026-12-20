@@ -112,6 +112,7 @@ fn host_environment_updates_are_recorded() {
         config_dir_name: sandbox.config_dir_name.clone(),
         cross_workspace_agent: true,
         cross_workspace_transfer: true,
+        cross_workspace_remote_bash: true,
     });
     assert_eq!(config::host_environment().unwrap().extension_path, "D:/ext");
     // 会创建 conversations 目录并记一条日志

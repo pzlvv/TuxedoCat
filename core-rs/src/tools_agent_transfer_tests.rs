@@ -119,6 +119,7 @@ fn agent_target_selects_remote_spawn_hook() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
@@ -182,6 +183,7 @@ fn agent_over_limit_queues_and_returns_immediately() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
@@ -249,6 +251,7 @@ fn agent_cancelled_before_dispatch_does_not_queue() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
@@ -287,6 +290,7 @@ fn agent_empty_target_is_rejected() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     let outcome = execute(
@@ -319,6 +323,7 @@ fn agent_target_rejected_when_host_does_not_support_it() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
     // 单测进程没有宿主环境快照 → cross_workspace_agent() 为 false
@@ -335,8 +340,8 @@ fn agent_target_rejected_when_host_does_not_support_it() {
 
 // ==================== Transfer（specs/028）====================
 
-/// `Transfer` 的位置与入参形态：位于 `Reply` 与 `AskUserQuestion` 之间
-/// （Skill 恒最后），必填 `sourcePath` / `targetPath`；两端 target 都不在 `required`
+/// `Transfer` 的位置与入参形态：位于 `Reply` 之后、`RemoteBash` 之前（`Skill` 恒最后），
+/// 必填 `sourcePath` / `targetPath`；两端 target 都不在 `required`
 /// 里——「有且只有一个为空」是语义规则，见 `transfer_input_validation_matrix`（FR-001）。
 #[test]
 fn transfer_definition_position_and_schema() {
@@ -347,12 +352,9 @@ fn transfer_definition_position_and_schema() {
         .collect();
     let reply = names.iter().position(|name| *name == "Reply").unwrap();
     let transfer = names.iter().position(|name| *name == "Transfer").unwrap();
-    let ask = names
-        .iter()
-        .position(|name| *name == "AskUserQuestion")
-        .unwrap();
+    let remote = names.iter().position(|name| *name == "RemoteBash").unwrap();
     assert_eq!(transfer, reply + 1, "Transfer 应紧跟 Reply");
-    assert_eq!(ask, transfer + 1, "AskUserQuestion 应紧跟 Transfer");
+    assert_eq!(remote, transfer + 1, "RemoteBash 应紧跟 Transfer");
 
     let definition = definitions()
         .into_iter()
@@ -537,7 +539,7 @@ fn transfer_empty_target_forms_map_to_the_default_end() {
     }
 }
 
-/// 能力位只作用于执行（FR-005）；钩子缺省时报运行时缺失。
+/// 能力位为假时直接报宿主不支持（specs/028 FR-005 / specs/068 FR-006）；钩子缺省时报运行时缺失。
 #[test]
 fn transfer_capability_gate_and_missing_hook() {
     let _serial = crate::test_support::serial();
@@ -809,6 +811,7 @@ fn agent_dispatch_appends_transfer_reminder() {
         background: None,
         subagent: Some(hooks),
         transfer: None,
+        remote_bash: None,
         work_view: crate::tools::WorkViewState::Workspace,
     };
 
