@@ -241,7 +241,11 @@ test('US-82 RemoteBash：本地会话把命令发给远端 SSH 工作区执行�
   test.setTimeout(120_000);
   const localWs = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-remote-bash-local-'));
   try {
-    mockLlm = await startMockLlm({ workspaceDir: localWs, listenHost: '0.0.0.0', reverseTunnel: SSH });
+    // 会话与 LLM 往返都在本地 Core：mock 只要本机可达。不能用 reverseTunnel——它把
+    // settings 里的 baseURL 换成远端 SSH 机器的回环转发端口，本地 Core 连不上，首发请求
+    // 直接报 LLM API Error（实测 `error sending request for url (http://127.0.0.1:<隧道端口>/...)`）。
+    // 目标 SSH 工作区在这一轮只执行命令（RemoteBash 请求），不调 LLM。
+    mockLlm = await startMockLlm({ workspaceDir: localWs });
     app = await launchApp({
       repoRoot: process.cwd().replace(/[\\/]e2e$/, ''),
       mockLlm,
@@ -253,6 +257,26 @@ test('US-82 RemoteBash：本地会话把命令发给远端 SSH 工作区执行�
     });
     const chatPage = await app.chatPage({ workspaceIncludes: path.basename(localWs) }, 180_000);
     await chatPage.waitForSelector('textarea.input-textarea', { timeout: 30_000 });
+
+    // 目标 SSH 工作区必须先从「建链中」落定为可用再发送：本机会话的聊天视图在本地 Core
+    // 就绪后立刻可输入，不会等副标签页的 SSH 建链；提前发送会让 RemoteBash 撞上
+    // 「target workspace is not ready」——那是 specs/068 AC-5 的应有报错，不是本用例的
+    // 执行路径（实测 CI 上撞过一次：用户消息 50.059 到达，连接 50.471 才 ready）。
+    // 判据取主进程日志的连接就绪行：标签页的 .ws-tab-loading 只在 connecting 时存在，
+    // 消失同时覆盖「可用 / 不可用」，且首帧状态推送可能与标签页渲染竞态。
+    const appLogText = (): string => {
+      try {
+        return fs.readFileSync(path.join(app!.homeDir, CONFIG_DIR_NAME, 'logs', LOG_FILE_NAME), 'utf8');
+      } catch {
+        return '';
+      }
+    };
+    await expect
+      .poll(
+        () => /connection ready: ssh:\/\/[^\n]*tuxedo-e2e-ssh/.test(appLogText()),
+        { timeout: 90_000, intervals: [500, 1_000] },
+      )
+      .toBe(true);
 
     mockLlm.setHandler((req) => {
       if (req.body.messages[req.body.messages.length - 1]?.role === 'tool') {
