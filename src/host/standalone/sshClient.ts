@@ -679,6 +679,8 @@ export class SshClient {
       });
     return {
       isAbsolutePath: (p) => p.startsWith('/'),
+      // 与上面的 `isAbsolutePath` 同一口径：SFTP 端的绝对路径是 `/` 开头的 POSIX 形态
+      pathStyle: 'posix',
       stat: (p) =>
         new Promise((resolve, reject) => {
           sftp.lstat(p, (error, stats) => {

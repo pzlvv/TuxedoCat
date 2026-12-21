@@ -30,6 +30,22 @@ interface TransferStat {
 }
 
 /**
+ * 该端的平台路径口径（specs/028 FR-001）：绝对路径的写法与错误提示都由它决定。
+ * 事实来源是端点所在的机器，不是发起会话的机器——跨平台传输（Windows 本地 ↔
+ * Linux SSH）两端可以不同。
+ */
+export type TransferPathStyle = 'win32' | 'posix';
+
+/** 各口径下「绝对路径长什么样」的提示（错误文案的单一落点） */
+const PATH_STYLE_HINT: Record<TransferPathStyle, string> = {
+  win32: 'a Windows workspace needs a drive-letter path like "D:/dir/file" or a UNC path like "\\\\server\\share"',
+  posix: 'a POSIX workspace needs a rooted path like "/dir/file"',
+};
+
+/** 宿主所在机器的路径口径（本地磁盘端与视图端共用；视图端拿到的也是发起工作区的真实路径） */
+export const LOCAL_PATH_STYLE: TransferPathStyle = process.platform === 'win32' ? 'win32' : 'posix';
+
+/**
  * 传输端点：本地 fs 与远程 SFTP 的最小面。
  * `rename` 提供覆盖语义（失败时先 unlink 目标再试一次——SFTP 的
  * SSH_FXP_RENAME 在部分服务端对已存在目标报错，Node 的 rename 在
@@ -37,6 +53,8 @@ interface TransferStat {
  */
 export interface TransferEndpoint {
   isAbsolutePath(p: string): boolean;
+  /** 该端的平台路径口径（`transferPathIssue` 据此判写法与无盘符路径） */
+  pathStyle: TransferPathStyle;
   stat(p: string): Promise<TransferStat | null>;
   readdir(p: string): Promise<TransferDirEntry[]>;
   mkdirp(p: string): Promise<void>;
@@ -46,6 +64,39 @@ export interface TransferEndpoint {
   writeStream(p: string): Writable;
   join(dir: string, name: string): string;
   dirname(p: string): string;
+}
+
+/**
+ * 路径在该端能否确定落点（specs/028 FR-001，基线见
+ * `docs/features/cross-workspace-transfer.md` 第 2.2 节）。
+ *
+ * 返回 `null` = 可用；否则返回可直接拼在 `{端} path ` 之后的原因。两条判定都针对
+ * 「写出来看不出会落在哪」：
+ * 1. 不是该端口径下的绝对路径 → 报出**该端**的写法（跨平台传输两端可以不同口径，
+ *    只说 must be absolute 调用方无从改起）；
+ * 2. Windows 端「绝对但无盘符」（`/tmp/a`、`\tmp\a`）→ Node 按宿主进程的当前盘解析，
+ *    写方以为落在临时目录，实际落到某个盘根，换一台机器落点就变。静默错位比报错更糟，
+ *    故直接拒绝，并在文案里给出本次调用真实的落点。
+ */
+export function transferPathIssue(
+  endpoint: Pick<TransferEndpoint, 'pathStyle' | 'isAbsolutePath'>,
+  p: string,
+): string | null {
+  if (!endpoint.isAbsolutePath(p)) {
+    return `must be absolute on its workspace (${PATH_STYLE_HINT[endpoint.pathStyle]}): ${p}`;
+  }
+  if (endpoint.pathStyle === 'win32' && isDriveLessWindowsAbsolute(p)) {
+    // 落点按该端口径自己解析：这条分支只在 Windows 端命中（`LOCAL_PATH_STYLE` 决定），
+    // 生产里与 `path.resolve` 同值，但显式写 win32 让判定与文案不依赖运行宿主的平台
+    return `is absolute without a drive letter, so this Windows end resolves it against the host process's current drive — this call would land at ${path.win32.resolve(p)}; write the drive explicitly: ${p}`;
+  }
+  return null;
+}
+
+/** Windows 上「绝对路径但没有盘符 / 没有 UNC 主机」：单分隔符开头（`/tmp`、`\tmp`） */
+function isDriveLessWindowsAbsolute(p: string): boolean {
+  const withBackslashes = p.replace(/\//g, '\\');
+  return withBackslashes.startsWith('\\') && !withBackslashes.startsWith('\\\\');
 }
 
 /** 传输统计（结果文本与 `crossWorkspaceTransferRequested` 结果载荷同形） */
@@ -77,6 +128,7 @@ export class TransferTypeConflictError extends Error {
 export function fsEndpoint(): TransferEndpoint {
   return {
     isAbsolutePath: (p) => path.isAbsolute(p),
+    pathStyle: LOCAL_PATH_STYLE,
     async stat(p) {
       const stats = await fsp.lstat(p).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
@@ -144,9 +196,11 @@ const WORK_VIEW_IO_CHUNK = 1024 * 1024;
 export function viewEndpoint(options: {
   /** 该端在发起会话工作区里的绝对根路径（真实路径，不是视图内部路径） */
   root: string;
+  /** 发起工作区所在机器的路径口径：视图端收到的也是**真实**绝对路径，写法随那台机器 */
+  pathStyle: TransferPathStyle;
   request: (payload: WorkViewFileIoPayload) => Promise<WorkViewFileIoResult>;
 }): TransferEndpoint {
-  const { root, request } = options;
+  const { root, pathStyle, request } = options;
   const posix = (p: string): string => p.replace(/\\/g, '/');
   const trimmedRoot = posix(root).replace(/\/+$/, '');
 
@@ -177,8 +231,12 @@ export function viewEndpoint(options: {
   };
 
   return {
-    // 视图端不自己判绝对路径：端点的语义是「一定在工作区内」，越界由 `relative` 拒
-    isAbsolutePath: (p) => p.startsWith('/'),
+    // 视图端不自己判「哪一端是发起工作区」：端点的语义是「一定在工作区内」，越界由 `relative` 拒。
+    // 绝对路径的写法按发起工作区那台机器判——视图端收到的同样是真实绝对路径，若一律按
+    // `/` 开头，Windows 上的 `D:/repo/a.txt` 会被宿主判成相对路径，而 Core 侧已按 win32
+    // 规则算出了相对路径，两侧口径必须一致。
+    isAbsolutePath: (p) => (pathStyle === 'win32' ? path.win32.isAbsolute(p) : p.startsWith('/')),
+    pathStyle,
     async stat(p) {
       const result = await request({ op: 'stat', path: relative(p) });
       if (!result.ok) throw new Error(result.error);

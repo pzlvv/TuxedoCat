@@ -76,10 +76,21 @@ async function run(): Promise<void> {
   );
 
   // ── 守卫：身份未命中 / 歧义（AC-10）──
+  // 文案必须点名「哪一端」：两端各自给身份，只说 target 时分不清该改 sourceTarget 还是
+  // destTarget；身份逐字匹配，故同时给出写法口径（提示语住在 crossWorkspaceRouting，
+  // 用例只按前缀与关键词断言，不抄第二份文案）。
   const missing = resolveTransferEnds(refs, origin, null, missingId, machine);
   check(
-    '目标未打开 → not open 错误',
-    missing.kind === 'error' && missing.error === `target workspace is not open: ${missingId}`,
+    '目标端未打开 → destination 端的 not open 错误',
+    missing.kind === 'error' &&
+      missing.error.startsWith(`destination workspace is not open: ${missingId};`) &&
+      missing.error.includes('matched verbatim'),
+  );
+  const missingSource = resolveTransferEnds(refs, origin, missingId, null, machine);
+  check(
+    '源端未打开 → source 端的 not open 错误（不再笼统报 target）',
+    missingSource.kind === 'error' &&
+      missingSource.error.startsWith(`source workspace is not open: ${missingId};`),
   );
   const ambiguousRefs = [
     remote,
@@ -87,8 +98,9 @@ async function run(): Promise<void> {
   ];
   const ambiguous = resolveTransferEnds(ambiguousRefs, origin, remoteId, null, machine);
   check(
-    '同一身份多项 → ambiguous 错误',
-    ambiguous.kind === 'error' && ambiguous.error === `target workspace identity is ambiguous: ${remoteId}`,
+    '同一身份多项 → source 端的 ambiguous 错误',
+    ambiguous.kind === 'error' &&
+      ambiguous.error.startsWith(`source workspace identity is ambiguous: ${remoteId};`),
   );
 
   // ── 守卫：显式目标 = 来源身份 + 缺省另一端 → 同工作区错误 ──

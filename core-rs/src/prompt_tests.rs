@@ -538,8 +538,9 @@ fn remote_bash_details_follow_tool_presence() {
     assert!(without_both_usage.contains("### Agent"));
 }
 
-/// `### Transfer` 简述形态位于 `Reply` 与 `AskUserQuestion` 之间、不展开参数表；
-/// `### Agent` 段定义 cross-workspace ToolAgent 术语（唯一的既有段落改动）。
+/// `### Transfer` 简述形态位于 `Reply` 与 `AskUserQuestion` 之间、不展开参数表，
+/// 且**不含时机限制**（工具随能力位进入清单即可用，不要求先派发跨工作区子代理）；
+/// `### Agent` 段定义 cross-workspace ToolAgent 术语（术语本身保留）。
 #[test]
 fn transfer_brief_details_position_and_agent_term() {
     let usage = tool_usage_section(&tools::definitions(), None);
@@ -554,8 +555,16 @@ fn transfer_brief_details_position_and_agent_term() {
     );
     let section = &usage[transfer..ask];
     assert!(
-        section.contains("only after a cross-workspace ToolAgent"),
-        "简述应含时机限制：{section}"
+        section.contains("between the current workspace and another open workspace"),
+        "简述应给出能力定位与对端范围：{section}"
+    );
+    assert!(
+        section.contains("For anything inside a single workspace, use Bash (cp / mv)"),
+        "简述应给出同工作区的替代路径：{section}"
+    );
+    assert!(
+        !section.contains("ToolAgent"),
+        "简述不得再声明「仅在跨工作子代理之后」这类时机前置条件：{section}"
     );
     assert!(
         !section.contains("sourcePath"),
@@ -563,7 +572,7 @@ fn transfer_brief_details_position_and_agent_term() {
     );
     assert!(
         usage.contains("**cross-workspace ToolAgent**"),
-        "Agent 段应定义术语（供简述引用）"
+        "Agent 段应定义术语（供 reminder 引用）"
     );
 }
 
@@ -623,7 +632,7 @@ fn local_sub_agent_prompt_keeps_brief_form() {
         sub_agent_communication_section("s-1"),
         tool_usage_section(&tools::definitions(), None)
     );
-    assert!(prompt.contains("only after a cross-workspace ToolAgent"));
+    assert!(prompt.contains("### Transfer\n## Transfer Tool\n\nMoves files or directories (recursively) between the current workspace"));
     assert!(!prompt.contains("creator workspace"));
 }
 

@@ -1,6 +1,6 @@
 ---
 owner: pzlvz
-last_reviewed: 2026-11-25
+last_reviewed: 2026-12-21
 ---
 
 # 规格：跨工作区文件传输（`Transfer` 工具）
@@ -25,11 +25,12 @@ SSH 接入（SFTP 同源的凭证与链路）见
 
 - 场景 1：本地 ↔ 本地递归传输
   - **AC-1**（FR-001）：GIVEN 一次调用 WHEN `sourceTarget` / `destTarget` 有且只有一个为空（不传、`null`、空串都算空）THEN 空端按发起会话工作区解析、请求照常发给宿主；两端都不为空或都为空 THEN 入参错误且宿主收不到请求。
-- - **AC-1**（FR-003）：GIVEN 两个本地工作区打开 WHEN `Transfer` 源目录到另一工作区的目标路径 THEN 目标端出现整棵子树（含点文件），目标父目录自动创建，无暂存残留。
+  - **AC-1**（FR-003）：GIVEN 两个本地工作区打开 WHEN `Transfer` 源目录到另一工作区的目标路径 THEN 目标端出现整棵子树（含点文件），目标父目录自动创建，无暂存残留。
   - **AC-2**（FR-003）：GIVEN 目标端已有同名文件与多余文件 WHEN 传输 THEN 同名文件被覆盖、多余文件保留。
+  - **AC-20**（FR-001）：GIVEN 目标端是 Windows 工作区 WHEN 目标路径写成无盘符的绝对路径（`/tmp/a.txt`）THEN 工具错误点名「无盘符」并给出本次调用的真实落点，两端零写入；GIVEN 目标端是 POSIX 工作区 THEN 同一样写法按根路径照常接受。
 - 场景 2：两端解析守卫
   - **AC-3**（FR-002）：GIVEN 解析后两端同工作区（含显式身份指向发起会话工作区）WHEN 调用 THEN 工具错误提示同工作区用 Bash（cp / mv），两端零写入。
-  - **AC-4**（FR-002）：GIVEN 任一 target 未命中打开集合或匹配多项 WHEN 调用 THEN 工具错误与 `Agent.target` 同族点名身份。
+  - **AC-4**（FR-002）：GIVEN 任一 target 未命中打开集合或匹配多项 WHEN 调用 THEN 工具错误点名身份、并说明是 `source` 还是 `destination` 端，两端零写入。
 - 场景 3：能力边界
   - **AC-5**（FR-004）：GIVEN manual 模式 WHEN 调 `Transfer` THEN 弹出含源 → 目标路径的确认框；Explorer 角色的工具清单不含 `Agent` 也不含 `Transfer`。
 - **AC-7**（FR-005）：GIVEN 非 Electron 宿主 WHEN 组装会话工具清单与提示词 THEN 不出现 `Transfer` 定义与说明段；直接构造调用 THEN 返回「当前宿主不支持」且两端零写入。
@@ -61,6 +62,14 @@ SSH 接入（SFTP 同源的凭证与链路）见
   `validate_input`（跳过执行）、`run_transfer`（执行前复查）与权限层（deny 不弹确认框）
   共用同一份文案；target 的非字符串形态由 `core-rs/src/tool_input.rs` 的 `StrOrNull`
   按形状错误拒绝。
+- 「绝对路径」按**该端所在机器**的口径判：端点自报 `pathStyle`（本地磁盘端取宿主平台、
+  SSH 端恒 POSIX、叠加视图端取发起工作区所在机器），判定与文案同住
+  `src/host/workspaceTransfer.ts` 的 `transferPathIssue`——报错点明该端应有的写法
+  （跨平台传输两端可以不同口径，只说「must be absolute」调用方无从改起）。
+- Windows 端「绝对但无盘符」（`/tmp/a`、`\tmp\a`）的落点取决于宿主进程的当前盘，
+  同一写法换一台机器就落到别的盘根，因此按错误拒绝并在文案里给出本次调用的真实落点，
+  不静默写到某个盘根；落点按**该端**的口径解析给出（`path.win32.resolve`），不按运行
+  宿主的平台；UNC 路径自带主机，不受此限。
 - 权限判定为 ask（确认文案含源 → 目标路径），agentMode 加工如常；入参非法直接
   deny。`is_concurrency_safe` 恒为假（写类工具，不与相邻工具并行）。
 
@@ -68,8 +77,14 @@ SSH 接入（SFTP 同源的凭证与链路）见
 
 - 执行经 `CoreRequest.crossWorkspaceTransferRequested` 由宿主完成（宿主是唯一握有
   两端事实的角色）：解析与守卫在 `resolveTransferEnds`（空端 = 来源、未命中 /
-  歧义 / 同工作区 / 双非来源逐项报错，文案与 `Agent.target` 同族）、执行在
-  `src/host/workspaceTransfer.ts`。守卫违反即工具错误，两端零写入。
+  歧义 / 同工作区 / 双非来源逐项报错）、执行在 `src/host/workspaceTransfer.ts`。
+  守卫违反即工具错误，两端零写入。
+- 身份未命中 / 歧义的文案**点名是哪一端**（`source` / `destination`）并给出工作区代理
+  身份的匹配口径（与打开集合的身份逐字比较）：两端各自给身份，只说「target」无法判断
+  该改 `sourceTarget` 还是 `destTarget`；大小写与分隔符写错时未命中与真未打开同形，
+  需要把匹配规则一并写出。身份匹配规则本身住在
+  [docs/features/cross-workspace-agent.md 第 2 节](cross-workspace-agent.md#fr-001工作区代理身份)，
+  本处只写报错口径，不重述规则。
 - 宿主按载荷自查，不复用 Core 的入参规则——请求来自独立进程，「至少一端是发起工作区」
   这条不变量在两侧各自成立（Core 靠 FR-001 的入参规则，宿主靠 `resolveTransferEnds`）。
 
@@ -114,7 +129,8 @@ SSH 接入（SFTP 同源的凭证与链路）见
 ### FR-006：提示词双形态与 reminder
 
 - `### Transfer` 段随会话类型在创建时一次确定——普通会话与本地子代理为简述
-  （一句能力定位 + 「仅在 cross-workspace ToolAgent 之后」），跨工作区子代理为
+  （一句能力定位 + 同工作区改用 Bash 的替代路径，**不写「须先派发跨工作区子代理」这类
+  时机前置条件**：工具是否可用只由宿主能力位决定，FR-005），跨工作区子代理为
   详细形态（完整用法 + 点名发起方身份，由 `SessionState.transfer_counterpart`
   驱动）；详细用法正文是单一公共变量（`transfer_usage_lines`），与发起方带
   `target` 派发成功后注入的 reminder 正文逐字同源。措辞不出现 `Agent.target`
@@ -156,13 +172,18 @@ SSH 接入（SFTP 同源的凭证与链路）见
 
 ### 2.2 守卫矩阵（违反即工具错误，两端零写入）
 
-- `sourcePath` / `targetPath` 缺失、空串、相对路径：入参错误 / 宿主报错。
+- `sourcePath` / `targetPath` 缺失、空串、相对路径：入参错误 / 宿主报错。宿主按**该端**
+  机器的口径报出应有的写法（`transferPathIssue`），Windows 端的无盘符绝对路径（`/tmp/a`）
+  一并拒绝并给出本次的真实落点——它的落点取决于宿主进程当前盘，静默接受等于静默错位。
 - `sourceTarget` / `destTarget` 不满足「有且只有一个为空」（两端都给身份，或都不给 /
-  都给 `null` / 空串）：入参错误，宿主收不到请求。
+  都给 `null` / 空串）：入参错误，宿主收不到请求。都不给时的文案写明「必须有一端点名
+  另一个已打开工作区」，不要求调用方反推哪一端该留空。
 - 两端解析后是同一工作区（含显式身份指向发起会话工作区）：提示同工作区复制用 Bash（cp / mv）。
 - 载荷两端都不是发起会话所属工作区：至少一端必须是本对话的工作区（宿主侧不变量，
   Core 的入参规则已使它经由工具的请求不会长这样）。
-- 身份未命中 / 歧义 / 远程端连接未就绪：错误文案与 `Agent.target` 同族。
+- 身份未命中 / 歧义：错误点名是 `source` 还是 `destination` 端，并写明身份与打开集合
+  逐字比较（大小写、分隔符、Windows 的盘符形态都影响命中）；远程端连接未就绪仍是
+  `target workspace is not ready` 一族（该守卫只有传输用到，不涉两端歧义）。
 - 源路径不存在：点名路径。类型冲突（目录 ↔ 文件）：报错，已完成项保留。
 - 对话是 Overlay 归属而视图不可用：Core 在发请求前就报错，宿主收不到请求。
 - 视图端的路径落在该对话工作区之外：Core 不给相对路径，宿主按越界错误拒绝。
@@ -215,7 +236,7 @@ SSH 接入（SFTP 同源的凭证与链路）见
 ### Transfer
 ## Transfer Tool
 
-Moves files or directories between open workspaces, only after a cross-workspace ToolAgent (see the Agent tool).
+Moves files or directories (recursively) between the current workspace and another open workspace. For anything inside a single workspace, use Bash (cp / mv) instead.
 ```
 
 - `### Agent` 段新增一条术语定义（唯一的既有段落改动）：
@@ -275,7 +296,7 @@ Moves files or directories between open workspaces, only after a cross-workspace
 
 | 需求 | 实现落点 | 测试落点 | 覆盖 |
 | --- | --- | --- | --- |
-| FR-001 | `core-rs/src/tools/transfer.rs` 的 `definitions` / `normalize_transfer_targets` / `validate_input` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields`（`StrOrNull`） | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_input_validation_matrix`、`transfer_empty_target_forms_map_to_the_default_end`）；对照表 `core-rs/fixtures/toolSchema.json` | 自动 |
+| FR-001 | `core-rs/src/tools/transfer.rs` 的 `definitions` / `normalize_transfer_targets` / `validate_input` / `run_transfer`；`core-rs/src/tool_input.rs` 的 `transfer_fields`（`StrOrNull`）；`src/host/workspaceTransfer.ts` 的 `transferPathIssue` / `LOCAL_PATH_STYLE`（绝对路径按该端口径判） | `core-rs/src/tools_agent_transfer_tests.rs`（`transfer_input_validation_matrix`、`transfer_empty_target_forms_map_to_the_default_end`）；`src/test/workspaceTransfer.test.ts`（路径写法判定）；对照表 `core-rs/fixtures/toolSchema.json` | 自动 |
 | FR-002 | `src/host/crossWorkspaceRouting.ts` 的 `resolveTransferEnds`；`src/host/WebViewUI.ts` 的 `requestCrossWorkspaceTransfer`；`core-rs/src/engine/subagent.rs` 的 `transfer_hook` | `src/test/crossWorkspaceTransfer.test.ts`、`src/test/standaloneTransfer.test.ts` | 自动 |
 | FR-003 | `src/host/workspaceTransfer.ts`（递归 / 覆盖合并 / 暂存改名 / 符号链接 / 中继）；`src/host/standalone/sshClient.ts` 的 `transferEndpoint` | `src/test/workspaceTransfer.test.ts`、`e2e/electron/crossWorkspaceTransfer.spec.ts` | 自动 |
 | FR-004 | `core-rs/src/permission.rs` 的 `base_check` `Transfer` 分支 | `core-rs/src/tools_agent_transfer_tests.rs`（角色绑定不变式） | 自动 |

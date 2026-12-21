@@ -990,7 +990,7 @@ pub fn definitions() -> Vec<Value> {
         // 能力位过滤（仅 Electron 注入）；入参描述不引用模型不可见的记号（FR-006）。
         json!({
             "name": "Transfer",
-            "description": "Transfer files or directories between open workspaces, for cross-workspace agent workflows only.",
+            "description": "Transfer files or directories between the current workspace and another open workspace.",
             "input_schema": {
                 "type": "object",
                 "properties": {

@@ -254,7 +254,7 @@
     },
     {
       "name": "Transfer",
-      "description": "Transfer files or directories between open workspaces, for cross-workspace agent workflows only.",
+      "description": "Transfer files or directories between the current workspace and another open workspace.",
       "required": [
         "sourcePath",
         "targetPath"

@@ -391,7 +391,7 @@ fn transfer_follows_agent_in_role_whitelists() {
 fn transfer_input_validation_matrix() {
     // 规则文案（工具错误与卡片失败态都逐字依赖它）
     const BOTH_GIVEN: &str = "exactly one of sourceTarget / destTarget must be empty: omit the end that is the current conversation's workspace";
-    const BOTH_EMPTY: &str = "one of sourceTarget / destTarget must name a workspace: the empty end is the current conversation's workspace";
+    const BOTH_EMPTY: &str = "both sourceTarget and destTarget are empty: one of them must name the other open workspace (agent ID `hostname:path`); the end left empty is the current conversation's workspace";
 
     let base = json!({
         "sourcePath": "/a/b.txt",

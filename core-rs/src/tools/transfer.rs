@@ -277,7 +277,7 @@ pub(crate) fn normalize_transfer_targets(
                 .to_string(),
         ),
         (None, None) => Err(
-            "one of sourceTarget / destTarget must name a workspace: the empty end is the current conversation's workspace"
+            "both sourceTarget and destTarget are empty: one of them must name the other open workspace (agent ID `hostname:path`); the end left empty is the current conversation's workspace"
                 .to_string(),
         ),
         (source_target, dest_target) => Ok((source_target, dest_target)),
