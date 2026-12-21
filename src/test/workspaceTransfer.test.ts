@@ -1,7 +1,7 @@
 /**
  * 跨工作区传输执行器用例（specs/028 FR-003 / FR-007）：
  * 递归 / 覆盖 / 合并 / 父目录创建 / 符号链接跳过 / 暂存改名无残留 / 类型冲突 /
- * 源不存在 / 会话取消注册表。
+ * 源不存在 / 会话取消注册表 / 路径写法按端口径判定。
  *
  * 运行方式：npm run test:all -- workspaceTransfer
  */
@@ -14,6 +14,7 @@ import {
   fsEndpoint,
   runSessionTransfer,
   runTransfer,
+  transferPathIssue,
   TransferTypeConflictError,
   viewEndpoint,
 } from '../host/workspaceTransfer';
@@ -359,10 +360,12 @@ async function run(): Promise<void> {
 
     const source = viewEndpoint({
       root: '/ws',
+      pathStyle: 'posix',
       request: viewRequest,
     });
     const dest = viewEndpoint({
       root: '/ws',
+      pathStyle: 'posix',
       request: viewRequest,
     });
     files.set('src/a.txt', Buffer.from('hello view'));
@@ -413,6 +416,7 @@ async function run(): Promise<void> {
   {
     const broken = viewEndpoint({
       root: '/ws',
+      pathStyle: 'posix',
       request: async () => ({ ok: false, error: '该对话的 Overlay 视图不可用：代理缺失' }),
     });
     let message = '';
@@ -430,6 +434,75 @@ async function run(): Promise<void> {
       listing.on('end', () => resolve(false));
     });
     check('视图端点：读流的失败走 stream error，不静默结束', failed);
+  }
+
+  // ── 路径写法判定（specs/028 FR-001，基线见 docs/features/cross-workspace-transfer.md 第 2.2 节）──
+  // 判定按端点所在机器报口径：跨平台传输两端可以不同口径，文案要能让调用方直接改对；
+  // Windows 端的无盘符绝对路径落点取决于宿主进程当前盘，必须拒绝而不是静默错位。
+  {
+    const win32End = {
+      pathStyle: 'win32' as const,
+      isAbsolutePath: (p: string) => path.win32.isAbsolute(p),
+    };
+    const posixEnd = {
+      pathStyle: 'posix' as const,
+      isAbsolutePath: (p: string) => p.startsWith('/'),
+    };
+
+    check('路径判定：Windows 盘符绝对路径可用', transferPathIssue(win32End, 'D:/repo/a.txt') === null);
+    check(
+      '路径判定：UNC 路径自带主机，可用',
+      transferPathIssue(win32End, '\\\\server\\share\\a.txt') === null,
+    );
+    check('路径判定：POSIX 端 /tmp/a.txt 可用', transferPathIssue(posixEnd, '/tmp/a.txt') === null);
+
+    const relativeIssue = transferPathIssue(posixEnd, 'README.md');
+    check(
+      '路径判定：相对路径报出该端口径的写法与路径',
+      relativeIssue !== null &&
+        relativeIssue.startsWith('must be absolute on its workspace') &&
+        relativeIssue.includes('POSIX') &&
+        relativeIssue.endsWith('README.md'),
+    );
+
+    const driveRelative = transferPathIssue(win32End, 'D:drive-relative.txt');
+    check(
+      '路径判定：Windows 盘符相对路径按非绝对拒绝',
+      driveRelative !== null && driveRelative.includes('drive-letter path'),
+    );
+
+    const driveLess = transferPathIssue(win32End, '/tmp/a.txt');
+    check(
+      '路径判定：Windows 端无盘符绝对路径被拒绝并给出本次真实落点',
+      driveLess !== null &&
+        driveLess.includes('without a drive letter') &&
+        driveLess.includes(path.win32.resolve('/tmp/a.txt')) &&
+        driveLess.includes('/tmp/a.txt'),
+    );
+
+    const backslashDriveLess = transferPathIssue(win32End, '\\tmp\\a.txt');
+    check(
+      '路径判定：反斜杠写法的无盘符路径同样被拒绝',
+      backslashDriveLess !== null && backslashDriveLess.includes('without a drive letter'),
+    );
+
+    // 视图端与磁盘端同一口径：Windows 视图端收到的也是 `D:\...` 形态的真实绝对路径。
+    // 注意 win32 规则里 `/ws/a.txt` 也是绝对路径（当前盘根相对），它被拒是在
+    // 「无盘符」这一步，不是「非绝对」那一步——两条分支的文案不同，用例分别锁住
+    const viewWin = viewEndpoint({
+      root: 'D:/ws',
+      pathStyle: 'win32',
+      request: async () => ({ ok: false, error: 'unused' }),
+    });
+    check(
+      '视图端点：win32 口径下盘符路径可用、无盘符路径按落点不确定被拒',
+      transferPathIssue(viewWin, 'D:/ws/a.txt') === null &&
+        (transferPathIssue(viewWin, '/ws/a.txt') ?? '').includes('without a drive letter'),
+    );
+    check(
+      '视图端点：win32 口径的绝对路径判定与 posix 端不同（认 D:/ 开头）',
+      viewWin.isAbsolutePath('D:/ws/a.txt') && viewWin.pathStyle === 'win32',
+    );
   }
 
   finish();

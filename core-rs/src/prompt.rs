@@ -362,7 +362,7 @@ const TRANSFER_BRIEF_DETAILS: &str = r#"
 ### Transfer
 ## Transfer Tool
 
-Moves files or directories between open workspaces, only after a cross-workspace ToolAgent (see the Agent tool).
+Moves files or directories (recursively) between the current workspace and another open workspace. For anything inside a single workspace, use Bash (cp / mv) instead.
 
 "#;
 
@@ -393,6 +393,7 @@ Executes Bash shell commands in another open workspace and returns the command o
 fn transfer_usage_lines(counterpart: &str) -> String {
     format!(
         "- sourcePath / targetPath: absolute paths, each on its own machine; a remote path is never translated into local form
+         - On a Windows workspace an absolute path carries its drive letter (`D:/repo/file`); a drive-less path (`/tmp/file`) has no fixed location there and is rejected
          - sourceTarget / destTarget: workspace agent ID (`hostname:path`) — exactly one of them must name a workspace, the other must be left empty (omitted, null, or an empty string counts as empty)
          - The empty end is the current conversation's workspace, so the end you give here is `{counterpart}`
          - Directories transfer recursively; existing files are overwritten, existing directories are merged, nothing extra at the destination is deleted; symlinks are skipped and reported in the result"

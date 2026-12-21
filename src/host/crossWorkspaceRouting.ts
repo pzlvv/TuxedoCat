@@ -109,6 +109,10 @@ export function planTransferChannels(options: {
   return { kind: 'channels', sourceView, destView };
 }
 
+/** 身份匹配的口径（错误文案用，单一落点）：逐字比较，写错大小写或分隔符即未命中 */
+const WORKSPACE_ID_HINT =
+  'workspace agent IDs are matched verbatim against the open workspaces (`hostname:path`; on Windows the path part is the resolved form with backslashes and an uppercase drive letter)';
+
 /**
  * 跨工作区传输的两端解析与守卫（specs/028 FR-002）。
  *
@@ -117,7 +121,9 @@ export function planTransferChannels(options: {
  * （`docs/features/cross-workspace-transfer.md` FR-001），本函数只按载荷守宿主侧的
  * 不变量——请求来自独立进程，缺了哪条守卫都不该由宿主猜。判定顺序：
  * 1. 任一端为 `null`（缺省）或等于来源身份 → 来源工作区；
- * 2. 未命中 / 歧义 → 错误（与 `Agent.target` 同族文案）；
+ * 2. 未命中 / 歧义 → 错误：词根与 `Agent.target` 同族，但**点名是哪一端**（`source` /
+ *    `destination`）并附身份逐字匹配的口径——两端各自给身份，只说 target 无法判断该改
+ *    `sourceTarget` 还是 `destTarget`，大小写 / 分隔符写错时「未命中」与「真没打开」同形；
  * 3. 解析后守卫——两端同一工作区（本工具仅服务跨工作区，同工作区用 Bash）、
  *    两端都不是来源（至少一端必须是本对话的工作区）→ 错误。
  */
@@ -128,17 +134,24 @@ export function resolveTransferEnds(
   destTarget: string | null,
   machineName: string,
 ): TransferEndsResolution {
-  const resolveEnd = (target: string | null): WorkspaceRef | string => {
+  const resolveEnd = (
+    target: string | null,
+    end: 'source' | 'destination',
+  ): WorkspaceRef | string => {
     if (target === null) return originRef;
     const resolved = resolveCrossWorkspaceTarget(openRefs, originRef, target, machineName);
     if (resolved.kind === 'local') return originRef;
-    if (resolved.kind === 'missing') return `target workspace is not open: ${target}`;
-    if (resolved.kind === 'ambiguous') return `target workspace identity is ambiguous: ${target}`;
+    if (resolved.kind === 'missing') {
+      return `${end} workspace is not open: ${target}; ${WORKSPACE_ID_HINT}`;
+    }
+    if (resolved.kind === 'ambiguous') {
+      return `${end} workspace identity is ambiguous: ${target}; several open workspaces share this identity`;
+    }
     return resolved.ref;
   };
-  const source = resolveEnd(sourceTarget);
+  const source = resolveEnd(sourceTarget, 'source');
   if (typeof source === 'string') return { kind: 'error', error: source };
-  const dest = resolveEnd(destTarget);
+  const dest = resolveEnd(destTarget, 'destination');
   if (typeof dest === 'string') return { kind: 'error', error: dest };
   if (sameWorkspaceRef(source, dest)) {
     return {

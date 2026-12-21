@@ -28,7 +28,14 @@ import {
   type CrossWorkspaceRoute,
   type CrossWorkspaceRouter,
 } from './crossWorkspaceRouting.js';
-import { fsEndpoint, runSessionTransfer, viewEndpoint, type TransferEndpoint } from './workspaceTransfer.js';
+import {
+  fsEndpoint,
+  LOCAL_PATH_STYLE,
+  runSessionTransfer,
+  transferPathIssue,
+  viewEndpoint,
+  type TransferEndpoint,
+} from './workspaceTransfer.js';
 import { requestWorkViewFileIo } from './coreFacts.js';
 import { SshClient } from './standalone/sshClient.js';
 import { authSourceFor } from './sshTarget.js';
@@ -776,9 +783,11 @@ export class WebViewUI implements WebViewUiPort {
       // 视图端：字节经 Core 转交代理，不建 SSH 连接也不碰本地文件系统
       if (endpointInView) {
         // 端点把绝对路径换算成「相对发起工作区根」的相对路径，与 Core 算相对路径时用的是
-        // 同一个根（`origin.workspaceRef.path`）；视图端因此与执行器的绝对路径语义无关
+        // 同一个根（`origin.workspaceRef.path`）；写法口径同样取本机——视图端收到的也是
+        // 发起工作区的真实绝对路径（Windows 上是 `D:\...`，不是 `/...`）
         return viewEndpoint({
           root: origin.workspaceRef.path,
+          pathStyle: LOCAL_PATH_STYLE,
           request: (payload) => requestWorkViewFileIo(request.sessionId, payload),
         });
       }
@@ -813,12 +822,12 @@ export class WebViewUI implements WebViewUiPort {
       if ('error' in sourceEnd) return { error: sourceEnd.error };
       const destEnd = await endpointFor(destRef, 'destination', channels.destView);
       if ('error' in destEnd) return { error: destEnd.error };
-      if (!sourceEnd.isAbsolutePath(request.sourcePath)) {
-        return { error: `source path must be absolute: ${request.sourcePath}` };
-      }
-      if (!destEnd.isAbsolutePath(request.targetPath)) {
-        return { error: `target path must be absolute: ${request.targetPath}` };
-      }
+      // 路径写法按**该端**的机器判（specs/028 FR-001）：跨平台传输两端可以不同口径，
+      // 文案要点名写法；Windows 端的无盘符绝对路径落点取决于宿主进程当前盘，一并拒绝。
+      const sourceIssue = transferPathIssue(sourceEnd, request.sourcePath);
+      if (sourceIssue) return { error: `source path ${sourceIssue}` };
+      const targetIssue = transferPathIssue(destEnd, request.targetPath);
+      if (targetIssue) return { error: `target path ${targetIssue}` };
       try {
         const counts = await runSessionTransfer({
           sessionId: request.sessionId,
