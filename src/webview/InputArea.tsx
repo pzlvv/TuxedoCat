@@ -897,18 +897,22 @@ const InputArea = forwardRef<InputAreaRef, InputAreaProps>(function InputArea({
 
     e.preventDefault();
 
-    // 保留剪贴板中的文本，并插入到光标处
-    const target = e.currentTarget;
-    const start = target.selectionStart ?? input.length;
-    const end = target.selectionEnd ?? input.length;
-    const pastedText = e.clipboardData.getData('text');
-    if (pastedText) {
+    // PPT / Word / Excel 复制时，剪贴板对同一份选区同时给出文本表示（text/plain）与渲染图
+    // （DIB / PNG 位图，Chromium 投影成图片文件项）。有可读文本就只贴文本，不把同一份内容
+    // 的渲染图也挂成缩略图；只有空白字符的文本项不算可读文本，按图片粘贴
+    // （specs/defects/rich-text-paste-inserts-text-and-image.md）。
+    const pastedText = e.clipboardData?.getData('text') ?? '';
+    if (pastedText.trim().length > 0) {
+      const target = e.currentTarget;
+      const start = target.selectionStart ?? input.length;
+      const end = target.selectionEnd ?? input.length;
       const nextValue = input.slice(0, start) + pastedText + input.slice(end);
       setInput(nextValue);
       requestAnimationFrame(() => {
         const pos = start + pastedText.length;
         target.setSelectionRange(pos, pos);
       });
+      return;
     }
 
     for (const file of imageFiles) {
