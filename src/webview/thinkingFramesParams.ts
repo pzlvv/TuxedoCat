@@ -10,9 +10,10 @@ import type { UiThinkingAnimation } from './thinkingAnimationStyle';
  *   - `scripts/gen-thinking-sprite.mjs` 合成 sprite 时读的是本文件的同一组字面量，
  *     素材与代码对不上时当场失败，不静默出坏图。
  *
- * light 与 dark 各一张 sprite，**形状完全相同，只有毛线球那根线的颜色不同**（light 黑线、
- * dark 白线——黑线画在深色底上会整个看不见）。因为形状相同，帧几何与球心只有一套数，
- * 两套共用；这条前提由生成脚本的「两套 alpha 通道逐字节相等」断言钉住。
+ * light 与 dark 各一张 sprite，画面各主题独立（线的颜色不同：light 黑线、dark 白线——
+ * 黑线画在深色底上会整个看不见，线的摆动轨迹也各随各自的素材）。帧几何与球心位置两套各
+ * 用同一套数（两套素材的球心落在同一处），这条前提没有自动断言：换素材时由
+ * `src/test/thinkingFrames.test.ts` 的 IHDR 断言守尺寸、e2e 的落位判据守球心对 rail。
  *
  * `animationMode === 'compacting'` 不用帧动画（压缩要有字说在干什么），判据是本文件的
  * `thinkingUsesFrames`，`MessagesView.tsx` 的两处渲染点只调用它，不再各自表述。
@@ -30,15 +31,15 @@ export const THINKING_FRAMES = {
   /** 素材按 150% 显示比例制作 → 落回 CSS px 要除掉的倍数 */
   authorScale: 1.5,
   /**
-   * 帧内球心（light 与 dark 两套共用——形状相同，只有线的颜色不同）。
+   * 帧内球心（light 与 dark 两套共用——两套素材的球心落在同一处）。
    * 三种独立量法的差都在 ±0.6px 内：上弧最小二乘拟圆 64.87 / 23.69、
    * 赤道弦中点 65.0、轮廓极端点 65.5 / 24.0。取**轮廓极端点**这一口径
    * （墨像素 lo..hi 覆盖连续区间 [lo, hi+1)，中心 = (lo + hi + 1) / 2），因为
    * e2e 的像素判据用的是同一套弦端点量法——常数与判据同源，才不会「常数错了判据还绿灯」。
    *
    * 这两个数必须从素材量出来，不能按口头坐标写死：rail 要穿过球心，落点才算对。
-   * 换素材后由 `src/test/thinkingFrames.test.ts` 的 IHDR 断言、生成脚本的两套 alpha
-   * 对账与 e2e 的像素判据一起兜住。
+   * 换素材后由 `src/test/thinkingFrames.test.ts` 的 IHDR 断言守尺寸、e2e 的落位
+   * 像素判据守球心对 rail——两套素材的球心要对齐，否则 `ballX` / `ballY` 只能对上其中一套。
    */
   ballX: 65.5,
   ballY: 24,
@@ -103,7 +104,7 @@ export function shownFrameWidth(): number {
 
 /**
  * 帧动画用的 sprite URI：与 logo 同目录拼接（口径见 `webviewEnv.ts` 的 `assetUri`）。
- * 主题决定拿哪一张——形状相同、只有线的颜色不同，所以两套共用同一组几何参数。
+ * 主题决定拿哪一张——两套素材的球心落在同一处，所以两套共用同一组几何参数。
  * 读宿主注入的 `window.logoUri`，只在 webview 里调用。
  */
 export function thinkingFramesUri(theme: ThinkingFramesTheme): string {

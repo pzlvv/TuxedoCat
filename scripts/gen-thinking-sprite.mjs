@@ -10,11 +10,10 @@
  * 已是 devDependency。注意图源必须是 `data:` 或同源——`file://` 与跨源都会让 canvas
  * tainted，`toDataURL` 直接抛 SecurityError。
  *
- * 两套素材的分工：形状完全相同，只有毛线球那根线的颜色不同——light 用黑线，dark 用
- * 白线（黑线在深色底上会整个看不见）。于是本脚本除了逐主题无损校验，还断言
- * **两套 sprite 的 alpha 通道逐字节相等**：形状一旦分叉，
- * `src/webview/thinkingFramesParams.ts` 的球心常数（`ballX` / `ballY`，两套共用）
- * 就对不上其中一套，落点会静默错位——这条断言把它钉住。
+ * 两套素材各自成片：帧几何（帧数 / 帧尺寸 / 球心位置）两套共用一套常数，画面内容则是各
+ * 主题自己的——线的颜色不同（light 黑线、dark 白线，黑线在深色底上会整个看不见），
+ * 线的摆动轨迹也各自成片。所以本脚本**不比对两套的像素或 alpha 通道**，只做逐主题的
+ * 无损校验与尺寸校验。
  *
  * 输入是 `src/webview/public/loading/` 下的设计导出件（`light_NNNN.png` / `dark_NNNN.png`），
  * 产物 `<theme>_sprite.png` 是**唯一入库的运行时资源**：某主题合成成功后会删掉该主题散帧
@@ -234,46 +233,6 @@ for (const theme of selected) {
   } else {
     for (const f of files) fs.rmSync(f);
     console.log(`  已删除 ${theme} 的 ${FRAME_COUNT} 张散帧（sprite 是运行时唯一需要的资源）`);
-  }
-}
-
-// ── 跨主题形状一致性：两套 sprite 的 alpha 通道必须逐字节相等 ──────────────
-// 只有线的颜色该不同（light 黑线 / dark 白线）。形状一旦分叉，共用的球心常数
-// 就对不上其中一套，rail 会偏出球心而不报错——所以钉在这里。
-{
-  const paths = THEMES.map((t) => path.join(DIR, path.basename(P.spriteRel[t])));
-  if (paths.every((p) => fs.existsSync(p))) {
-    const buffers = paths.map(toDataUrl);
-    const alphaDiff = await page.evaluate(async ({ urls, w, h }) => {
-      const alpha = [];
-      for (const url of urls) {
-        const im = new Image();
-        im.src = url;
-        await im.decode();
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(im, 0, 0);
-        const d = ctx.getImageData(0, 0, w, h).data;
-        const a = new Uint8Array(w * h);
-        for (let i = 0; i < w * h; i++) a[i] = d[i * 4 + 3];
-        alpha.push(a);
-      }
-      let diff = 0;
-      for (let i = 0; i < alpha[0].length; i++) {
-        if (alpha[0][i] !== alpha[1][i]) diff++;
-      }
-      return diff;
-    }, { urls: buffers, w: FRAME_W * FRAME_COUNT, h: FRAME_H });
-    if (alphaDiff !== 0) {
-      fail(`两套 sprite 的 alpha 通道有 ${alphaDiff} 个像素不同：形状分叉了。球心常数 ballX/ballY 是`
-        + `两套共用的，分叉后 rail 会偏出其中一套的球心。只允许线的颜色不同（light 黑线 / dark 白线）`);
-    }
-    console.log(`[gen-thinking-sprite] 跨主题形状一致：${THEMES.join(' / ')} 的 alpha 通道逐字节相等 ✓`);
-  } else {
-    console.log(`[gen-thinking-sprite] 跨主题形状校验跳过：${THEMES.filter((t, i) => !fs.existsSync(paths[i]))
-      .join(' / ')} 的 sprite 不在位（补齐两套后本项才生效）`);
   }
 }
 
