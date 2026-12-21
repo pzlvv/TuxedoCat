@@ -31,6 +31,54 @@ async function pasteImage(page: import('@playwright/test').Page): Promise<void> 
   });
 }
 
+/**
+ * 在输入框上派发一次同时携带纯文本与图片文件的 paste 事件，模拟 PPT / Word / Excel
+ * 这类富文本来源（同一份内容在剪贴板上既有文本表示、也有渲染图）。
+ *
+ * 观测仪表：若处理方真的去读图片文件，先把这次 FileReader 读取与随后的 React 刷新等
+ * 落定再返回——否则「断言缩略图数量为 0」可能抢在异步缩略图出现之前通过。
+ */
+async function pasteTextWithImage(
+  page: import('@playwright/test').Page,
+  text: string,
+): Promise<void> {
+  await page.evaluate(async (plain) => {
+    const el = document.querySelector('textarea.input-textarea')!;
+    const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const file = new File([bytes], 'slide.png', { type: 'image/png' });
+    const dt = new DataTransfer();
+    dt.setData('text/plain', plain);
+    dt.items.add(file);
+
+    const reads: Array<Promise<void>> = [];
+    const proto = FileReader.prototype;
+    const original = proto.readAsDataURL;
+    proto.readAsDataURL = function (this: FileReader, blob: Blob) {
+      reads.push(
+        new Promise<void>((resolve) => {
+          const prevOnload = this.onload;
+          this.onload = (ev) => {
+            prevOnload?.call(this, ev);
+            resolve();
+          };
+        }),
+      );
+      return original.call(this, blob);
+    };
+    try {
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      );
+      await Promise.all(reads);
+      // React 在 FileReader 回调里的 setState 是异步刷新的：等两帧再交还断言
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    } finally {
+      proto.readAsDataURL = original;
+    }
+  }, text);
+}
+
 test('US-6 粘贴图片出缩略图，可移除；仅图片也可发送，发送时携带图片', async () => {
   const { page, host } = handle;
   await host.setTurn({ text: '收到图片。', chunkDelayMs: 10 });
@@ -59,6 +107,36 @@ test('US-6 粘贴图片出缩略图，可移除；仅图片也可发送，发送
   expect(sent.images?.length).toBe(1);
   expect(String(sent.images[0].dataUrl)).toMatch(/^data:image\/png;base64,/);
   expect(sent.images[0].mediaType).toBe('image/png');
+});
+
+test('US-6 富文本复制（文本 + 图片）只贴文本、不附渲染图片', async () => {
+  const { page, host } = handle;
+  await host.setTurn({ text: '收到。', chunkDelayMs: 10 });
+  // 启动初始化（挂载后 500ms）会清空输入区：等它落地再粘，否则粘贴内容会被它抹掉
+  await host.waitForSent('startNewConversation');
+  const ta = page.locator('textarea.input-textarea');
+  await ta.click();
+
+  // PPT / Word 复制：剪贴板同一份内容同时带 text/plain 与 image/png
+  await pasteTextWithImage(page, '幻灯片第一行\n幻灯片第二行');
+  await expect(ta).toHaveValue('幻灯片第一行\n幻灯片第二行');
+  await expect(page.locator('[data-pasted-image]')).toHaveCount(0, { timeout: 5_000 });
+
+  await page.press('textarea.input-textarea', 'Enter');
+  const sent = await host.waitForSent('sendMessage');
+  expect(sent.content).toBe('幻灯片第一行\n幻灯片第二行');
+  expect(sent.images).toBeUndefined();
+});
+
+test('US-6 剪贴板文本只有空白时按图片粘贴', async () => {
+  const { page, host } = handle;
+  await host.waitForSent('startNewConversation');
+  const ta = page.locator('textarea.input-textarea');
+  await ta.click();
+
+  await pasteTextWithImage(page, ' \r\n ');
+  await expect(page.locator('[data-pasted-image]')).toHaveCount(1);
+  await expect(ta).toHaveValue('', { timeout: 5_000 });
 });
 
 test('US-10 文件 chip 展示与隐藏切换：隐藏态发送不携带文件信息', async () => {
