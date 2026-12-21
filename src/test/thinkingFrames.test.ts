@@ -10,9 +10,8 @@
  * 整条 `animation` 简写失效，thinking 变成一张静止的第 0 帧；`.vscodeignore` 漏放行 →
  * 对应主题下 thinking 指示直接空白（Electron 反而正常，因为它的 files 是 `dist/**`）。
  *
- * 两套 sprite 的形状是否真的一致（球心常数共用一套的前提）不在这里查——那是逐像素的活，
- * 由 `scripts/gen-thinking-sprite.mjs` 的 alpha 对账与 `e2e/webview/thinkingFrames.spec.ts`
- * 的浏览器内比对负责。
+ * 两套 sprite 的画面内容差在哪（线的颜色与摆动轨迹各主题独立）不在这里查；
+ * 这里只守静态能对上的东西：尺寸、几何参数、`--tf-*` 名字与打包白名单。
  *
  * 运行方式：`npm run test:unit -- thinkingFrames`
  */
@@ -150,7 +149,7 @@ runTests('thinkingFrames', async () => {
   );
 
   // ── 4. 门控真值表：风格决定画法，compacting 优先于用户选择 ──────────────
-  // 主题不在判据里（两套素材形状相同），它只决定取哪一张 sprite——清单见上面的落位检查。
+  // 主题不在判据里，它只决定取哪一张 sprite——清单见上面的落位检查。
   // `specs/062-thinking-animation-style/spec.md` FR-007：压缩中恒用文案，那一行不随风格变。
   const gate: Array<{ mode: 'thinking' | 'compacting'; style: 'frames' | 'text'; want: boolean }> = [
     { mode: 'thinking', style: 'frames', want: true },

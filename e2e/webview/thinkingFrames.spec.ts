@@ -5,15 +5,13 @@ import type { WebviewHandle } from '../helpers/webviewHarness';
 /**
  * thinking 帧动画在真实 webview 里的表现（规格 docs/hosts/webview-ui.md 第 11 节）。
  *
- * 这条链上有四件事是**静态看代码看不出来**的，必须开真实构建产物：
+ * 这条链上有三件事是**静态看代码看不出来**的，必须开真实构建产物：
  *   1. 素材与落位：rail 要正好穿过毛线球球心——偏移量全由 CSS 自定义属性算，
  *      属性名打错、sprite 尺寸与参数对不上，都只体现在画面上；
  *   2. 播放时序：正片走一遍后必须从循环起点接上（两条动画挂在同一条
  *      `background-position-x` 上，靠列表顺序交接），写错 fill-mode 会让整个循环被第 0 帧压住；
  *   3. 门控与素材配对：thinking 两个主题都上帧动画，且各自取自己那张 sprite
- *      （light 黑线 / dark 白线）——取错张不会报错，只会让线在深色底上看不见；
- *   4. 两套素材形状一致：球心常数 light/dark 共用一套，形状一旦分叉，其中一套的
- *      rail 会偏出球心。这条只能在浏览器里逐像素比 alpha 通道（见「两套 sprite 形状一致」那条用例）。
+ *      （light 黑线 / dark 白线）——取错张不会报错，只会让线在深色底上看不见。
  *
  * 时序判定不把 `getComputedStyle` 的实时值当依据：opacity/position 由合成器驱动，主线程读到的
  * 值有抖动，会把「漏采一帧」误报成序列错误。这里把所有 CSS 动画的 currentTime 钉到时刻表上再读，
@@ -49,7 +47,7 @@ async function setThinking(host: WebviewHandle['host'], sessionId: string, show:
   await host.send({ type: 'showThinkingAnimation', sessionId, show });
 }
 
-  // 两个主题同一条几何判据：形状是同一套素材，只有线的颜色不同，所以落点算法共用
+  // 两个主题同一条几何判据：球心常数两套共用，所以落点算法共用
   for (const theme of ['light', 'dark'] as const) {
     test(`${theme} thinking：帧动画顶掉涟漪点与文案，取 ${theme}_sprite，rail 正好穿过球心`, async () => {
     const { page, host } = handle;
@@ -206,65 +204,6 @@ test('compacting 维持文案：两个主题都不上帧动画', async () => {
     await expect(page.locator('.ripple-dot-container')).toHaveCount(1);
     await expect(page.locator('.thinking-cursor-wrapper')).toHaveCount(1);
   }
-});
-
-test('light 与 dark 两套 sprite 形状一致（球心常数共用一套的前提）', async () => {
-  const { page, host } = handle;
-  const sessionId = await startTurnWithMessage(page, host);
-  // 取两个主题各自**实际解析到的**地址，不在测试里重拼路径
-  const urls: Record<string, string> = {};
-  for (const theme of ['light', 'dark'] as const) {
-    await host.send({ type: 'setTheme', theme });
-    await setThinking(host, sessionId, true);
-    const frames = page.locator('.msg-timeline-item .thinking-frames');
-    await expect(frames, `${theme} 主题下帧动画应在位`).toHaveCount(1);
-    urls[theme] = await frames.evaluate((el) => {
-      const raw = getComputedStyle(el).backgroundImage;
-      return raw.startsWith('url(') ? raw.slice(4, -1).replaceAll('"', '') : raw;
-    });
-  }
-  expect(urls.light, '两个主题必须取到不同的图（取错张只会让线看不见，不报错）').not.toBe(urls.dark);
-
-  const cmp = await page.evaluate(async ([a, b]) => {
-    const read = async (url: string) => {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      const ctx = c.getContext('2d', { willReadFrequently: true })!;
-      ctx.drawImage(img, 0, 0);
-      return ctx.getImageData(0, 0, c.width, c.height).data;
-    };
-    const A = await read(a);
-    const B = await read(b);
-    if (A.length !== B.length) return { sameSize: false as const, alphaDiff: -1, rgbDiff: -1, opaque: -1 };
-    let alphaDiff = 0;
-    let rgbDiff = 0;
-    let opaque = 0;
-    for (let i = 0; i < A.length; i += 4) {
-      if (A[i + 3] !== B[i + 3]) alphaDiff++;
-      if (A[i + 3] > 10) {
-        opaque++;
-        if (Math.abs(A[i] - B[i]) > 40 || Math.abs(A[i + 1] - B[i + 1]) > 40 || Math.abs(A[i + 2] - B[i + 2]) > 40) {
-          rgbDiff++;
-        }
-      }
-    }
-    return { sameSize: true as const, alphaDiff, rgbDiff, opaque };
-  }, [urls.light, urls.dark]);
-
-  expect(cmp.sameSize, '两套 sprite 尺寸必须一致').toBe(true);
-  // 这一条钉住 thinkingFramesParams.ts 里 ballX / ballY 共用一套的合法性：
-  // 形状一旦分叉，其中一套的 rail 会偏出球心而不报错
-  expect(cmp.alphaDiff, `alpha 通道不同的像素数（形状分叉了？）=${cmp.alphaDiff}`).toBe(0);
-  // 只许线的颜色不同：改动量要存在（不是同图改名），且只能是一根笔画的量级。
-  // 实测占比 5.2%（线约 2px × 130px，不透明像素每帧约 4.4k）；整张重画或反色会一下
-  // 子跳到几十个百分点，所以界放在 10%——留得下重新起线，容不下换画法。
-  expect(cmp.rgbDiff, `两套 sprite 没有可见差异 = 素材是同一张改个名（${cmp.rgbDiff}）`).toBeGreaterThan(0);
-  expect(cmp.rgbDiff / cmp.opaque, `可见差异占比 ${(cmp.rgbDiff / cmp.opaque).toFixed(4)}（只该是那根线，界 0.10）`)
-    .toBeLessThan(0.10);
 });
 
 test('帧内容不被消息容器裁切（横条左端探出容器，靠素材自身左侧空白兜住）', async () => {

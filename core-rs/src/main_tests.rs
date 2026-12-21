@@ -1995,28 +1995,35 @@ fn work_view_changes_payload_carries_status_and_old_path() {
     let payload = work_view_changes_payload(vec![
         ChangeEntry {
             path: "new.md".to_string(),
-            plus: 3,
-            minus: 0,
+            plus: Some(3),
+            minus: Some(0),
             status: ChangeStatus::Added,
             old_path: None,
         },
         ChangeEntry {
             path: "docs/a.md".to_string(),
-            plus: 1,
-            minus: 1,
+            plus: Some(1),
+            minus: Some(1),
             status: ChangeStatus::Modified,
             old_path: None,
         },
         ChangeEntry {
             path: "c.md".to_string(),
-            plus: 0,
-            minus: 0,
+            plus: Some(0),
+            minus: Some(0),
             status: ChangeStatus::Renamed,
             old_path: Some("b.md".to_string()),
         },
+        ChangeEntry {
+            path: "logo.png".to_string(),
+            plus: None,
+            minus: None,
+            status: ChangeStatus::Modified,
+            old_path: None,
+        },
     ]);
     let entries = payload.as_array().expect("条目是数组");
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     assert_eq!(entries[0].get("status").and_then(Value::as_str), Some("A"));
     assert_eq!(
         entries[0].get("oldPath"),
@@ -2031,6 +2038,10 @@ fn work_view_changes_payload_carries_status_and_old_path() {
     );
     // 行数仍随条目回传：重命名行不显示行数由渲染层决定，取数不裁事实
     assert_eq!(entries[2].get("plus").and_then(Value::as_u64), Some(0));
+    // 二进制条目保留条目本身、行数为 null（界面留空），不是缺条目或 0
+    assert_eq!(entries[3].get("status").and_then(Value::as_str), Some("M"));
+    assert_eq!(entries[3].get("plus"), Some(&Value::Null));
+    assert_eq!(entries[3].get("minus"), Some(&Value::Null));
 }
 
 /// 慢请求清单与帧循环的分流口径一致（specs/046 FR-004 / specs/047）：视图取数要起 git

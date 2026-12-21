@@ -13,8 +13,8 @@ import { createChecker, runTests } from './helpers/harness';
 
 /**
  * 文档视图 git 口径的真实仓库端到端（`localGitRunner` + `collectGitEntries`）：
- * 修改 / 纯重命名跳过 / 未跟踪计行 / 删除过滤 / .gitignore / 无 HEAD 新仓 /
- * 探测分流。环境无 git 时整组跳过（产品本身硬依赖 git，此分支只是护栏）。
+ * 修改 / 纯重命名保留为 R / 未跟踪计行 / 二进制行数留空 / 删除过滤 / .gitignore /
+ * 无 HEAD 新仓 / 探测分流。环境无 git 时整组跳过（产品本身硬依赖 git，此分支只是护栏）。
  *
  * 运行方式：npm run test:all -- sidebarDocViewGit
  */
@@ -77,6 +77,34 @@ runTests('sidebarDocViewGit', async () => {
       probe === 'yes'
       && result.ok === true
       && listed.join('|') === 'c.md +0/-0 R<b.md|docs/a.md +2/-1 M|new.md +3/-0 A');
+
+    // 二进制（git --numstat 给 `-`）：保留为 M / R 行，行数为 null（界面留空）
+    const pngBytes = (tag: number): Buffer => Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, tag,
+    ]);
+    fs.writeFileSync(path.join(root, 'logo.png'), pngBytes(1));
+    fs.writeFileSync(path.join(root, 'icon.png'), pngBytes(2));
+    await git(root, 'add', 'logo.png', 'icon.png');
+    await git(root, 'commit', '-q', '-m', 'add binary fixtures');
+    fs.writeFileSync(path.join(root, 'logo.png'), pngBytes(3)); // 修改
+    await git(root, 'mv', 'icon.png', 'icon2.png'); // 纯重命名
+    fs.writeFileSync(path.join(root, 'untracked.png'), pngBytes(4)); // 未跟踪
+    const binaryResult = await collectGitEntries(runner, 'all');
+    const logo = binaryResult.ok
+      ? binaryResult.entries.find((e) => e.path === 'logo.png')
+      : undefined;
+    const icon = binaryResult.ok
+      ? binaryResult.entries.find((e) => e.path === 'icon2.png')
+      : undefined;
+    const untracked = binaryResult.ok
+      ? binaryResult.entries.find((e) => e.path === 'untracked.png')
+      : undefined;
+    check('真实仓：二进制修改 / 重命名保留为 M / R 行，行数为 null',
+      logo?.status === 'M' && logo.plus === null && logo.minus === null
+      && icon?.status === 'R' && icon.oldPath === 'icon.png'
+      && icon.plus === null && icon.minus === null);
+    check('真实仓：未跟踪二进制保留为 A 行，行数为 null',
+      untracked?.status === 'A' && untracked.plus === null && untracked.minus === null);
 
     // 已暂存的新文件（HEAD 里没有该路径）状态是 A，不是 M（specs/055 AC-2）
     writeLines(path.join(root, 'staged-new.md'), ['s1', 's2']);

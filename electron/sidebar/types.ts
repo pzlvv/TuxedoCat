@@ -70,7 +70,7 @@ export interface DocViewRow {
   rel: string;
   kind: 'directory' | 'file';
   depth: number;
-  /** 仅 git 口径有值（记录口径为 null，渲染层不显示行数） */
+  /** 仅 git 口径且非二进制条目有值（记录口径与二进制条目为 null，渲染层不显示行数） */
   plus: number | null;
   minus: number | null;
   /**

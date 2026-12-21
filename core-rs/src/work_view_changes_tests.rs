@@ -34,10 +34,10 @@ fn parses_plain_numstat_entries() {
     let entries = parse_numstat_z("1\t1\tf.txt\0003\t0\tsrc/a.ts\0");
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0].path, "f.txt");
-    assert_eq!((entries[0].plus, entries[0].minus), (1, 1));
+    assert_eq!((entries[0].plus, entries[0].minus), (Some(1), Some(1)));
     assert_eq!(entries[0].old_path, None);
     assert_eq!(entries[1].path, "src/a.ts");
-    assert_eq!((entries[1].plus, entries[1].minus), (3, 0));
+    assert_eq!((entries[1].plus, entries[1].minus), (Some(3), Some(0)));
 }
 
 /// 重命名：`<add>\t<del>\t\0<old>\0<new>\0` —— 取新名并带上旧名。
@@ -47,7 +47,7 @@ fn parses_renamed_entries_with_new_path() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].path, "new.txt");
     assert_eq!(entries[0].old_path.as_deref(), Some("old.txt"));
-    assert_eq!((entries[0].plus, entries[0].minus), (2, 1));
+    assert_eq!((entries[0].plus, entries[0].minus), (Some(2), Some(1)));
 }
 
 /// 纯重命名（0/0）不再在这里丢：它要作为 `R` 行显示（specs/055 FR-003），
@@ -62,10 +62,18 @@ fn keeps_pure_renames_for_status_merge() {
     assert_eq!(parse_numstat_z("0\t0\tsame.txt\0").len(), 1);
 }
 
-/// 二进制条目（`-\t-`）跳过：行数没有意义。
+/// 二进制条目（`-\t-`）保留，行数为 `None`（界面留空）：条目本身仍是 git 的变更事实。
+/// 二进制重命名同样是 `<add>\t<del>\t\0<old>\0<new>\0`，两段路径不能被漏成独立条目。
 #[test]
-fn drops_binary_entries() {
-    assert!(parse_numstat_z("-\t-\tlogo.png\0").is_empty());
+fn keeps_binary_entries_without_counts() {
+    let entries = parse_numstat_z("-\t-\tlogo.png\0-\t-\t\0old.png\0new.png\0");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path, "logo.png");
+    assert_eq!((entries[0].plus, entries[0].minus), (None, None));
+    assert_eq!(entries[0].old_path, None);
+    assert_eq!(entries[1].path, "new.png");
+    assert_eq!(entries[1].old_path.as_deref(), Some("old.png"));
+    assert_eq!((entries[1].plus, entries[1].minus), (None, None));
 }
 
 /// 文件名允许首尾空格与中文——原样保留，不 trim、不转义。

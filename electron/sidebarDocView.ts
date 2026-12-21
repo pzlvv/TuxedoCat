@@ -10,6 +10,7 @@
 import { execFile } from 'child_process';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
+import { bytesLookBinary } from './fileOpen.js';
 import { sortSidebarEntries } from './sidebarFiles.js';
 
 /**
@@ -21,7 +22,8 @@ import { sortSidebarEntries } from './sidebarFiles.js';
 type ChangeStatus = 'A' | 'M' | 'R';
 
 /**
- * 文档视图条目：path 是工作区根相对路径（'/' 分隔）；行数仅 git 口径有值（记录口径 null）。
+ * 文档视图条目：path 是工作区根相对路径（'/' 分隔）；行数仅 git 口径且非二进制条目有值
+ * （记录口径 / 二进制条目为 null——git 不提供二进制文件的行数）。
  *
  * `status` / `oldPath` 是 git 事实（specs/055 FR-002）：记录口径没有这个事实，两者都是
  * `null`（不是可选成员，避免「字段缺省」与「没有状态」两种语义混在一处）。
@@ -60,10 +62,11 @@ export interface GitCommandRunner {
    * 多条相对路径的行数，**一次往返**取回（未跟踪文件按全文计新增用）。
    *
    * 远程实现让内容留在远端机器上数行数，只回传"路径 → 行数"；逐文件 `readFile`
-   * 会把整份文件内容经 SFTP 拉回宿主只为数行数。读不到的路径不进结果，
-   * 调用方按 0 行处理（与 `readFile` 返回 null 同口径）。
+   * 会把整份文件内容经 SFTP 拉回宿主只为数行数。二进制条目的值为 `null`（没有行数
+   * 事实，界面留空）；读不到的路径不进结果，调用方按 0 行处理（与 `readFile` 返回
+   * `null` 同口径）。
    */
-  lineCounts(rels: readonly string[]): Promise<Map<string, number>>;
+  lineCounts(rels: readonly string[]): Promise<Map<string, number | null>>;
   /** 存在性检查（记录口径过滤已删除用） */
   exists(rel: string): Promise<boolean>;
 }
@@ -102,10 +105,16 @@ export function localGitRunner(root: string): GitCommandRunner {
       }
     },
     lineCounts: async (rels) => {
-      const counts = new Map<string, number>();
+      const counts = new Map<string, number | null>();
       for (const rel of rels) {
         try {
-          counts.set(rel, countLines(await fsp.readFile(path.join(root, rel), 'utf8')));
+          const bytes = await fsp.readFile(path.join(root, rel));
+          counts.set(
+            rel,
+            await bytesLookBinary(bytes.subarray(0, 8192))
+              ? null
+              : countLines(bytes.toString('utf8')),
+          );
         } catch {
           // 读不到＝不计数：调用方按 0 行处理（与 readFile 返回 null 同口径）
         }
@@ -246,13 +255,18 @@ export function splitRenamedPath(raw: string): { oldPath: string | null; newPath
  */
 export interface NumstatEntry {
   path: string;
-  plus: number;
-  minus: number;
+  /** 二进制条目为 `null`：git 的 `--numstat` 对二进制输出 `-`，没有行数事实 */
+  plus: number | null;
+  minus: number | null;
   /** 重命名行的旧路径（numstat 的 `old => new` 形态自带）；非重命名行为 `null` */
   oldPath: string | null;
 }
 
-/** 解析 `git diff --numstat -M` 输出（制表符分隔 `add<TAB>del<TAB>path`）；跳过二进制行 */
+/**
+ * 解析 `git diff --numstat -M` 输出（制表符分隔 `add<TAB>del<TAB>path`）。
+ *
+ * 二进制行（`-`）不跳过：条目仍要进变更清单，只是行数为 `null`（界面留空）。
+ */
 export function parseNumstat(text: string): NumstatEntry[] {
   const entries: NumstatEntry[] = [];
   for (const line of text.split('\n')) {
@@ -262,10 +276,14 @@ export function parseNumstat(text: string): NumstatEntry[] {
     if (parts.length < 3) continue;
     const [addText, delText, ...restPath] = parts;
     const rawPath = restPath.join('\t');
-    if (addText === '-' || delText === '-') continue; // 二进制
-    const plus = Number(addText);
-    const minus = Number(delText);
-    if (!Number.isFinite(plus) || !Number.isFinite(minus)) continue;
+    const binary = addText === '-' || delText === '-';
+    let plus: number | null = null;
+    let minus: number | null = null;
+    if (!binary) {
+      plus = Number(addText);
+      minus = Number(delText);
+      if (!Number.isFinite(plus) || !Number.isFinite(minus)) continue;
+    }
     const split = splitRenamedPath(rawPath);
     if (split === null) continue;
     entries.push({ path: split.newPath, plus, minus, oldPath: split.oldPath });
@@ -429,14 +447,22 @@ export function buildRemoteGitBatchScript(root: string, commands: readonly strin
 /**
  * 远端批量计行的脚本正文（`lineCounts` 的远端实现用）。
  *
- * `grep -a -c ''` 与宿主 `countLines` 同口径：末行无换行不另计、空文件 0 行、CRLF 按行。
- * 读不到的路径按 0 行（与 `readFile` 返回 null 同口径）。
+ * 前 8KB 含 NUL 字节判为二进制，输出 `-`（与宿主 `bytesLookBinary` 的 NUL 判据同向）：
+ * 二进制条目没有行数事实，界面留空。其余文件 `grep -a -c ''` 与宿主 `countLines` 同口径：
+ * 末行无换行不另计、空文件 0 行、CRLF 按行。读不到的路径按 0 行（与 `readFile` 返回 null
+ * 同口径）。
  */
 const LINE_COUNT_SCRIPT = [
   'cd "$1" || exit 1',
   'shift',
   'for rel in "$@"; do',
   '  if [ -f "$rel" ]; then',
+  '    size=$(dd if="$rel" bs=8192 count=1 2>/dev/null | wc -c | tr -d \' \')',
+  '    stripped=$(dd if="$rel" bs=8192 count=1 2>/dev/null | tr -d \'\\000\' | wc -c | tr -d \' \')',
+  '    if [ "$stripped" -lt "$size" ]; then',
+  '      printf \'%s\\t%s\\n\' \'-\' "$rel"',
+  '      continue',
+  '    fi',
   '    n=$(grep -a -c \'\' -- "$rel" 2>/dev/null); [ -z "$n" ] && n=0',
   '  else',
   '    n=0',
@@ -590,7 +616,8 @@ export function pathspecFor(scope: ChangeScope): string[] {
  *
  * 状态合并（specs/055 FR-002）：numstat 只给行数，`A` / `M` / `R` 与重命名的旧路径来自
  * name-status，两者按**新路径**对齐。纯重命名（numstat `0 0`）在 name-status 里是 `R`，
- * 因此保留成 `R` 行；`0 0` 且不是 `R`（仅文件模式变更）仍不出现。
+ * 因此保留成 `R` 行；二进制条目（numstat `-`）保留为行数 `null` 的条目（界面留空行数），
+ * 状态同样来自 name-status；`0 0` 且不是 `R`（仅文件模式变更）仍不出现。
  */
 export async function collectGitEntries(
   runner: GitCommandRunner,
@@ -636,7 +663,8 @@ export async function collectGitEntries(
       if (status === undefined) {
         return { ok: false, error: `git 状态事实缺条目：${entry.path}` };
       }
-      // 仅文件模式变更（numstat `0 0`、name-status `M`）：既不是内容改动也不是重命名，不列
+      // 仅文件模式变更（numstat `0 0`、name-status `M`）：既不是内容改动也不是重命名，不列。
+      // 二进制条目是 `null`（不是 0），因此照常进清单
       if (entry.plus === 0 && entry.minus === 0 && status.status !== 'R') continue;
       map.set(entry.path, {
         path: entry.path,
@@ -666,12 +694,20 @@ export async function collectGitEntries(
   }
 
   // 未跟踪 / 无 HEAD 的条目按**全文行数**计新增：内容留在目标机器上数，一次取回全部行数。
+  // 二进制条目（值为 `null`）没有行数事实，行数为 null（界面留空）。
   if (pendingLineCounts.length > 0) {
     const counts = await runner.lineCounts(pendingLineCounts);
     for (const rel of pendingLineCounts) {
       const entry = map.get(rel);
       if (!entry) continue;
-      map.set(rel, { ...entry, plus: counts.get(rel) ?? 0 });
+      if (!counts.has(rel)) {
+        map.set(rel, { ...entry, plus: 0 });
+        continue;
+      }
+      const lines = counts.get(rel) ?? null;
+      map.set(rel, lines === null
+        ? { ...entry, plus: null, minus: null }
+        : { ...entry, plus: lines });
     }
   }
 
