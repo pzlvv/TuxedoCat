@@ -365,7 +365,8 @@ function docRowHtml(files: WorkspaceFilesState, row: DocViewRow): string {
         const typed = fileIconFor(row.name);
         return `<span class="file-icon ${typed.cls}">${typed.svg}</span>`;
       })();
-  // 重命名行不显示增删行数：这一条的主要事实是路径变了（specs/055 FR-003）
+  // 重命名行不显示增删行数：这一条的主要事实是路径变了（specs/055 FR-003）；
+  // 二进制条目没有行数事实（plus 为 null），同样留空
   const counts = row.kind === 'file' && row.plus !== null && row.status !== 'R'
     ? `<span class="doc-count"><span class="doc-plus">+${row.plus}</span><span class="doc-minus">-${row.minus}</span></span>`
     : '';

@@ -470,7 +470,8 @@ export type WorkViewFilesResult =
  * Overlay 对话的变更清单条目（`UiRequest.workViewChangesRequested`，specs/047 FR-001 / specs/055 FR-006）。
  *
  * 形态与侧栏磁盘口径的 `DocEntry` 同构：`path` 是工作区相对的 '/' 分隔路径，行数徽标
- * 由界面直接渲染，渲染层不区分来源。
+ * 由界面直接渲染，渲染层不区分来源。二进制条目没有行数事实（`plus` / `minus` 为 `null`，
+ * 界面留空），与磁盘口径同一形态。
  *
  * `status` / `oldPath` 是变更视图行首字母的唯一来源（specs/055 FR-002）：Core 在视图里跑
  * `git diff --name-status` 得到 `A` / `M` / `R` 与重命名的旧路径，宿主不从行数反推。
@@ -478,8 +479,9 @@ export type WorkViewFilesResult =
  */
 interface WorkViewChangeEntry {
   path: string;
-  plus: number;
-  minus: number;
+  /** 行数；二进制条目无行数事实，为 `null`（界面留空） */
+  plus: number | null;
+  minus: number | null;
   /** 变更状态字母：`A` 新增 / `M` 修改 / `R` 重命名 */
   status: 'A' | 'M' | 'R';
   /** 重命名前的旧路径（仅 `status === 'R'`） */

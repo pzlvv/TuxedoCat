@@ -84,7 +84,7 @@ export function createRemoteGitRunner(
     // 脚本与 `sh -c` 的 `$0` 占位由 `buildRemoteLineCountsCommand` 唯一一份给出
     //（`specs/defects/remote-line-counts-shifts-cwd-into-first-path.md`）。
     lineCounts: async (rels) => {
-      const lineCounts = new Map<string, number>();
+      const lineCounts = new Map<string, number | null>();
       if (rels.length === 0) return lineCounts;
       if (counts) counts.lineCounts += 1;
       const out = await client.exec(buildRemoteLineCountsCommand(root, rels));
@@ -95,9 +95,16 @@ export function createRemoteGitRunner(
         if (line.length === 0) continue;
         const tab = line.indexOf('\t');
         if (tab <= 0) continue;
-        const value = Number.parseInt(line.slice(0, tab), 10);
+        const token = line.slice(0, tab);
+        const rel = line.slice(tab + 1);
+        // `-` = 二进制（脚本的 NUL 嗅探），没有行数事实
+        if (token === '-') {
+          lineCounts.set(rel, null);
+          continue;
+        }
+        const value = Number.parseInt(token, 10);
         if (!Number.isFinite(value)) continue;
-        lineCounts.set(line.slice(tab + 1), value);
+        lineCounts.set(rel, value);
       }
       return lineCounts;
     },

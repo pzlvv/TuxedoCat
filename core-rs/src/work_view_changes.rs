@@ -97,8 +97,9 @@ impl ChangeStatus {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeEntry {
     pub path: String,
-    pub plus: u64,
-    pub minus: u64,
+    /// 行数；二进制条目为 `None`（`git --numstat` 输出 `-`，没有行数事实）
+    pub plus: Option<u64>,
+    pub minus: Option<u64>,
     /// 状态字母的来源（specs/055 FR-002）：`git diff --name-status` 的事实
     pub status: ChangeStatus,
     /// 重命名前的旧路径（工作区相对；仅 `Renamed` 有值）
@@ -638,8 +639,9 @@ impl<'a> Runner<'a> {
                 .get(&entry.path)
                 .cloned()
                 .ok_or_else(|| format!("git 状态事实缺条目：{}", entry.path))?;
-            // 仅文件模式变更（0/0 且非重命名）不列——与宿主 `parseNumstat` 同一口径
-            if entry.plus == 0 && entry.minus == 0 && status != ChangeStatus::Renamed {
+            // 仅文件模式变更（0/0 且非重命名）不列——与宿主 `parseNumstat` 同一口径。
+            // 二进制条目的行数是 `None`（不是 0），因此照常进清单
+            if entry.plus == Some(0) && entry.minus == Some(0) && status != ChangeStatus::Renamed {
                 continue;
             }
             entries.push(ChangeEntry {
@@ -659,14 +661,11 @@ impl<'a> Runner<'a> {
             if entries.iter().any(|entry| entry.path == rel) {
                 continue;
             }
-            let lines = self
-                .read_view_file(&rel)
-                .map(|text| count_lines(&text) as u64)
-                .unwrap_or(0);
+            let (plus, minus) = self.full_line_counts(&rel);
             entries.push(ChangeEntry {
                 path: rel,
-                plus: lines,
-                minus: 0,
+                plus,
+                minus,
                 status: ChangeStatus::Added,
                 old_path: None,
             });
@@ -690,14 +689,11 @@ impl<'a> Runner<'a> {
             if !self.view_path_exists(&rel) {
                 continue;
             }
-            let lines = self
-                .read_view_file(&rel)
-                .map(|text| count_lines(&text) as u64)
-                .unwrap_or(0);
+            let (plus, minus) = self.full_line_counts(&rel);
             entries.push(ChangeEntry {
                 path: rel,
-                plus: lines,
-                minus: 0,
+                plus,
+                minus,
                 status: ChangeStatus::Added,
                 old_path: None,
             });
@@ -706,14 +702,11 @@ impl<'a> Runner<'a> {
             if entries.iter().any(|entry| entry.path == rel) {
                 continue;
             }
-            let lines = self
-                .read_view_file(&rel)
-                .map(|text| count_lines(&text) as u64)
-                .unwrap_or(0);
+            let (plus, minus) = self.full_line_counts(&rel);
             entries.push(ChangeEntry {
                 path: rel,
-                plus: lines,
-                minus: 0,
+                plus,
+                minus,
                 status: ChangeStatus::Added,
                 old_path: None,
             });
@@ -756,12 +749,29 @@ impl<'a> Runner<'a> {
     /// 视图里的文件内容经代理读——`workspace` 路径在 Core 进程内仍指向磁盘，
     /// 只有代理的命名空间里它才是叠加结果。
     fn read_view_file(&self, rel: &str) -> Result<String, String> {
-        let target = self.workspace.join(rel);
-        let bytes = self
-            .proxy
-            .read_file(&target, None)
-            .map_err(|error| format!("读取视图文件 {} 失败：{error}", target.display()))?;
+        let bytes = self.read_view_bytes(rel)?;
         Ok(String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    /// 视图里文件的原始字节（未跟踪 / 无 HEAD 条目的二进制判定用）
+    fn read_view_bytes(&self, rel: &str) -> Result<Vec<u8>, String> {
+        let target = self.workspace.join(rel);
+        self.proxy
+            .read_file(&target, None)
+            .map_err(|error| format!("读取视图文件 {} 失败：{error}", target.display()))
+    }
+
+    /// 未跟踪 / 无 HEAD 条目按全文计新增：二进制条目没有行数事实（`None`，界面留空），
+    /// 文本按全文行数计，读不到的路径沿用 0 行。
+    fn full_line_counts(&self, rel: &str) -> (Option<u64>, Option<u64>) {
+        match self.read_view_bytes(rel) {
+            Ok(bytes) if crate::tools::is_binary_content(&bytes) => (None, None),
+            Ok(bytes) => (
+                Some(count_lines(&String::from_utf8_lossy(&bytes)) as u64),
+                Some(0),
+            ),
+            Err(_) => (Some(0), Some(0)),
+        }
     }
 
     fn view_path_exists(&self, rel: &str) -> bool {
@@ -799,8 +809,9 @@ fn join_reader(handle: Option<std::thread::JoinHandle<Vec<u8>>>) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumstatRow {
     pub path: String,
-    pub plus: u64,
-    pub minus: u64,
+    /// 二进制条目为 `None`（`git --numstat` 输出 `-`，没有行数事实）
+    pub plus: Option<u64>,
+    pub minus: Option<u64>,
     /// 重命名行在 numstat 里自带旧路径（`<add>\t<del>\t\0<old>\0<new>\0`）
     pub old_path: Option<String>,
 }
@@ -810,7 +821,8 @@ pub struct NumstatRow {
 /// 普通条目：`<add>\t<del>\t<path>\0`；
 /// 重命名条目：`<add>\t<del>\t\0<old>\0<new>\0`（路径在第三段之后另起两项）。
 ///
-/// 重命名取新名并带上旧名；二进制（`-`）跳过。`0/0` 保留——见 `NumstatRow`。
+/// 重命名取新名并带上旧名；二进制（`-`）不跳过、行数记 `None`（条目仍是变更事实，
+/// 由 name-status 给状态，行数在界面留空）；`0/0` 保留——见 `NumstatRow`。
 pub fn parse_numstat_z(stdout: &str) -> Vec<NumstatRow> {
     let mut entries = Vec::new();
     let mut parts = stdout.split('\0').filter(|part| !part.is_empty());
@@ -819,12 +831,16 @@ pub fn parse_numstat_z(stdout: &str) -> Vec<NumstatRow> {
         let add = fields.next().unwrap_or("");
         let del = fields.next().unwrap_or("");
         let path = fields.next().unwrap_or("");
-        if add == "-" || del == "-" {
-            continue; // 二进制
-        }
-        let (Ok(plus), Ok(minus)) = (add.parse::<u64>(), del.parse::<u64>()) else {
-            continue;
+        let (plus, minus) = if add == "-" || del == "-" {
+            (None, None) // 二进制：没有行数事实
+        } else {
+            let (Ok(plus), Ok(minus)) = (add.parse::<u64>(), del.parse::<u64>()) else {
+                continue;
+            };
+            (Some(plus), Some(minus))
         };
+        // 先消费路径段再决定是否收条目：二进制重命名同样是 `<add>\t<del>\t\0<old>\0<new>\0`，
+        // 两个路径段不能留给下一轮被当成独立条目
         let (target, old_path) = if path.is_empty() {
             // 重命名：紧接着的两段是 old / new
             let old = parts.next().map(str::to_string);

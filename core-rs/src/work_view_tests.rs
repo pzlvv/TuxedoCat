@@ -935,7 +935,11 @@ fn work_view_changes_lists_view_only_edits() {
         };
         assert_eq!(change_paths(&entries), vec!["created.txt", "f.txt"]);
         let modified = entries.iter().find(|e| e.path == "f.txt").expect("f.txt");
-        assert_eq!((modified.plus, modified.minus), (1, 1), "行数按 HEAD 对比");
+        assert_eq!(
+            (modified.plus, modified.minus),
+            (Some(1), Some(1)),
+            "行数按 HEAD 对比"
+        );
         assert_eq!(
             modified.status,
             crate::work_view::ChangeStatus::Modified,
@@ -948,7 +952,7 @@ fn work_view_changes_lists_view_only_edits() {
             .expect("created");
         assert_eq!(
             (created.plus, created.minus),
-            (2, 0),
+            (Some(2), Some(0)),
             "未跟踪按全文新增计行"
         );
         assert_eq!(
@@ -963,6 +967,72 @@ fn work_view_changes_lists_view_only_edits() {
             "a\nb\n"
         );
         assert!(!sandbox.workspace.join("created.txt").exists());
+    });
+}
+
+/// 视图里的二进制改动（git `--numstat` 输出 `-`）同样进清单，行数为 `None`（界面留空）。
+#[test]
+fn work_view_changes_include_binary_without_counts() {
+    in_namespace("work-view-changes-binary", |sandbox| {
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&sandbox.workspace)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.com")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.com")
+                .output()
+                .expect("run git");
+            assert!(
+                output.status.success(),
+                "git {args:?} 失败：{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        let png = |tag: u8| -> Vec<u8> {
+            vec![
+                0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, tag,
+            ]
+        };
+        std::fs::write(sandbox.workspace.join("logo.png"), png(1)).expect("写基线二进制");
+        run(&["init", "-q", "."]);
+        run(&["add", "."]);
+        run(&["commit", "-qm", "baseline"]);
+
+        let workspace = sandbox.workspace.to_string_lossy().to_string();
+        let session = "sess-changes-binary";
+        let mut view = crate::work_view::WorkView::register(&workspace, session).expect("登记");
+        view.ensure_mounted().expect("挂载");
+        let mount = view.mount_point().expect("挂载点");
+        std::fs::write(mount.join("logo.png"), png(2)).expect("视图里改二进制");
+        std::fs::write(mount.join("untracked.png"), png(3)).expect("视图里新建二进制");
+
+        let entries = match crate::work_view::changes(session, "all").expect("取清单") {
+            crate::work_view::ChangesOutcome::Ready(entries) => entries,
+            other => panic!("git 工作区必须给出清单：{other:?}"),
+        };
+        assert_eq!(change_paths(&entries), vec!["logo.png", "untracked.png"]);
+        let logo = entries
+            .iter()
+            .find(|entry| entry.path == "logo.png")
+            .expect("logo.png");
+        assert_eq!(logo.status, crate::work_view::ChangeStatus::Modified);
+        assert_eq!(
+            (logo.plus, logo.minus),
+            (None, None),
+            "二进制没有行数事实（界面留空）"
+        );
+        let untracked = entries
+            .iter()
+            .find(|entry| entry.path == "untracked.png")
+            .expect("untracked.png");
+        assert_eq!(untracked.status, crate::work_view::ChangeStatus::Added);
+        assert_eq!(
+            (untracked.plus, untracked.minus),
+            (None, None),
+            "未跟踪二进制同样没有行数事实（界面留空）"
+        );
     });
 }
 

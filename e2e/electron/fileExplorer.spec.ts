@@ -932,6 +932,31 @@ test('US-63 specs/055 AC-2 已暂存的新文件（HEAD 里没有该路径）标
   expect(staged!.text).toBe('A');
 });
 
+test('US-63 差异段：二进制修改 / 未跟踪也列出（M / A）且不显示行数徽标', async () => {
+  await initGitRepo();
+  const pngBytes = (tag: number): Buffer => Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, tag,
+  ]);
+  const logo = path.join(workspaceDir, 'logo.png');
+  await fs.promises.writeFile(logo, pngBytes(1));
+  await gitExec(workspaceDir, 'add', 'logo.png');
+  await gitExec(workspaceDir, 'commit', '-q', '-m', 'add logo');
+  await fs.promises.writeFile(logo, pngBytes(2));
+  await fs.promises.writeFile(path.join(workspaceDir, 'new.png'), pngBytes(3));
+
+  const sb = await sidebar();
+  await expandFiles(sb);
+  await sb.locator('#filesModeSwitch .files-mode-seg[data-mode="changes"]').click();
+  const modified = sb.locator(`${FILE_ROWS}[data-path="logo.png"]`);
+  await expect(modified).toBeVisible({ timeout: 15_000 });
+  expect((await statusOf(sb, 'logo.png'))!.text).toBe('M');
+  await expect(modified.locator('.doc-count')).toHaveCount(0);
+  const added = sb.locator(`${FILE_ROWS}[data-path="new.png"]`);
+  await expect(added).toBeVisible({ timeout: 15_000 });
+  expect((await statusOf(sb, 'new.png'))!.text).toBe('A');
+  await expect(added.locator('.doc-count')).toHaveCount(0);
+});
+
 test('US-63 specs/055 AC-3/AC-4/AC-5 重命名行：R 字母、旧名 → 新名、不显示行数，纯重命名也列出', async () => {
   await initGitRepo();
   // 带内容改动的重命名：b.md → c.md（内容改一行）

@@ -1,4 +1,5 @@
 import * as docViewModule from '../../electron/sidebarDocView';
+import { createRemoteGitRunner } from '../../electron/remoteGitRunner';
 import {
   buildDocRows,
   collectGitEntries,
@@ -17,7 +18,7 @@ import {
 import { createChecker, runTests } from './helpers/harness';
 
 /**
- * 文档视图纯逻辑（`electron/sidebarDocView.ts`）：numstat 解析与跳过规则、重命名
+ * 文档视图纯逻辑（`electron/sidebarDocView.ts`）：numstat 解析与二进制行数留空规则、重命名
  * 路径归一、计行、git 口径编排（假 runner 驱动，含错误路径与无 HEAD 分支）、
  * 渲染行的层级铺平。真实 git 仓的端到端见 `sidebarDocViewGit.test.ts`。
  *
@@ -53,7 +54,7 @@ function fakeRunner(scripts: Array<{ match: string[]; code?: number; stdout?: st
     },
     readFile,
     lineCounts: async (rels) => {
-      const counts = new Map<string, number>();
+      const counts = new Map<string, number | null>();
       for (const rel of rels) {
         const content = await readFile(rel);
         if (content !== null) counts.set(rel, countLines(content));
@@ -67,24 +68,30 @@ function fakeRunner(scripts: Array<{ match: string[]; code?: number; stdout?: st
 runTests('sidebarDocView', async () => {
   const { check, finish } = createChecker();
 
-  check('parseNumstat：常规行收集、二进制跳过、重命名归一到新名并保留旧名',
+  check('parseNumstat：常规行收集、二进制条目保留且行数为 null、重命名归一到新名并保留旧名',
     (() => {
       const text = [
         '3\t1\tdocs/a.md',
         '0\t0\told.md => new.md',
         '-\t-\tblob.md',
+        '-\t-\told.png => new.png',
         '1\t1\trename/x.md => rename/y.md',
         '2\t0\tdocs/{old => new}/z.md',
       ].join('\n');
       const entries = parseNumstat(text);
-      // `0/0` 不再在这里丢：纯重命名要作为 `R` 行显示，该不该丢由 name-status 决定
-      return entries.length === 4
+      // `0/0` 不再在这里丢：纯重命名要作为 `R` 行显示，该不该丢由 name-status 决定；
+      // 二进制行（`-`）不丢：条目仍要进清单，只是行数为 null（界面留空）
+      return entries.length === 6
         && entries[0].path === 'docs/a.md' && entries[0].plus === 3 && entries[0].minus === 1
         && entries[0].oldPath === null
         && entries[1].path === 'new.md' && entries[1].oldPath === 'old.md'
         && entries[1].plus === 0 && entries[1].minus === 0
-        && entries[2].path === 'rename/y.md' && entries[2].oldPath === 'rename/x.md'
-        && entries[3].path === 'docs/new/z.md' && entries[3].oldPath === 'docs/old/z.md';
+        && entries[2].path === 'blob.md' && entries[2].plus === null && entries[2].minus === null
+        && entries[2].oldPath === null
+        && entries[3].path === 'new.png' && entries[3].oldPath === 'old.png'
+        && entries[3].plus === null && entries[3].minus === null
+        && entries[4].path === 'rename/y.md' && entries[4].oldPath === 'rename/x.md'
+        && entries[5].path === 'docs/new/z.md' && entries[5].oldPath === 'docs/old/z.md';
     })());
 
   // 引号只剥两端、**不做 trim**：文件名允许首尾空格（` lead.md` / `trail.md `），
@@ -196,6 +203,39 @@ runTests('sidebarDocView', async () => {
     && gitFlow.entries[2].path === 'renamed.md' && gitFlow.entries[2].status === 'R'
     && gitFlow.entries[2].oldPath === 'old.md'
     && !gitFlow.entries.some((e) => e.path === 'old.md'));
+
+  const binaryFlow = await collectGitEntries(fakeRunner([
+    { match: ['rev-parse'], stdout: 'abc\n' },
+    { match: ['diff', '--name-status'], stdout: 'M\0logo.png\0R100\0old.png\0new.png\0' },
+    { match: ['diff'], stdout: '-\t-\tlogo.png\n-\t-\told.png => new.png\n' },
+    { match: ['ls-files', '--others'], stdout: '' },
+    { match: ['ls-files'], stdout: '' },
+  ]));
+  check('git 口径：二进制修改 / 重命名保留为 M / R 行且行数为 null',
+    binaryFlow.ok === true
+    && binaryFlow.mode === 'git'
+    && binaryFlow.ok && binaryFlow.entries.length === 2
+    && binaryFlow.entries[0].path === 'logo.png' && binaryFlow.entries[0].status === 'M'
+    && binaryFlow.entries[0].plus === null && binaryFlow.entries[0].minus === null
+    && binaryFlow.entries[1].path === 'new.png' && binaryFlow.entries[1].status === 'R'
+    && binaryFlow.entries[1].oldPath === 'old.png'
+    && binaryFlow.entries[1].plus === null && binaryFlow.entries[1].minus === null);
+
+  const untrackedBinary = await collectGitEntries({
+    ...fakeRunner([
+      { match: ['rev-parse'], stdout: 'abc\n' },
+      { match: ['diff', '--name-status'], stdout: '' },
+      { match: ['diff'], stdout: '' },
+      { match: ['ls-files', '--others'], stdout: 'pic.png\n' },
+      { match: ['ls-files'], stdout: '' },
+    ]),
+    lineCounts: async (rels) => new Map<string, number | null>(rels.map((rel) => [rel, null])),
+  });
+  check('git 口径：未跟踪二进制条目保留为 A 行、行数为 null',
+    untrackedBinary.ok === true
+    && untrackedBinary.entries.length === 1
+    && untrackedBinary.entries[0].path === 'pic.png' && untrackedBinary.entries[0].status === 'A'
+    && untrackedBinary.entries[0].plus === null && untrackedBinary.entries[0].minus === null);
 
   const stagedNew = await collectGitEntries(fakeRunner([
     { match: ['rev-parse'], stdout: 'abc\n' },
@@ -387,7 +427,7 @@ runTests('sidebarDocView', async () => {
      */
     type BatchRunner = GitCommandRunner & {
       runBatch: (commands: string[][]) => Promise<Array<{ code: number; stdout: string; stderr: string }>>;
-      lineCounts: (rels: string[]) => Promise<Map<string, number>>;
+      lineCounts: (rels: string[]) => Promise<Map<string, number | null>>;
     };
     const counting = (untracked: string = 'new.md') => {
       const counts = { run: 0, runBatch: 0, lineCounts: 0, exists: 0, readFile: 0 };
@@ -418,7 +458,7 @@ runTests('sidebarDocView', async () => {
         },
         lineCounts: async (rels) => {
           counts.lineCounts += 1;
-          return new Map(rels.map((rel) => [rel, 4]));
+          return new Map<string, number | null>(rels.map((rel) => [rel, 4]));
         },
         readFile: async () => {
           counts.readFile += 1;
@@ -573,6 +613,16 @@ runTests('sidebarDocView', async () => {
       lineCountsCmd.startsWith(`sh -c '`)
       && lineCountsCmd.includes(`' 'sh' '/home/u/work space/sub' 'new.md' 'we'\\''ird.md'`)
       && lineCountsCmd.includes('cd "$1"'));
+
+    // 远端计行回包解析：脚本对二进制打印 `-`，宿主据此把行数记为 null（界面留空）
+    const fakeClient = {
+      exec: async () => ({ code: 0, stdout: '-\tpic.png\n2\ta.txt\n', stderr: '' }),
+    } as unknown as Parameters<typeof createRemoteGitRunner>[0];
+    const counts = await createRemoteGitRunner(fakeClient, '/home/u/work', null)
+      .lineCounts(['pic.png', 'a.txt']);
+    check('RT-3 远端计行：二进制 `-` 解析为 null、文本行数解析为数字',
+      counts.has('pic.png') && counts.get('pic.png') === null
+      && counts.get('a.txt') === 2);
   }
 
   finish();

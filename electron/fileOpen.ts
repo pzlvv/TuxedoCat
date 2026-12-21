@@ -42,8 +42,9 @@ export {
 /** 嗅探窗口：未知扩展名只读前 8KB 判二进制（isbinaryfile 与 core Read 工具同一实现） */
 const SNIFF_BYTES = 8192;
 
-/** 字节流是否二进制（UTF-16 文本含 NUL 字节也会判二进制：交给系统应用更合适） */
-async function bytesLookBinary(bytes: Buffer): Promise<boolean> {
+/** 字节流是否二进制（UTF-16 文本含 NUL 字节也会判二进制：交给系统应用更合适）。
+ *  文件浏览器计行复用同一判定：二进制条目没有行数事实，行数留空。 */
+export async function bytesLookBinary(bytes: Buffer): Promise<boolean> {
   if (bytes.length === 0) return false;
   // isbinaryfile 是 ESM-only，Node16 解析下只能动态 import（与 core Read 工具同一用法）
   const { isBinaryFile } = await import('isbinaryfile');

@@ -57,7 +57,7 @@ Core 忽略它们、只回答自己那份能力。同给时 `sessionId` 优先�
 | 请求 | 载荷 | 应答 |
 | --- | --- | --- |
 | `UiRequest.workViewFilesRequested` | `sessionId`（可给子代理会话 id，Core 解析到所有者）、`dir`（`'/'` 分隔相对路径，`''` 为视图根） | `{ ok: true, entries }` 或 `{ ok: false, error }` |
-| `UiRequest.workViewChangesRequested` | `sessionId`、`scope`（`doc` / `all`，与侧栏同一判别值） | `{ ok: true, entries }` 或 `{ ok: false, kind: 'not-a-git-workspace' \| 'error', error }`；条目带 `path` / `plus` / `minus` / `status`（`A` / `M` / `R`）/ `oldPath`（重命名前的旧路径，无则 `null`） |
+| `UiRequest.workViewChangesRequested` | `sessionId`、`scope`（`doc` / `all`，与侧栏同一判别值） | `{ ok: true, entries }` 或 `{ ok: false, kind: 'not-a-git-workspace' \| 'error', error }`；条目带 `path` / `plus` / `minus`（行数；二进制条目为 `null`）/ `status`（`A` / `M` / `R`）/ `oldPath`（重命名前的旧路径，无则 `null`） |
 | `UiRequest.workViewFileDiffRequested` | `sessionId`、`path`（不能是视图根） | `{ ok: true, kind: 'git', before: string \| null, after }`、`{ ok: true, kind: 'not-a-git-workspace', after }` 或 `{ ok: false, error }` |
 | `UiRequest.workViewFileIoRequested` | `sessionId`、`payload`（判别联合：`op` = `stat` / `list` / `mkdirAll` / `rename` / `unlink` / `read` / `write`；`path` 是 `'/'` 分隔相对路径，`''` 为视图根；`rename` 另带 `to`，`read` 带 `offset` / `length`，`write` 带 `offset` / 字节数组） | 按 `op`：路径事实 / 目录项 / 一块字节与 `eof` / 写入后的字节数 / `{ ok: true }`；失败恒 `{ ok: false, error }` |
 
@@ -71,7 +71,9 @@ Core 忽略它们、只回答自己那份能力。同给时 `sessionId` 优先�
 条目带状态字母：`A` = 该路径在视图 HEAD 里没有版本（未跟踪 / 已 `git add` 的新文件），
 `M` = 有内容改动，`R` = 视图里的 git 把这一条判为重命名（同时给出旧路径 `oldPath`）。
 状态取自 `git diff --name-status -z -M`，与行数（`--numstat`）同一份 pathspec、同一次取数，
-不从行数反推——纯重命名（numstat `0 0`）因此保留为 `R` 行而不是被剔除。宿主据此渲染与磁盘
+不从行数反推——纯重命名（numstat `0 0`）因此保留为 `R` 行而不是被剔除。二进制文件
+（`--numstat` 输出 `-`）同样进清单，状态照常由 `--name-status` 给出，`plus` / `minus` 为
+`null`（界面留空行数）。宿主据此渲染与磁盘
 口径同一套字母（[docs/hosts/electron-multi-workspace.md 第 9 节](../hosts/electron-multi-workspace.md#9-侧栏)）。
 `workViewFileDiffRequested` 一次给出两侧原文：`after` 是视图内容、`before` 是**视图里** HEAD
 的版本（`null` = 该文件没有 HEAD 版本）。`not-a-git-workspace` 是事实而不是界面文案

@@ -44,7 +44,9 @@ pub(crate) use self::edit::{
     edit_match_error, edit_permission_preview, resolve_replace_all, EditPermissionPreview,
 };
 #[allow(unused_imports)]
-pub(crate) use self::read::{base64_encode, image_validation_failure, strip_png_text_chunks};
+pub(crate) use self::read::{
+    base64_encode, image_validation_failure, is_binary_content, strip_png_text_chunks,
+};
 #[allow(unused_imports)]
 pub(crate) use self::remote_bash::{
     execute_remote_bash_request, validate_remote_bash_input, REMOTE_BASH_CWD_FIELD,
