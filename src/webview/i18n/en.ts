@@ -413,6 +413,7 @@ export const enDict: Record<string, string> = {
   'messagesView.copied': 'Copied',
   'messagesView.copy': 'Copy',
   'messagesView.expandCompactHistory': 'Expand compacted conversation history',
+  'messagesView.locateTargetMissing': 'Target message no longer exists',
   'messagesView.streamStatsPrefill': 'Prefill: {prefill}s | {decode}',
   'messagesView.streamStats': 'Decode: {count} {unit} in {time}s ({rate} {unit}/s)',
   'messagesView.streamStatsNoRate': 'Decode: {count} {unit} in {time}s',

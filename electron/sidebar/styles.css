@@ -45,9 +45,16 @@ body.sidebar-resizing { cursor: col-resize; }
   border-bottom: 1px solid #26262c;
   flex-shrink: 0;
 }
-/* 顶部：搜索框（按标题过滤当前活动工作目录的对话列表） */
-.search-input {
+/* 顶部：搜索框（输入按标题过滤；回车按消息内容搜索，specs/070） */
+.search-box {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.search-input {
+  width: 100%;
   min-width: 0;
   background: #1f1f25;
   border: 1px solid #2e2e36;
@@ -55,11 +62,37 @@ body.sidebar-resizing { cursor: col-resize; }
   color: #d4d4d8;
   font-family: inherit;
   font-size: 12.5px;
-  padding: 5px 8px;
+  padding: 5px 26px 5px 8px;
   outline: none;
 }
 .search-input::placeholder { color: #6b6b74; }
 .search-input:focus { border-color: #6366f1; }
+.searching-content .search-input { border-color: #6366f1; }
+.search-clear {
+  position: absolute;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #6b6b74;
+  cursor: pointer;
+}
+.search-clear[hidden] { display: none; }
+.search-clear:hover { background: rgba(255, 255, 255, 0.1); color: #d4d4d8; }
+/* 搜索结果里的红色关键词高亮（标题与内容片段共用） */
+mark.search-hl {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f05252;
+  font-weight: 700;
+  border-radius: 2px;
+  padding: 0 1px;
+}
 .new-chat-btn {
   background: #6366f1;
   color: #fff;
@@ -123,6 +156,14 @@ body.sidebar-resizing { cursor: col-resize; }
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+/* 标题文本独立成 inline 流的一段：高亮 <mark> 不参与外层 flex 布局，长标题照常省略 */
+.item .title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .item.active .title { color: #fff; }
 .item .loaded-dot {
@@ -580,6 +621,108 @@ body.sidebar-resizing { cursor: col-resize; }
   font-size: 12px;
   color: #71717a;
 }
+.empty-title { font-size: 12px; color: #c1c1c6; margin-bottom: 4px; }
+.empty-sub { font-size: 11px; color: #71717a; line-height: 1.5; }
+
+/* ── 内容搜索结果（specs/070 FR-003）：按对话分组，最多 5 项命中 ── */
+.search-scanning {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 22px 12px;
+  font-size: 11px;
+  color: #71717a;
+}
+.search-results:not(:empty) + .search-scanning { padding: 10px 12px 6px; }
+.mini-spinner {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  border: 1.5px solid #2e2e36;
+  border-top-color: #6366f1;
+  border-radius: 50%;
+  animation: miniSpin 0.8s linear infinite;
+}
+@keyframes miniSpin { to { transform: rotate(360deg); } }
+.group { margin-bottom: 4px; }
+.group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #c1c1c6;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+.group-head:hover { background: #26262c; }
+.group-head.active { background: #242442; }
+.group-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #c1c1c6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-head.active .group-title { color: #fff; }
+.group-count { flex-shrink: 0; font-size: 10px; color: #71717a; white-space: nowrap; }
+.group-hits {
+  margin: 0 4px 4px 14px;
+  padding-left: 6px;
+  border-left: 1px solid #26262c;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.hit {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #c1c1c6;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+.hit:hover { background: #26262c; }
+.hit.active { background: #242442; box-shadow: inset 2px 0 0 #6366f1; }
+.hit-role {
+  flex-shrink: 0;
+  margin-top: 1px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 9.5px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+.hit-role.user { background: rgba(99, 102, 241, 0.18); color: #a5b4fc; }
+.hit-role.assistant { background: rgba(34, 197, 94, 0.14); color: #86efac; }
+.hit-snippet {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: #c1c1c6;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.hit-occ { flex-shrink: 0; margin-top: 1px; font-size: 10px; color: #71717a; }
+.group-more { padding: 3px 8px 5px 20px; font-size: 10.5px; color: #71717a; }
 
 /* 列表等待态：对话列表尚未从主进程取到（启动 / 刚切换工作区）。
    与「暂无对话」（.empty，列表已取到且为空）分开——core 未就绪时列表未知，不猜空。 */
@@ -989,4 +1132,30 @@ body.sidebar-resizing { cursor: col-resize; }
   }
   .files-menu-item { color: #27272a; }
   .files-menu-item:hover { background: #f4f4f5; color: #18181b; }
+}
+
+/* ── 侧栏搜索的浅色主题覆盖（specs/070） ── */
+@media (prefers-color-scheme: light) {
+  .search-clear { color: #71717a; }
+  .search-clear:hover { background: rgba(0, 0, 0, 0.07); color: #18181b; }
+  mark.search-hl { background: rgba(220, 38, 38, 0.12); color: #dc2626; }
+
+  .group-head { color: #3f3f46; }
+  .group-head:hover { background: #f4f4f5; }
+  .group-head.active { background: #eff0fe; }
+  .group-title { color: #3f3f46; }
+  .group-head.active .group-title { color: #18181b; }
+  .group-hits { border-left-color: #e4e4e7; }
+  .group-count, .group-more { color: #9ca3af; }
+  .search-scanning { color: #9ca3af; }
+  .mini-spinner { border-color: #e4e4e7; border-top-color: #6366f1; }
+  .hit { color: #3f3f46; }
+  .hit:hover { background: #f4f4f5; }
+  .hit.active { background: #eff0fe; }
+  .hit-role.user { background: rgba(99, 102, 241, 0.12); color: #4f46e5; }
+  .hit-role.assistant { background: rgba(22, 163, 74, 0.12); color: #15803d; }
+  .hit-snippet { color: #3f3f46; }
+  .hit-occ { color: #9ca3af; }
+  .empty-title { color: #3f3f46; }
+  .empty-sub { color: #9ca3af; }
 }

@@ -9,7 +9,7 @@ import type { SessionStatesStore } from '../sessionState';
 import { profileLog } from '../debug';
 import { handleStreamShowThinkingAnimation, handleStreamAiEnd, handleStreamQueryBegin, handleStreamQueryEnd, handleStreamStreamMessage, handleStreamStreamEnd, handleStreamCompressProgress } from './handlers/streamHandlers';
 import { handleToolAddMessage, handleToolUpdateToolArgs, handleToolUpdateToolStatus, handleToolToolProgress, handleToolRequestUserChoice, handleToolUserChoiceCanceled, handleToolToolMetaData } from './handlers/toolHandlers';
-import { handleConversationRewoundDone, handleConversationInitSessionState, handleConversationSetConversationListOwner, handleConversationSetCurrentFile, handleConversationSetTitle, handleConversationSetWorkMode, handleConversationConversationsData, handleConversationSessionRuntimeStates, handleConversationSessionTodos, handleConversationSessionCompletionAttention, handleConversationConversationLoaded, handleConversationMessagesReplaced, handleConversationQueuedMessage, handleConversationClearQueuedMessage, handleConversationSmartNamingResult, handleConversationExpandCompactDone } from './handlers/conversationHandlers';
+import { handleConversationRewoundDone, handleConversationInitSessionState, handleConversationSetConversationListOwner, handleConversationSetCurrentFile, handleConversationSetTitle, handleConversationSetWorkMode, handleConversationLocateMessage, handleConversationConversationsData, handleConversationSessionRuntimeStates, handleConversationSessionTodos, handleConversationSessionCompletionAttention, handleConversationConversationLoaded, handleConversationMessagesReplaced, handleConversationQueuedMessage, handleConversationClearQueuedMessage, handleConversationSmartNamingResult, handleConversationExpandCompactDone } from './handlers/conversationHandlers';
 import { handleConfigSetTheme, handleConfigSetModel, handleConfigSetAgentMode, handleConfigSetThinkingMode, handleConfigSetWebSearch, handleConfigSetMcpServers, handleConfigSetModels, handleConfigSetSkills, handleConfigSetWorkspaces, handleConfigContextLimitUpdated, handleConfigNotice, handleConfigSettingsDefaults, handleConfigSetNewConversationDefaults, handleConfigLlmConfigSaved, handleConfigShowLLMConfig, handleConfigBalanceUpdate, handleConfigFocusInput, handleConfigActivatePrewarmedView } from './handlers/configHandlers';
 import type { HandlerContext } from './handlers/handlerContext';
 import type { CompactArchiveView } from '../compactExpand';
@@ -108,6 +108,12 @@ export interface UseMessageHandlerProps {
   setSubAgentRole: (v: string | null) => void;
   /** 会话工作模式（spin = 输入框禁用；加载载荷与运行期 setWorkMode 都走这里） */
   setWorkMode: (v: 'normal' | 'spin') => void;
+  /** 内容搜索关键词（specs/070 FR-004）：空串 = 清除正文关键词高亮 */
+  setContentSearchQuery: (v: string) => void;
+  /** 内容搜索命中定位请求（specs/070 FR-004）：messageUuid 为 JSONL 行 uuid；messageText 供实时消息兜底 */
+  setLocateRequest: (
+    v: { messageUuid: string; messageText: string | null; requestId: number } | null,
+  ) => void;
   setAgentMode: (v: AgentMode) => void;
   setThinkingMode: (v: ThinkingMode | undefined) => void;
   /** undefined = 尚未从宿主获取到（保持等待态，不写猜测值） */
@@ -404,6 +410,9 @@ export function useMessageHandler(props: UseMessageHandlerProps): void {
           break;
         case 'setWorkMode':
           handleConversationSetWorkMode(msg, ctx);
+          break;
+        case 'locateMessage':
+          handleConversationLocateMessage(msg, ctx);
           break;
         case 'conversationsData':
           handleConversationConversationsData(msg, ctx);

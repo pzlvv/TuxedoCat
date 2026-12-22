@@ -96,6 +96,7 @@
     "unwatchWorkspaceFileRequested",
     "workViewChangesRequested",
     "workViewFileDiffRequested",
-    "remoteBashRequested"
+    "remoteBashRequested",
+    "conversationContentSearchRequested"
   ]
 }

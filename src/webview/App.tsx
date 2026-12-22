@@ -44,6 +44,7 @@ import { useMessageHandler } from './hooks/useMessageHandler';
 import { useAppHandlers } from './hooks/useAppHandlers';
 import { stripOnce } from './hooks/handlers/shared';
 import { shouldShowThinkingForWorkMode } from './thinkingVisibility';
+import { ContentSearchQueryContext } from './searchHighlight';
 import { profileLog } from './debug';
 
 // Profiling helper
@@ -440,6 +441,14 @@ const App = () => {
    */
   const [notices, setNotices] = useState<NoticeItem[]>([]);
   const noticeIdRef = useRef(0);
+  /** 内容搜索关键词（空串 = 无高亮；specs/070 FR-004）：宿主 locateMessage 下发 */
+  const [contentSearchQuery, setContentSearchQuery] = useState('');
+  /** 内容搜索命中定位请求（specs/070 FR-004）：messageUuid 为 JSONL 行 uuid */
+  const [locateRequest, setLocateRequest] = useState<{
+    messageUuid: string;
+    messageText: string | null;
+    requestId: number;
+  } | null>(null);
   /**
    * 时间线节点「从这里继续」（specs/039）：打开确认框前先算好规模（删多少条 / 回滚几个文件），
    * 让确认框直接显示，不在弹框时才遍历消息。规模与 core 的截断口径由
@@ -465,6 +474,11 @@ const App = () => {
   const dismissNotice = useCallback((id: number) => {
     setNotices((prev) => prev.filter((notice) => notice.id !== id));
   }, []);
+  /** 定位落定：找到则清空请求，找不到则提示目标消息已不存在（specs/070 AC-17） */
+  const handleLocateSettled = useCallback((found: boolean) => {
+    setLocateRequest(null);
+    if (!found) pushNotice('messagesView.locateTargetMissing', {}, 'info');
+  }, [pushNotice]);
   const currentSessionIdRef = useRef<string | null>(null);
   /** 统一设置当前会话 ID，同时同步 ref 和 window.__currentSessionId */
   const setCurrentSessionIdRef = useCallback((sid: string | null) => {
@@ -682,6 +696,8 @@ const App = () => {
     setSessionIdleVersion,
     setSessionTodos,
     setWorkMode,
+    setContentSearchQuery,
+    setLocateRequest,
     setCompletionAttention,
     setExpandedSubSessions, setProviderModels, setBalance, setBalanceCurrency, setIsUnlimited,
     setCurrentSessionIdRef, setLlmConfigPayload,
@@ -1644,6 +1660,7 @@ onClick={handleNewConversation}
         </div>
 
         {/* Messages Area */}
+        <ContentSearchQueryContext.Provider value={contentSearchQuery}>
         <MessagesView
           messages={messages}
           containerRef={messagesContainerRef}
@@ -1673,7 +1690,11 @@ onClick={handleNewConversation}
           // 忙判定（spec 039 FR-005）：读运行时快照的派生 `idle`，与 core 的忙守卫
           // （`Core::is_session_idle`）同一口径——只有空闲对话能回退。
           sessionIdle={currentSessionId ? getSessionIdleState(currentSessionId) : false}
+          // 内容搜索命中定位（specs/070 FR-004）：找到 / 找不到都回调落定
+          locateRequest={locateRequest}
+          onLocateSettled={handleLocateSettled}
         />
+        </ContentSearchQueryContext.Provider>
 
         {/* 「从这里继续」确认框（specs/039 FR-002）：不可逆操作，默认焦点在取消 */}
         {rewindTargetUuid ? (

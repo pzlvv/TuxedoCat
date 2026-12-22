@@ -30,6 +30,31 @@ contextBridge.exposeInMainWorld('sidebarAPI', {
   openConversation: (sessionId: string, project?: string): void => {
     ipcRenderer.send('sidebar:open-conversation', sessionId, project);
   },
+  /** 单会话正文内容搜索（specs/070）：宿主逐会话返回命中，侧栏搜到一个显示一个 */
+  searchConversationContent: (sessionId: string, project: string, query: string): Promise<unknown> => {
+    return ipcRenderer.invoke('sidebar:search-conversation-content', sessionId, project, query);
+  },
+  /** 内容搜索关键词同步（空串 = 退出内容搜索）：驱动对话视图高亮的新增 / 清除 */
+  setContentSearchQuery: (query: string): void => {
+    ipcRenderer.send('sidebar:set-content-search-query', query);
+  },
+  /** 打开对话并定位到指定消息（specs/070）；messageText 为命中正文块全文（定位兜底） */
+  openConversationAtMessage: (
+    sessionId: string,
+    project: string | undefined,
+    messageUuid: string,
+    query: string,
+    messageText: string,
+  ): void => {
+    ipcRenderer.send(
+      'sidebar:open-conversation-at-message',
+      sessionId,
+      project,
+      messageUuid,
+      query,
+      messageText,
+    );
+  },
   /** 侧栏 ⋯ 菜单查询发布状态（ready / blocked）。 */
   getWorkViewPublishState: (sessionId: string, project?: string): Promise<unknown> => {
     return ipcRenderer.invoke('sidebar:work-view-publish-state', sessionId, project);

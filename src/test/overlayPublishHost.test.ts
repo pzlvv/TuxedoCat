@@ -75,6 +75,7 @@ function otherHandlers(): Omit<
     watchWorkspaceFileRequested: async () => ({ ok: true }),
     remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async () => null,
+    conversationContentSearchRequested: async () => ({ ok: true, totalHits: 0, hits: [] }),
   };
 }
 

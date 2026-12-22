@@ -71,6 +71,9 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
 
     // 消息时间戳：优先使用存储的时间戳，否则使用当前时间
     const msgTimestamp = typeof (convMsg as any).timestamp === 'number' ? (convMsg as any).timestamp : Date.now();
+    // 消息的 JSONL 行 uuid（specs/039 / specs/070）：时间线节点 `data-node-id` 与内容搜索
+    // 定位都以它为身份；历史恢复消息必须带上，否则跳转到历史消息时找不到节点。
+    const restoredUuid = typeof (convMsg as any).uuid === 'string' ? ((convMsg as any).uuid as string) : undefined;
 
     // 转换系统消息
     if (convMsg.type === 'system') {
@@ -149,6 +152,7 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
         isCompactSummary: (convMsg as any).isCompactSummary === true,
         origin,
         meta: msgMetaClean,
+        messageUuid: restoredUuid,
         timestamp: msgTimestamp,
       });
       continue;
@@ -175,6 +179,7 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
           restoredMessages.push({
             role: 'thinking' as const,
             content: (block as any).thinking || '',
+            messageUuid: restoredUuid,
             timestamp: msgTimestamp,
           });
         } else if ((block as any).type === 'text') {
@@ -182,6 +187,7 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
           restoredMessages.push({
             role: 'assistant' as const,
             content: (block as any).text,
+            messageUuid: restoredUuid,
             timestamp: msgTimestamp,
           });
         } else if ((block as any).type === 'tool_use') {
@@ -200,6 +206,7 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
               toolArgs: normalizeToolInput(toolUse.input),
               toolCallId: toolUseId,
               status: 'fail',
+              messageUuid: restoredUuid,
               timestamp: msgTimestamp,
             });
             continue;
@@ -309,6 +316,7 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
             toolArgs,
             toolCallId: toolUseId,
             status,
+            messageUuid: restoredUuid,
             timestamp: msgTimestamp,
             toolResultTimestamp: result?.timestamp,
           });
@@ -515,6 +523,8 @@ export function toUiMessage(msg: MessageData): Message {
     param: msg.param,
     filePath: msg.filePath,
     fileSelectedLines: msg.fileSelectedLines,
+    // JSONL 行身份（specs/039 / specs/070）：时间线节点与内容搜索定位都靠它
+    messageUuid: msg.messageUuid,
     toolName: msg.toolName,
     // 统一归一化为对象：compact 归档展开等路径可能直接透传历史 input，
     // 其中可能存在被 double-encode 成字符串的入参。

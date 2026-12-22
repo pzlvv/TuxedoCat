@@ -183,6 +183,7 @@ import { publishFromSidebar } from './sidebarPublish.js';
 import { getPreferenceDialogHtml, type PreferenceDialogState } from './preferenceDialogHtml.js';
 import { clampSoundVolume, readSoundSettings, type SoundSettings } from './soundSettings.js';
 import {
+  requestConversationContentSearch,
   requestSmartNaming,
   requestWorkViewChanges,
   requestWorkViewFileDiff,
@@ -198,6 +199,14 @@ import {
  * project.json，源码不出现产品字面量。
  */
 const E2E_SLOW_LIST_ENV = `${ENV_PREFIX}_E2E_SLOW_LIST_MS`;
+
+/**
+ * e2e 专用的侧栏单会话内容搜索应答延迟开关（`<envPrefix>_E2E_SLOW_SEARCH_MS`）。
+ *
+ * 只在请求处理时按当前环境变量取延迟（e2e 经 evaluateInMain 临时设置 / 清除），
+ * 让「搜索中 / 搜出一个显示一个」的中间态可稳定观测；未设置时无开销、不改产品行为。
+ */
+const E2E_SLOW_SEARCH_ENV = `${ENV_PREFIX}_E2E_SLOW_SEARCH_MS`;
 
 /**
  * e2e 专用的远端取数计数开关（`<envPrefix>_E2E_REMOTE_GIT_OPS`）。
@@ -313,6 +322,43 @@ let sidebarView: WebContentsView | undefined;
 /** 顶部自绘标题栏（品牌区 + 菜单按钮 + 窗口控制按钮） */
 let titlebarView: WebContentsView | undefined;
 let chatViews: ChatViewManager | undefined;
+/**
+ * 侧栏内容搜索关键词（specs/070 FR-004）：空串 = 未处于内容搜索。
+ * 内容搜索期间新打开的对话在装载完成时补发一次高亮（不定位）。
+ */
+let sidebarContentSearchQuery = '';
+/**
+ * 等待目标会话装载完成后要定位的消息（单槽）：后一次点击覆盖前一次，保证「最后一次
+ * 点击为准」（specs/070 AC-15）；会话装载完成（`ui.onConversationLoaded`）时消费。
+ */
+let pendingSidebarLocate: {
+  sessionId: string;
+  messageUuid: string;
+  query: string;
+  messageText: string;
+} | null = null;
+/** `locateMessage.requestId` 递增源：同一目标的重复点击也能重新触发 webview 定位 */
+let sidebarLocateRequestSeq = 0;
+
+/** 向指定会话视图下发定位 / 关键词高亮消息（specs/070 FR-004）；路由不到视图时 no-op */
+function sendSidebarLocateMessage(
+  sessionId: string,
+  messageUuid: string | null,
+  query: string,
+  messageText: string | null,
+): void {
+  sidebarLocateRequestSeq += 1;
+  // 直发已登记视图：不经过 UIHost.sendToWebview 的「路由不到就退活动视图」兜底，
+  // 避免定位消息误落到另一个对话（目标视图不在时到此即止）。
+  chatViews?.sendTo(sessionId, {
+    type: 'locateMessage',
+    sessionId,
+    messageUuid,
+    messageText,
+    query,
+    requestId: sidebarLocateRequestSeq,
+  });
+}
 /**
  * 自绘下拉菜单视图（主窗口内的 WebContentsView，按需创建后复用）。
  *
@@ -5529,6 +5575,69 @@ function setupIpc(): void {
     openConversationFromSidebar(sessionId, project);
   });
 
+  // ── 侧栏搜索（specs/070）：内容搜索按单会话向 Core 取数；命中定位经 host → webview 下发 ──
+  ipcMain.handle('sidebar:search-conversation-content', async (
+    event,
+    sessionId: unknown,
+    project: unknown,
+    query: unknown,
+  ) => {
+    if (!isSidebarSender(event.sender)) {
+      throw new Error('unauthorized: sidebar:search-conversation-content');
+    }
+    if (typeof sessionId !== 'string' || !sessionId) throw new Error('invalid sessionId');
+    if (typeof project !== 'string' || !project) throw new Error('invalid project');
+    if (typeof query !== 'string' || !query.trim()) throw new Error('invalid query');
+    const e2eSlowSearchMs = Number(process.env[E2E_SLOW_SEARCH_ENV]);
+    if (e2eSlowSearchMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, e2eSlowSearchMs));
+    }
+    return requestConversationContentSearch({
+      sessionId,
+      workspacePath: project,
+      query: query.trim(),
+    });
+  });
+
+  // 内容搜索激活 / 退出：把当前关键词同步给已打开的对话视图（高亮新增 / 清除）
+  ipcMain.on('sidebar:set-content-search-query', (event, query: unknown) => {
+    if (!isSidebarSender(event.sender)) return;
+    if (typeof query !== 'string') return;
+    const normalized = query.trim();
+    sidebarContentSearchQuery = normalized;
+    if (!normalized || (pendingSidebarLocate && pendingSidebarLocate.query !== normalized)) {
+      pendingSidebarLocate = null;
+    }
+    for (const sid of chatViews?.getLoadedSessionIds() ?? []) {
+      sendSidebarLocateMessage(sid, null, normalized, null);
+    }
+  });
+
+  // 点击内容命中：打开对应对话并定位消息；会话尚未装载完成时等装载完成再下发
+  ipcMain.on('sidebar:open-conversation-at-message', (
+    event,
+    sessionId: unknown,
+    project: unknown,
+    messageUuid: unknown,
+    query: unknown,
+    messageText: unknown,
+  ) => {
+    if (!isSidebarSender(event.sender)) return;
+    if (typeof sessionId !== 'string' || !sessionId) return;
+    if (typeof messageUuid !== 'string' || !messageUuid) return;
+    if (typeof project !== 'string' || !project) return;
+    const searchQuery = typeof query === 'string' ? query.trim() : '';
+    const hitText = typeof messageText === 'string' ? messageText : '';
+    // 新的一次点击作废之前的待定位（最后一次点击为准）
+    pendingSidebarLocate = null;
+    if (!openConversationFromSidebar(sessionId, project)) return;
+    if (chatViews?.getLoadedSessionIds().includes(sessionId)) {
+      sendSidebarLocateMessage(sessionId, messageUuid, searchQuery, hitText);
+    } else {
+      pendingSidebarLocate = { sessionId, messageUuid, query: searchQuery, messageText: hitText };
+    }
+  });
+
   ipcMain.on('sidebar:new-conversation', () => {
     // 锁期间不新建（specs/059 FR-007）：侧栏在视图之外，这里是唯一拦截点
     if (isConversationSwitchLocked(null)) {
@@ -6324,8 +6433,22 @@ function initCore(): void {
   // - 内容装载完成 → 这一刻才算「已打开」（侧栏绿点 / UserChoiceQueue 的 open 判据）；
   // - Core 拒绝打开（同一对话已被另一个实例持有，specs/032 / US-66）→ 撤销本次新建的
   //   视图并回到打开前那条对话，界面停在原位置（不许停在 loading、不许亮绿点）。
-  ui.onConversationLoaded = (sessionId) => chatViews?.revealOpen(sessionId);
-  ui.onConversationOpenRejected = (sessionId) => chatViews?.rejectPendingOpen(sessionId);
+  ui.onConversationLoaded = (sessionId) => {
+    chatViews?.revealOpen(sessionId);
+    // 侧栏搜索的落定出口（specs/070 FR-004）：待定位命中在会话装载完成后下发；
+    // 内容搜索期间新打开的对话补发关键词高亮（只高亮、不定位）。
+    const pending = pendingSidebarLocate;
+    if (pending && pending.sessionId === sessionId) {
+      pendingSidebarLocate = null;
+      sendSidebarLocateMessage(sessionId, pending.messageUuid, pending.query, pending.messageText);
+    } else if (sidebarContentSearchQuery) {
+      sendSidebarLocateMessage(sessionId, null, sidebarContentSearchQuery, null);
+    }
+  };
+  ui.onConversationOpenRejected = (sessionId) => {
+    if (pendingSidebarLocate?.sessionId === sessionId) pendingSidebarLocate = null;
+    chatViews?.rejectPendingOpen(sessionId);
+  };
 
   console.log(`[bootstrap] ${JSON.stringify(bootstrapSnapshot())}`);
   // 退出路径（will-quit）复用同一份 core 清理入口

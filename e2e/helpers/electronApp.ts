@@ -562,19 +562,25 @@ export async function launchApp(options: {
           if (sidebar && !sidebar.isClosed()) {
             try {
               const info = await sidebar.evaluate(() => ({
-                ids: Array.from(document.querySelectorAll('#list .item[data-session-id]'))
-                  .map((el) => el.getAttribute('data-session-id') ?? ''),
-                active: document.querySelector('#list .item.active')?.getAttribute('data-session-id') ?? null,
+                // 标题过滤列表（.item）与内容搜索结果分组（.group / .group-head.active）都算
+                // 当前列出的会话：搜索内容态下没有 .item，仍要能定位活动会话视图。
+                ids: Array.from(
+                  document.querySelectorAll('#list .item[data-session-id], #list .group[data-session-id]'),
+                ).map((el) => el.getAttribute('data-session-id') ?? ''),
+                active: document.querySelector(
+                  '#list .item.active[data-session-id], #list .group-head.active[data-session-id]',
+                )?.getAttribute('data-session-id') ?? null,
               }));
               listed = new Set(info.ids.filter(Boolean));
               activeId = info.active;
             } catch { /* 侧栏正被移除（悬浮窗切换） */ }
           }
           const pick =
+            // 已打开的会话视图：侧栏活动项匹配——优先于「不在列表」规则：内容搜索结果
+            // 态下活动会话可能没有命中而不在侧栏可见列表里，按未落盘新对话处理会串到别的视图
+            candidates.find((c) => activeId && c.sid === activeId)
             // 新建对话视图：会话不在当前列表里（尚未落盘）
-            candidates.find((c) => c.sid && !listed.has(c.sid))
-            // 已打开的会话视图：侧栏活动项匹配
-            ?? candidates.find((c) => activeId && c.sid === activeId)
+            ?? candidates.find((c) => c.sid && !listed.has(c.sid))
             ?? candidates[candidates.length - 1];
           resolve(pick.page);
           return;

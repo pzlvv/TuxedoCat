@@ -581,6 +581,7 @@ async function run(): Promise<void> {
       watchWorkspaceFileRequested: async () => ({ ok: true as const }),
       remoteBashRequested: async () => ({ error: 'not supported' }),
       unwatchWorkspaceFileRequested: async () => null,
+      conversationContentSearchRequested: async () => ({ ok: true as const, totalHits: 0, hits: [] }),
     };
     core.bus.onUiRequests(handlers);
     check('onUiRequests rejects a second registration', throws(() => core.bus.onUiRequests(handlers)));

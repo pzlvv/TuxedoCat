@@ -192,6 +192,8 @@ pub(super) fn is_slow_ui_request(request: &Value) -> bool {
             // 发布状态要拉起视图 / 跑 git；发布要生成 bundle 并写真实仓库（specs/065）
             | Some("workViewPublishStateRequested")
             | Some("workViewPublishRequested")
+            // 内容搜索要读会话 JSONL 并解析全部消息（specs/070），大对话不能阻塞帧循环
+            | Some("conversationContentSearchRequested")
     )
 }
 

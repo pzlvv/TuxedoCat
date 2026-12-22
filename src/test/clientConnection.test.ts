@@ -393,6 +393,70 @@ async function run(): Promise<void> {
     await harness.client.closeAll();
   }
 
+  // ── 5a2. 会话正文内容搜索按 workspacePath 路由（specs/070 FR-002 / AC-8）──
+  // 侧栏搜索的会话大多尚未装载，sessionToConnection 表里没有记录；必须按 workspacePath
+  // 找到会话所属工作目录的 Connection（本地判等 / 远程逐字比较），不能落到活动连接。
+  {
+    const harness = createClientHarness();
+    harness.client.openWorkspace(WS_A);
+    harness.client.openWorkspace(WS_B);
+    harness.readyAll();
+    harness.client.activateWorkspace(WS_A);
+
+    await harness.client.requestCore({
+      type: 'conversationContentSearchRequested',
+      sessionId: 'unopened-session',
+      workspacePath: WS_B.path,
+      query: '缓存',
+    });
+    check(
+      '内容搜索按 workspacePath 路由到 B 的 Connection',
+      harness.channels[1].requests.some((r) => r.type === 'conversationContentSearchRequested'),
+    );
+    check(
+      '内容搜索不落到活动连接 A',
+      !harness.channels[0].requests.some((r) => r.type === 'conversationContentSearchRequested'),
+    );
+
+    // 远程工作区：workspacePath 是远端路径，逐字匹配路由到远程 Connection
+    const remoteRef = remoteWorkspaceRef(
+      { host: '10.0.0.9', port: 22, user: 'pz', auth: { kind: 'sshPassword', password: 'pw' } },
+      '/home/pz/remote-proj',
+    );
+    harness.client.openWorkspace(remoteRef);
+    harness.readyAll();
+    await harness.client.requestCore({
+      type: 'conversationContentSearchRequested',
+      sessionId: 'remote-unopened-session',
+      workspacePath: '/home/pz/remote-proj',
+      query: '缓存',
+    });
+    const remoteChannel = harness.channels[2];
+    check(
+      '内容搜索按远程 workspacePath 路由到远程 Connection',
+      remoteChannel.requests.some((r) => r.type === 'conversationContentSearchRequested'),
+    );
+    check(
+      '远程内容搜索不落到本地活动连接',
+      !harness.channels[0].requests.some((r) => r.type === 'conversationContentSearchRequested'),
+    );
+
+    // 工作区不在打开集合：给不出唯一 Connection 时 reject，不退回活动连接
+    let rejected = false;
+    await harness.client
+      .requestCore({
+        type: 'conversationContentSearchRequested',
+        sessionId: 'whatever',
+        workspacePath: 'D:/repo/not-open',
+        query: '缓存',
+      })
+      .catch(() => {
+        rejected = true;
+      });
+    check('内容搜索工作区未打开时报错，不退回活动连接', rejected);
+    await harness.client.closeAll();
+  }
+
   // ── 5b. 远程工作区：按工作区路径登记归属（file-only 匹配会漏掉远程） ──
   {
     const harness = createClientHarness();

@@ -1602,3 +1602,257 @@ fn compact_archive_skips_half_written_lines() {
         append_compact_archive("s1", PROJECT, &[user_message("下一次压缩", "g2-a")]).unwrap();
     assert_eq!(generation, 2);
 }
+
+#[test]
+fn search_conversation_content_only_matches_user_and_assistant_text_blocks() {
+    let _sandbox = Sandbox::new("history-content-search-scope");
+    create_conversation("s1", PROJECT, json!({ "sessionId": "s1" })).unwrap();
+    append_message("s1", PROJECT, &user_message("第一条 缓存 缓存", "u1"), None).unwrap();
+    let assistant = json!({
+        "type": "assistant",
+        "uuid": "a1",
+        "message": {
+            "role": "assistant",
+            "content": [
+                { "type": "thinking", "thinking": "思考里也有 缓存" },
+                { "type": "text", "text": "正文里提到缓存一次" },
+                { "type": "tool_use", "id": "t1", "name": "Bash", "input": { "command": "echo 缓存" } }
+            ]
+        }
+    });
+    append_message("s1", PROJECT, &assistant, Some("u1")).unwrap();
+    let user_with_tool = json!({
+        "type": "user",
+        "uuid": "u2",
+        "message": {
+            "role": "user",
+            "content": [
+                { "type": "tool_result", "tool_use_id": "t1", "content": "工具输出 缓存" },
+                { "type": "text", "text": "后续又问到 CACHE" }
+            ]
+        }
+    });
+    append_message("s1", PROJECT, &user_with_tool, Some("a1")).unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "system",
+            "uuid": "sys1",
+            "subtype": "compact_boundary",
+            "message": { "role": "system", "content": "缓存" }
+        }),
+        Some("u2"),
+    )
+    .unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "user",
+            "uuid": "sum1",
+            "isCompactSummary": true,
+            "message": { "role": "user", "content": "摘要里也有 缓存" }
+        }),
+        Some("sys1"),
+    )
+    .unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "user",
+            "uuid": "silent1",
+            "silent": true,
+            "message": { "role": "user", "content": "静默 缓存" }
+        }),
+        Some("sum1"),
+    )
+    .unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "user",
+            "uuid": "meta1",
+            "isMeta": true,
+            "message": { "role": "user", "content": "元消息 缓存" }
+        }),
+        Some("silent1"),
+    )
+    .unwrap();
+    append_compact_archive("s1", PROJECT, &[user_message("归档里的 缓存", "arch-u1")]).unwrap();
+
+    let (hits, total_hits) = search_conversation_content("s1", PROJECT, "缓存").unwrap();
+    assert_eq!(total_hits, 2, "只计数用户 / 助手正文文本块");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0]["messageId"], "u1");
+    assert_eq!(hits[0]["role"], "user");
+    assert_eq!(hits[0]["occurrences"], 2, "同一正文块多次出现只占一项");
+    assert_eq!(hits[1]["messageId"], "a1");
+    assert_eq!(hits[1]["role"], "assistant");
+    assert_eq!(hits[1]["occurrences"], 1);
+
+    // 大小写不敏感；用户数组 content 里的 text 块可命中
+    let (case_hits, case_total) = search_conversation_content("s1", PROJECT, "cache").unwrap();
+    assert_eq!(case_total, 1);
+    assert_eq!(case_hits[0]["messageId"], "u2");
+    assert_eq!(case_hits[0]["occurrences"], 1);
+
+    // tool_use 入参 / tool_result / thinking / 摘要 / 归档里的词不命中
+    for excluded in [
+        "工具输出",
+        "echo 缓存",
+        "思考里也有",
+        "摘要里也有",
+        "归档里的",
+    ] {
+        let (_, total) = search_conversation_content("s1", PROJECT, excluded).unwrap();
+        assert_eq!(total, 0, "排除内容不应命中: {excluded}");
+    }
+}
+
+#[test]
+fn search_conversation_content_caps_hits_at_limit_and_keeps_message_order() {
+    let _sandbox = Sandbox::new("history-content-search-cap");
+    create_conversation("s1", PROJECT, json!({ "sessionId": "s1" })).unwrap();
+    let mut parent: Option<String> = None;
+    for index in 0..8 {
+        let uuid = format!("u{index}");
+        let message = user_message(&format!("第 {index} 条 缓存"), &uuid);
+        append_message("s1", PROJECT, &message, parent.as_deref()).unwrap();
+        parent = Some(uuid);
+    }
+
+    let (hits, total_hits) = search_conversation_content("s1", PROJECT, "缓存").unwrap();
+    assert_eq!(total_hits, 8);
+    assert_eq!(hits.len(), CONTENT_SEARCH_HIT_LIMIT);
+    let ids: Vec<&str> = hits
+        .iter()
+        .map(|hit| hit["messageId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["u0", "u1", "u2", "u3", "u4"]);
+}
+
+#[test]
+fn search_conversation_content_is_literal_and_handles_missing_or_bad_input() {
+    let _sandbox = Sandbox::new("history-content-search-literal");
+    create_conversation("s1", PROJECT, json!({ "sessionId": "s1" })).unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &user_message("价格 a.b 与 aXb 都在这里", "u1"),
+        None,
+    )
+    .unwrap();
+
+    // 正则元字符按字面匹配，且查询首尾空白被忽略
+    let (hits, total) = search_conversation_content("s1", PROJECT, "  a.b  ").unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(hits[0]["occurrences"], 1);
+
+    // 文件尚不存在（新会话未落盘）按空会话处理
+    let (missing_hits, missing_total) =
+        search_conversation_content("not-written-yet", PROJECT, "缓存").unwrap();
+    assert!(missing_hits.is_empty());
+    assert_eq!(missing_total, 0);
+
+    // 非法 sessionId / 空查询请求返回 Err
+    assert!(search_conversation_content("../evil", PROJECT, "缓存").is_err());
+    assert!(search_conversation_content("s1", PROJECT, "   ").is_err());
+}
+
+#[test]
+fn search_conversation_content_excludes_bash_and_subagent_auto_notifications() {
+    let _sandbox = Sandbox::new("history-content-search-auto-origin");
+    create_conversation("s1", PROJECT, json!({ "sessionId": "s1" })).unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "user",
+            "uuid": "u1",
+            "origin": "user",
+            "message": { "role": "user", "content": "真实用户输入 专属词" }
+        }),
+        None,
+    )
+    .unwrap();
+    append_message(
+        "s1",
+        PROJECT,
+        &json!({
+            "type": "assistant",
+            "uuid": "a1",
+            "message": {
+                "role": "assistant",
+                "content": [{ "type": "text", "text": "助手输出 专属词" }]
+            }
+        }),
+        Some("u1"),
+    )
+    .unwrap();
+    let auto_messages = [
+        (
+            "b1",
+            json!({
+                "type": "user",
+                "uuid": "b1",
+                "origin": "bash",
+                "message": { "role": "user", "content": "后台命令完成 专属词" }
+            }),
+        ),
+        (
+            "g1",
+            json!({
+                "type": "user",
+                "uuid": "g1",
+                "origin": "agent",
+                "message": { "role": "user", "content": "子代理回复 专属词" }
+            }),
+        ),
+        (
+            "legacy-bash",
+            json!({
+                "type": "user",
+                "uuid": "legacy-bash",
+                "fromBashTask": true,
+                "message": { "role": "user", "content": "旧格式后台通知 专属词" }
+            }),
+        ),
+        (
+            "legacy-agent",
+            json!({
+                "type": "user",
+                "uuid": "legacy-agent",
+                "fromSubAgent": true,
+                "message": { "role": "user", "content": "旧格式子代理通知 专属词" }
+            }),
+        ),
+    ];
+    let mut parent = "a1".to_string();
+    for (uuid, message) in &auto_messages {
+        append_message("s1", PROJECT, message, Some(&parent)).unwrap();
+        parent = (*uuid).to_string();
+    }
+
+    // 自动通知里的正文不命中：只剩真实用户输入 + assistant 输出两项
+    let (hits, total_hits) = search_conversation_content("s1", PROJECT, "专属词").unwrap();
+    assert_eq!(total_hits, 2);
+    let ids: Vec<&str> = hits
+        .iter()
+        .map(|hit| hit["messageId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["u1", "a1"]);
+
+    // 只在 bash / 子代理通知里出现的词必须搜不到
+    for phrase in [
+        "后台命令完成",
+        "子代理回复",
+        "旧格式后台通知",
+        "旧格式子代理通知",
+    ] {
+        let (_, total) = search_conversation_content("s1", PROJECT, phrase).unwrap();
+        assert_eq!(total, 0, "自动通知不应参与搜索: {phrase}");
+    }
+}

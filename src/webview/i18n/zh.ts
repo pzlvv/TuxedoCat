@@ -410,6 +410,7 @@ export const zhDict: Record<string, string> = {
   'messagesView.copied': '已复制',
   'messagesView.copy': '复制',
   'messagesView.expandCompactHistory': '展开压缩的对话历史',
+  'messagesView.locateTargetMissing': '目标消息已不存在',
   'messagesView.streamStatsPrefill': 'Prefill: {prefill}s | {decode}',
   'messagesView.streamStats': 'Decode: {count} {unit} in {time}s ({rate} {unit}/s)',
   'messagesView.streamStatsNoRate': 'Decode: {count} {unit} in {time}s',

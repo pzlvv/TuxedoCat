@@ -2973,3 +2973,72 @@ fn compact_archive_display_backfills_legacy_archives() {
     assert_eq!(contents, vec!["旧格式原文", "本次摘要", "保留区"]);
     assert_eq!(display["generationStarts"], json!([0]), "旧归档算一代");
 }
+
+#[test]
+fn dispatch_ui_request_content_search_reports_hits_and_single_conversation_errors() {
+    let sandbox = Sandbox::new("main-content-search-request");
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    history::create_conversation("s1", &project, json!({ "sessionId": "s1" })).unwrap();
+    history::append_message(
+        "s1",
+        &project,
+        &json!({
+            "type": "user",
+            "uuid": "u1",
+            "message": { "role": "user", "content": "搜索目标 缓存 缓存" }
+        }),
+        None,
+    )
+    .unwrap();
+
+    let response = dispatch_ui_request(
+        &test_core(),
+        &json!({
+            "type": "conversationContentSearchRequested",
+            "sessionId": "s1",
+            "workspacePath": project,
+            "query": "缓存"
+        }),
+    )
+    .unwrap();
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["totalHits"], 1);
+    assert_eq!(response["hits"][0]["messageId"], "u1");
+    assert_eq!(response["hits"][0]["occurrences"], 2);
+
+    // 缺字段 / 空白查询是请求非法（Err），不是业务失败
+    assert!(dispatch_ui_request(
+        &test_core(),
+        &json!({ "type": "conversationContentSearchRequested", "sessionId": "s1", "workspacePath": project }),
+    )
+    .is_err());
+    assert!(dispatch_ui_request(
+        &test_core(),
+        &json!({
+            "type": "conversationContentSearchRequested",
+            "sessionId": "s1",
+            "workspacePath": project,
+            "query": "   "
+        }),
+    )
+    .is_err());
+
+    // 单会话读取失败：ok:false 带原因，不抛成整体请求错误
+    let dir = sandbox.conversation_dir(&project);
+    std::fs::remove_file(dir.join("s1.jsonl")).unwrap();
+    std::fs::create_dir(dir.join("s1.jsonl")).unwrap();
+    let failure = dispatch_ui_request(
+        &test_core(),
+        &json!({
+            "type": "conversationContentSearchRequested",
+            "sessionId": "s1",
+            "workspacePath": project,
+            "query": "缓存"
+        }),
+    )
+    .unwrap();
+    assert_eq!(failure["ok"], false);
+    assert!(failure["error"]
+        .as_str()
+        .is_some_and(|error| !error.is_empty()));
+}
