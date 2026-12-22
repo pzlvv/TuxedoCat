@@ -710,14 +710,23 @@ fn start_lock_is_abandoned(path: &Path, stale_after: Duration) -> bool {
     }
 }
 
-/// 持有者进程是否还活着。远程机器只支持 Linux，直接查 `/proc`；其它平台查不了
-/// 也不猜：按活着处理，交给 mtime 老化兜底（Windows 本机调试 `start` 的路径）。
+/// 持有者进程是否还活着。Linux 查 `/proc`；其它 Unix（macOS）用 `kill(pid, 0)` 探测；
+/// 非 Unix 平台查不了也不猜：按活着处理，交给 mtime 老化兜底。
 fn process_alive(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
         Path::new(&format!("/proc/{pid}")).exists()
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // SAFETY: 信号 0 只做存在性检查，不投递任何信号；EPERM(1) 说明进程存在但无权限发信号
+        let result = unsafe { kill(pid as i32, 0) };
+        result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(1)
+    }
+    #[cfg(not(unix))]
     {
         let _ = pid;
         true
@@ -919,7 +928,10 @@ pub fn run_kill() -> i32 {
                     return 1;
                 }
             };
+            #[cfg(target_os = "linux")]
             let pids = find_daemon_pids(Path::new("/proc"), &exe);
+            #[cfg(not(target_os = "linux"))]
+            let pids = find_daemon_pids_native(&exe);
             if pids.is_empty() {
                 diag!(
                     "[core] remote: no daemon process found; remove {} manually",
@@ -1027,6 +1039,9 @@ fn is_connection_lost(error: &std::io::Error) -> bool {
 /// 扫描 `proc_root`（生产环境是 `/proc`），找出「本可执行文件 + `start-daemon`」的
 /// 进程号。daemon 是唯一以这对参数启动的进程（CLI 其它动作都是短命的），精确匹配
 /// `argv[0]` 与 `argv[1]`，不靠名字模式，不会误杀。
+///
+/// 只在 Linux 生产路径使用；测试在所有平台用假 `/proc` 目录覆盖它。
+#[cfg(any(target_os = "linux", test))]
 fn find_daemon_pids(proc_root: &Path, exe: &Path) -> Vec<u32> {
     let entries = match std::fs::read_dir(proc_root) {
         Ok(entries) => entries,
@@ -1048,11 +1063,13 @@ fn find_daemon_pids(proc_root: &Path, exe: &Path) -> Vec<u32> {
 }
 
 /// `argv[0] == exe && argv[1] == "start-daemon"`（见 `find_daemon_pids`）。
+#[cfg(any(target_os = "linux", test))]
 fn matches_daemon_cmdline(argv: &[String], exe: &Path) -> bool {
     argv.len() >= 2 && Path::new(&argv[0]) == exe && argv[1] == "start-daemon"
 }
 
 /// 读 `/proc/<pid>/cmdline`（NUL 分隔）；读不出按空处理。
+#[cfg(any(target_os = "linux", test))]
 fn read_cmdline(proc_root: &Path, pid: u32) -> Vec<String> {
     let raw = std::fs::read_to_string(proc_root.join(pid.to_string()).join("cmdline"))
         .unwrap_or_default();
@@ -1060,6 +1077,57 @@ fn read_cmdline(proc_root: &Path, pid: u32) -> Vec<String> {
         .filter(|arg| !arg.is_empty())
         .map(|arg| arg.to_string())
         .collect()
+}
+
+/// `ps` 的 `command` 列是否指向「本可执行文件 + `start-daemon`」（macOS 兜底强杀用）。
+#[cfg(any(not(target_os = "linux"), test))]
+fn matches_daemon_command_line(command: &str, exe: &Path) -> bool {
+    let exe_text = exe.to_string_lossy();
+    let Some(rest) = command.trim_end().strip_prefix(exe_text.as_ref()) else {
+        return false;
+    };
+    rest == " start-daemon" || rest.starts_with(" start-daemon ")
+}
+
+/// 从 `ps -axww -o pid=,command=` 的输出里挑出「本可执行文件 + `start-daemon`」的进程号。
+///
+/// macOS 没有 `/proc`，`kill` 挂死 daemon 时的兜底强杀走这里（Linux 仍扫描 `/proc`）。
+#[cfg(any(not(target_os = "linux"), test))]
+fn parse_daemon_pids_ps(output: &str, exe: &Path) -> Vec<u32> {
+    let me = std::process::id();
+    let mut pids = Vec::new();
+    for line in output.lines() {
+        let Some(ws) = line.find(|c: char| c.is_whitespace()) else {
+            continue;
+        };
+        let Ok(pid) = line[..ws].parse::<u32>() else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        if matches_daemon_command_line(line[ws..].trim_start(), exe) {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+/// 非 Linux 平台的进程兜底：`ps` 查命令行（macOS 可用；其他平台查不到即返回空，
+/// 由调用方报「没找到 daemon 进程」）。
+#[cfg(not(target_os = "linux"))]
+fn find_daemon_pids_native(exe: &Path) -> Vec<u32> {
+    let mut command = Command::new("ps");
+    command.args(["-axww", "-o", "pid=,command="]);
+    // 与其它 Core 侧 spawn 同口径：仅 Windows 设 CREATE_NO_WINDOW，避免闪控制台窗口。
+    crate::util::hide_console(&mut command);
+    let result = command.output();
+    match result {
+        Ok(output) if output.status.success() => {
+            parse_daemon_pids_ps(&String::from_utf8_lossy(&output.stdout), exe)
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// 结束一个进程（`kill -9`）；失败返回 false。

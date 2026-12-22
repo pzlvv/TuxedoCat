@@ -313,7 +313,7 @@ async function ensureRemoteBundledTools(
       home,
       REMOTE_DEPLOY_ROOT,
       coreDeployToolPath(tool.dir),
-      bundledToolFileName(tool.dir, 'linux'),
+      bundledToolFileName(tool.dir, target.platform),
     );
     if ((await ssh.stat(remote)).exists) continue;
 
@@ -390,7 +390,8 @@ export async function detectRemoteTarget(ssh: RemoteSsh): Promise<RemoteTarget> 
     throw new Error(`remote "uname -sm" failed: ${result.stderr.trim() || 'no output'}`);
   }
   const [system, machine] = result.stdout.trim().split(/\s+/);
-  const platform = system === 'Linux' ? 'linux' : null;
+  const platform =
+    system === 'Linux' ? 'linux' : system === 'Darwin' ? 'darwin' : null;
   if (!platform) {
     throw new Error(
       `remote platform "${system ?? 'unknown'}" is not supported by the bundled Core; `
@@ -405,6 +406,13 @@ export async function detectRemoteTarget(ssh: RemoteSsh): Promise<RemoteTarget> 
   if (!arch) {
     throw new Error(
       `remote architecture "${machine ?? 'unknown'}" is not supported by the bundled Core.`,
+    );
+  }
+  // macOS 只随包 arm64（Apple Silicon）产物；Intel Mac 明确拒绝而不是猜目录
+  if (platform === 'darwin' && arch !== 'arm64') {
+    throw new Error(
+      `remote platform "${system} ${machine}" is not supported by the bundled Core; `
+      + 'only arm64 macOS is bundled.',
     );
   }
   return { platform, arch };
@@ -427,7 +435,7 @@ export function splitEndpoint(endpoint: string): { host: string; port: number } 
   return { host, port };
 }
 
-/** POSIX 路径拼接：远端是 Linux，分隔符恒为 `/` */
+/** POSIX 路径拼接：远端是 Linux / macOS，分隔符恒为 `/` */
 function posixJoin(...parts: readonly string[]): string {
   return parts
     .filter((part) => part.length > 0)

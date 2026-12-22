@@ -1,0 +1,18 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'
+current-version: 3903.1
+exports:
+  - targets:     [ arm64-macos ]
+    symbols:     [ _CFArrayAppendValue, _CFArrayCreateMutable, _CFArrayGetCount,
+                   _CFArrayGetValueAtIndex, _CFArrayInsertValueAtIndex, _CFArrayRemoveValueAtIndex,
+                   _CFCopyDescription, _CFRelease, _CFRunLoopGetCurrent, _CFRunLoopIsWaiting,
+                   _CFRunLoopRun, _CFRunLoopStop, _CFShow, _CFShowStr, _CFStringCompare,
+                   _CFStringCreateWithCString, _CFStringGetCString, _CFStringGetCStringPtr,
+                   _CFURLCopyAbsoluteURL, _CFURLCopyFileSystemPath, _CFURLCopyLastPathComponent,
+                   _CFURLCreateCopyAppendingPathComponent, _CFURLCreateCopyDeletingLastPathComponent,
+                   _CFURLCreateFilePathURL, _CFURLCreateFileReferenceURL,
+                   _CFURLCreateFromFileSystemRepresentation, _CFURLResourceIsReachable,
+                   _kCFRunLoopDefaultMode, _kCFTypeArrayCallBacks ]
+...

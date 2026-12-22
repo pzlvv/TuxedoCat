@@ -373,7 +373,8 @@ async function run(): Promise<void> {
     check('platform dir win32/arm64', corePlatformDir('win32', 'arm64') === 'arm64-win32');
     check('platform dir linux/x64', corePlatformDir('linux', 'x64') === 'x64-linux');
     check('platform dir linux/arm64', corePlatformDir('linux', 'arm64') === 'arm64-linux');
-    check('platform dir darwin unsupported', corePlatformDir('darwin', 'arm64') === null);
+    check('platform dir darwin/arm64', corePlatformDir('darwin', 'arm64') === 'arm64-darwin');
+    check('platform dir darwin/x64 unsupported', corePlatformDir('darwin', 'x64') === null);
     check('binary name on win32', coreBinaryFileName('win32') === `${CORE_BINARY_NAME}.exe`);
     check('binary name on linux', coreBinaryFileName('linux') === CORE_BINARY_NAME);
     const candidates = coreBinaryCandidates('D:/app', 'win32', 'x64');

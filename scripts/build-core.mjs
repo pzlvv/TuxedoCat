@@ -88,6 +88,8 @@ export const TARGETS = [
   { platform: 'win32', arch: 'arm64', triple: 'aarch64-pc-windows-msvc', dir: 'arm64-win32', ext: '.exe' },
   { platform: 'linux', arch: 'x64', triple: 'x86_64-unknown-linux-musl', dir: 'x64-linux', ext: '' },
   { platform: 'linux', arch: 'arm64', triple: 'aarch64-unknown-linux-musl', dir: 'arm64-linux', ext: '' },
+  // macOS 只产出 arm64（Apple Silicon）；非 macOS 宿主经 zig 交叉（见 toolchainKind）
+  { platform: 'darwin', arch: 'arm64', triple: 'aarch64-apple-darwin', dir: 'arm64-darwin', ext: '' },
 ];
 
 /**
@@ -130,9 +132,9 @@ export function asanDefaultTargets() {
  *
  * 这是**唯一一份**平台列表：`scripts/verify-core-artifacts.mjs` 直接 import 它，
  * 不再各写一遍，免得「构建的」与「校验的」漂移（docs/core/standalone-core.md 第 3.3 节）。
- * 四个目标都进包：VSIX / 安装包按运行平台选目录，缺任何一份都会让对应平台拿到旧产物。
+ * 五个目标都进包：VSIX / 安装包按运行平台选目录，缺任何一份都会让对应平台拿到旧产物。
  */
-export const PACKAGE_DIRS = ['x64-win32', 'arm64-win32', 'x64-linux', 'arm64-linux'];
+export const PACKAGE_DIRS = ['x64-win32', 'arm64-win32', 'x64-linux', 'arm64-linux', 'arm64-darwin'];
 
 // ==================== 构建指纹（docs/core/standalone-core.md 第 3.4 节）====================
 
@@ -437,12 +439,18 @@ export function computeFingerprint(triple, profile) {
  *
  * - Linux musl：任意宿主都能交叉编译（链接器 rust-lld，C / 汇编那部分由 zig 提供，
  *   见 `crossToolchainEnv`）；
+ * - macOS arm64：非 macOS 宿主经 zig 交叉，System 框架符号由仓库内最小桩声明
+ *   （`scripts/darwin-frameworks/`），同样任意宿主可建；
  * - Windows msvc：只能在 Windows 上（MSVC 链接器不跨平台）。
  *
  * 只用来过滤**默认目标集合**；显式 `--target` 时不看这个，构建失败就如实报错。
  */
 function buildableOnHost(target) {
-  return target.platform === 'linux' || target.platform === process.platform;
+  return (
+    target.platform === 'linux' ||
+    target.platform === 'darwin' ||
+    target.platform === process.platform
+  );
 }
 
 /**
@@ -457,6 +465,9 @@ function buildableOnHost(target) {
  * - Linux musl（本机非 Linux）：系统上没有交叉 gcc，用 zig cc + zig ar；
  * - Linux gnu（ASAN 变体，本机非 Linux）：同样用 zig cc + zig ar，但链接也必须交给
  *   zig（没有 glibc 交叉 sysroot），见 `zigLinkerWrapper`；
+ * - aarch64-apple-darwin（非 macOS 宿主）：没有 Apple SDK，C / 汇编用 zig cc + zig ar，
+ *   链接也经 zig（`--target=aarch64-macos.11.0`），CoreFoundation / CoreServices 的链接期
+ *   符号由 `scripts/darwin-frameworks/` 的最小框架桩声明（运行期仍由 macOS 系统框架解析）；
  * - aarch64-pc-windows-msvc（**Windows 宿主**）：ring 的 build.rs 对 Windows ARM64
  *   **硬性要求 clang**（「On Windows AArch64 we currently must use Clang」），MSVC
  *   的 cl.exe 不被接受，用 zig cc 充当 clang。静态库打包不注入 AR：MSVC 目标吃
@@ -479,6 +490,11 @@ const TRIPLE_ARCH_TO_NODE_ARCH = {
 
 /** zig 认的目标三元组：去掉 rust 三元组的 vendor 段（`unknown` / `pc` 它都不认） */
 function zigTargetTriple(triple) {
+  // macOS：zig 用 `macos` 简名，且默认最低版本是 13.0；显式写到 rust target 的
+  // metadata 下限 11.0（Big Sur），与 `aarch64-apple-darwin` 的最低支持版本一致。
+  if (triple.endsWith('-apple-darwin')) {
+    return `${triple.split('-')[0]}-macos.11.0`;
+  }
   return triple.replace(/-(unknown|pc)-/, '-');
 }
 
@@ -506,6 +522,11 @@ function toolchainKind(triple, hostPlatform, hostArch) {
     // 定位 cl.exe / lib.exe，也够用；只有 arm64 的 C / 汇编要 clang（ring 的硬性要求）。
     if (hostPlatform !== 'win32') return 'none';
     return triple === 'aarch64-pc-windows-msvc' ? 'zig' : 'none';
+  }
+  if (triple.endsWith('-apple-darwin')) {
+    // macOS 宿主自带 Xcode 命令行工具（clang + SDK），走默认工具链；非 macOS 宿主
+    // 没有 Apple SDK，C 与链接都交给 zig（系统框架符号由仓库内最小桩声明）。
+    return hostPlatform === 'darwin' ? 'none' : 'zig';
   }
   if (!isLinuxTriple) return 'none';
   // 本机是 Linux **且目标架构与本机一致**时用系统自带 cc（装了 musl-tools 的话）。
@@ -539,8 +560,8 @@ function requireZig(triple) {
   const probe = spawnSync(zig, ['version'], { stdio: 'ignore', shell: false });
   if (probe.error || probe.status !== 0) {
     console.error(
-      `[build-core] 构建 ${triple} 需要 zig（ring 的 C / 汇编与 musl 产物的 mimalloc ` +
-        `都要一个 C 编译器）：找不到 \`${zig}\`。` +
+      `[build-core] 构建 ${triple} 需要 zig（ring 的 C / 汇编、Linux musl 的 mimalloc ` +
+        `与 macOS 目标的交叉链接都要它）：找不到 \`${zig}\`。` +
         '安装方式见 docs/core/standalone-core.md 第 3.3 节；' +
         '已装在别处时用环境变量 ZIG 指定可执行文件路径。',
     );
@@ -566,6 +587,7 @@ export function crossToolchainEnv(
 ) {
   const isLinuxTriple = triple.endsWith('-linux-musl') || triple.endsWith('-linux-gnu');
   const isLinuxGnu = triple.endsWith('-linux-gnu');
+  const isDarwinTriple = triple.endsWith('-apple-darwin');
   const key = triple.replace(/-/g, '_');
   if (toolchainKind(triple, hostPlatform, hostArch) === 'none') return {};
 
@@ -573,7 +595,7 @@ export function crossToolchainEnv(
   // 判据，调用方（含单测）不必先在本机备好工具链才能算它。
   const zig = zigCommand();
   // cc-rs 认「命令 + 子命令」形式的 `zig cc`（按空白切成可执行文件 + 参数），
-  // Linux 目标的 C 依赖（ring 与 mimalloc-sys）都经它编译，不需要额外的垫片。
+  // Linux / macOS 目标的 C 依赖（ring 与 mimalloc-sys）都经它编译，不需要额外的垫片。
   //
   // CFLAGS 追加 zig 认的目标：cc-rs 会按 **Rust 三元组** 补 `--target=<rust 三元组>`，
   // 而 zig 不认三元组里的 vendor 段（`unknown` / `pc` 都报 UnknownOperatingSystem）；
@@ -583,14 +605,16 @@ export function crossToolchainEnv(
     [`CC_${key}`]: `${zig} cc`,
     [`CFLAGS_${key}`]: `--target=${zigTarget}`,
   };
-  // 非 Linux 目标（Windows 宿主的 arm64）到此为止：静态库归 VS 的 lib.exe（`-out:` /
-  // `-nologo` 是 MSVC 口径），`zig ar` 的 GNU ar 口径对不上。
-  if (!isLinuxTriple) return env;
-  // 两类 Linux 目标都用 `zig ar` 打包静态库。
+  // Windows 目标到此为止：静态库归 VS 的 lib.exe（`-out:` / `-nologo` 是 MSVC 口径），
+  // `zig ar` 的 GNU ar 口径对不上。
+  if (!isLinuxTriple && !isDarwinTriple) return env;
+  // Linux / macOS 目标都用 `zig ar` 打包静态库。
   env[`AR_${key}`] = `${zig} ar`;
   // gnu 没有像 musl 那样的自包含 crt / libc（见 core-rs/.cargo/config.toml），链接
-  // 必须由 zig 的 cc 驱动完成；cargo 的 linker 只能是一个可执行文件，故经包装脚本转接
-  if (isLinuxGnu) {
+  // 必须由 zig 的 cc 驱动完成；macOS 在非 macOS 宿主上没有 Apple SDK，链接同样交给
+  // zig（`scripts/zig-cc-linker.mjs` 会补上框架桩搜索路径）。cargo 的 linker 只能
+  // 是一个可执行文件，故经包装脚本转接。
+  if (isLinuxGnu || isDarwinTriple) {
     env.ZIG_CC_TARGET = `--target=${zigTarget}`;
     env[`CARGO_TARGET_${key.toUpperCase()}_LINKER`] = zigLinkerWrapper();
   }

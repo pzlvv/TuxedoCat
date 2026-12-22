@@ -28,7 +28,7 @@ last_reviewed: 2026-10-18
 | `src/host/standalone/daemonProtocol.ts` | daemon 控制通道协议：帧类型、`ChannelDescriptor`、编解码与校验 |
 | `src/host/standalone/StandaloneEventBus.ts` | `AssistantEventBus` 的帧通道实现（在 `CoreChannelTransport` 之上）：就绪前排队、连接态重放、`CoreRequest` 应答；传输层可以是单进程或 daemon channel |
 | `core-rs/` | Core 的 Rust 实现（唯一一套 Core：引擎 / 工具 / 技能 / 权限 / 提示词 / 压缩 / MCP / 会话落盘 / 帧协议、进程入口、daemon 模式；工具实现按工具族在 `core-rs/src/tools/`（`bash` / `transfer` / `read` / `edit` / `search` / `todo_ask`），`tools.rs` 是定义、分派与共享类型；测试按主题拆成 `core-rs/src/{tools,engine}_*_tests.rs`，对照表数据在 `core-rs/fixtures/`） |
-| `scripts/build-core.mjs` | Core 构建脚本：按目标三元组 `cargo build` 并落到 `resources/core/`；`copyBundledTools` 把 `resources/{ripgrep,fd}/<arch>-<platform>/` 复制成 Core 自带工具 |
+| `scripts/build-core.mjs` | Core 构建脚本：按目标三元组 `cargo build` 并落到 `resources/core/`；`copyBundledTools` 把 `resources/{ripgrep,fd}/<arch>-<platform>/` 复制成 Core 自带工具；`scripts/darwin-frameworks/` 是 macOS 交叉链接用的最小系统框架桩（非 macOS 宿主无 Apple SDK） |
 | `src/shared/sessionRuntime.ts` | 会话忙闲的宿主侧单一派生（`sessionBusyLevel`：waiting > running > idle）；运行时事实的 owner 是 Core，经 `sessionRuntimeChanged` 全量推送（[docs/core/session-runtime.md](../core/session-runtime.md)） |
 | `src/host/WebViewUI.ts` | 唯一的 UI 实现；订阅总线、处理事件、发送 `UiEvent`；实现 `WebViewUiPort` |
 | `src/host/UIHost.ts` | 契约 1：对话 webview 的宿主能力（interface，成员全部必选） |

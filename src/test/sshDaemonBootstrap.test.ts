@@ -56,6 +56,13 @@ const FD_PATH = `${HOME}/${REMOTE_DEPLOY_ROOT}/${FD_DIR}/fd`;
  */
 const START_COMMAND = `'${BINARY_PATH}' start --idle-exit 30`;
 
+/** 远端平台 → 槽位里 Core 可执行文件的远端路径（槽位按指纹定位，不含本机 `<arch>-<platform>` 目录） */
+function remoteBinaryPathFor(uname: string): string {
+  const [system] = uname.trim().split(/\s+/);
+  const platform = system === 'Darwin' ? 'darwin' : 'linux';
+  return `${HOME}/${REMOTE_DEPLOY_ROOT}/${DEPLOY_DIR}/${coreBinaryFileName(platform)}`;
+}
+
 /**
  * 暂存名判定：上传落到「目标路径 + 客户端唯一后缀」的暂存文件上（pid + 随机数），
  * 不再是固定 `.new`——两台机器的客户端并发部署同一槽位时各写各的暂存，不交错损坏。
@@ -149,8 +156,9 @@ class FakeSsh implements RemoteSsh {
     this.commands.push(command);
     this.events.push(`exec:${command}`);
     if (command === 'uname -sm') return { code: 0, stdout: `${this.uname}\n`, stderr: '' };
+    const remoteBinary = remoteBinaryPathFor(this.uname);
     // 槽位里的可执行文件自报构建指纹：引导在决定复用前先问它（不是文件系统能回答的事）
-    if (command === `'${BINARY_PATH}' --version`) {
+    if (command === `'${remoteBinary}' --version`) {
       if (this.slotFingerprint === null) {
         return { code: 126, stdout: '', stderr: 'Permission denied' };
       }
@@ -166,7 +174,7 @@ class FakeSsh implements RemoteSsh {
     const moved = /^mv -f '(.+)' '(.+)'$/.exec(command);
     if (moved) {
       if (this.executables.delete(moved[1])) this.executables.add(moved[2]);
-      if (moved[2] === BINARY_PATH && this.adoptRedeploy) this.slotFingerprint = FINGERPRINT;
+      if (moved[2] === remoteBinary && this.adoptRedeploy) this.slotFingerprint = FINGERPRINT;
       return { code: 0, stdout: '', stderr: '' };
     }
     if (command.startsWith('rm -f ')) return { code: 0, stdout: '', stderr: '' };
@@ -176,7 +184,7 @@ class FakeSsh implements RemoteSsh {
       this.files.set(written[2], `${written[1]}\n`);
       return { code: 0, stdout: '', stderr: '' };
     }
-    if (command === START_COMMAND) {
+    if (command === `'${remoteBinary}' start --idle-exit 30`) {
       if (this.startExit === 0 && !this.skipState) {
         this.startCount += 1;
         this.writeState(`127.0.0.1:${10975 + this.startCount}`);
@@ -192,11 +200,14 @@ class FakeSsh implements RemoteSsh {
   }
 }
 
-/** 建一份带 Linux 产物目录（含构建指纹）的临时 extensionPath，并返回产物路径 */
-function makeExtensionPath(): { root: string; binary: string; ripgrep: string; fd: string } {
+/** 建一份带指定平台产物目录（含构建指纹与内置工具）的临时 extensionPath，并返回产物路径 */
+function makeExtensionPath(
+  dir: string = 'x64-linux',
+  platform: NodeJS.Platform = 'linux',
+): { root: string; binary: string; ripgrep: string; fd: string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tuxedo-ssh-bootstrap-'));
   const binary = path.join(
-    root, 'dist', 'resources', CORE_RESOURCE_DIR, 'x64-linux', coreBinaryFileName('linux'),
+    root, 'dist', 'resources', CORE_RESOURCE_DIR, dir, coreBinaryFileName(platform),
   );
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   fs.writeFileSync(binary, 'fake-core-binary');
@@ -249,13 +260,25 @@ runTests('sshDaemonBootstrap', async () => {
   {
     const fake = new FakeSsh();
     fake.uname = 'Darwin arm64';
+    const target = await detectRemoteTarget(fake);
+    check(
+      'Darwin arm64 识别为 darwin/arm64',
+      target.platform === 'darwin' && target.arch === 'arm64',
+    );
+  }
+  {
+    const fake = new FakeSsh();
+    fake.uname = 'Darwin x86_64';
     let message = '';
     try {
       await detectRemoteTarget(fake);
     } catch (error) {
       message = error instanceof Error ? error.message : String(error);
     }
-    check('不支持的平台报错', message.includes('Darwin'));
+    check(
+      'Darwin x86_64 明确拒绝（只随包 macOS arm64）',
+      message.includes('Darwin') && message.includes('x86_64'),
+    );
   }
   {
     const fake = new FakeSsh();
@@ -636,6 +659,30 @@ runTests('sshDaemonBootstrap', async () => {
     check('指纹格式非法时报错', message.includes('malformed'));
     check('指纹非法时不启动远端 daemon', !fake.commands.includes(START_COMMAND));
     cleanup(broken);
+  }
+
+  // ---------- macOS arm64 远端：冷部署 arm64-darwin Core 与共享工具 ----------
+  {
+    const darwin = makeExtensionPath('arm64-darwin', 'darwin');
+    const darwinBinaryPath =
+      `${HOME}/${REMOTE_DEPLOY_ROOT}/${DEPLOY_DIR}/${coreBinaryFileName('darwin')}`;
+    const fake = new FakeSsh();
+    fake.uname = 'Darwin arm64';
+    const daemon = await ensureRemoteDaemon(fake, {
+      extensionPath: darwin.root,
+      log: () => undefined,
+    });
+    const staged = fake.uploads.find((upload) => upload.local === darwin.binary)?.remote;
+    check('macOS 远端上传本机 arm64-darwin Core（经唯一暂存名 + mv）',
+      isUniqueStagingOf(staged, darwinBinaryPath)
+      && fake.commands.includes(`mv -f '${staged}' '${darwinBinaryPath}'`));
+    check('macOS 远端补齐共享位 rg 与 fd',
+      fake.uploads.some((upload) => upload.local === darwin.ripgrep)
+      && fake.uploads.some((upload) => upload.local === darwin.fd));
+    check('macOS 远端启动命令指向 arm64-darwin 可执行文件',
+      fake.commands.includes(`'${darwinBinaryPath}' start --idle-exit 30`));
+    check('macOS 远端返回 daemon endpoint', daemon.port === 10976);
+    cleanup(darwin.root);
   }
 
   cleanup(root);

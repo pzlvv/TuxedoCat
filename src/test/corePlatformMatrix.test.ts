@@ -86,6 +86,8 @@ const EXPECTED: ReadonlyArray<{ platform: string; arch: string; triple: string }
   // Linux 一律 musl（静态，不依赖目标机器的 glibc），见 docs/core/standalone-core.md 第 3.3 节
   { platform: 'linux', arch: 'x64', triple: 'x86_64-unknown-linux-musl' },
   { platform: 'linux', arch: 'arm64', triple: 'aarch64-unknown-linux-musl' },
+  // macOS 只产出 arm64（Apple Silicon）
+  { platform: 'darwin', arch: 'arm64', triple: 'aarch64-apple-darwin' },
 ];
 
 async function run(): Promise<void> {
@@ -93,8 +95,8 @@ async function run(): Promise<void> {
 
   const targets = parseTargets();
 
-  // ---------- 构建脚本：四个组合都在，三元组与目录都对 ----------
-  check(`build-core.mjs 登记了 4 个目标（实际 ${targets.length}）`, targets.length === 4);
+  // ---------- 构建脚本：五个组合都在，三元组与目录都对 ----------
+  check(`build-core.mjs 登记了 5 个目标（实际 ${targets.length}）`, targets.length === 5);
   for (const expected of EXPECTED) {
     const entry = targets.find(
       (item) => item.platform === expected.platform && item.arch === expected.arch,
@@ -112,18 +114,19 @@ async function run(): Promise<void> {
 
   // ---------- 打包要携带的平台必须在矩阵内 ----------
   // 这份列表是构建与校验共用的唯一来源（verify-core-artifacts.mjs 直接 import 它），
-  // 这里只断言它没写到矩阵外、且覆盖实际产出的四个平台。
+  // 这里只断言它没写到矩阵外、且覆盖实际产出的五个平台。
   const packageDirs = parsePackageDirs();
   check(`build-core.mjs 登记了打包要携带的平台（实际 ${packageDirs.length}）`, packageDirs.length > 0);
   for (const dir of packageDirs) {
     check(`打包平台 ${dir} 在平台矩阵内`, targets.some((entry) => entry.dir === dir));
   }
   check(
-    '打包平台含 Windows x64 / arm64 与 Linux x64 / arm64',
+    '打包平台含 Windows x64 / arm64、Linux x64 / arm64 与 macOS arm64',
     packageDirs.includes('x64-win32') &&
       packageDirs.includes('arm64-win32') &&
       packageDirs.includes('x64-linux') &&
-      packageDirs.includes('arm64-linux'),
+      packageDirs.includes('arm64-linux') &&
+      packageDirs.includes('arm64-darwin'),
   );
 
   // ---------- 运行时定位：与构建脚本同一份口径 ----------

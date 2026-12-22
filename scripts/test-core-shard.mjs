@@ -39,6 +39,7 @@ const HOST_TRIPLES = new Map([
   ['win32:arm64', 'aarch64-pc-windows-msvc'],
   ['linux:x64', 'x86_64-unknown-linux-musl'],
   ['linux:arm64', 'aarch64-unknown-linux-musl'],
+  ['darwin:arm64', 'aarch64-apple-darwin'],
 ]);
 const triple = HOST_TRIPLES.get(`${process.platform}:${process.arch}`) ?? null;
 const env = { ...process.env, ...(triple ? crossToolchainEnv(triple) : {}) };

@@ -10,7 +10,8 @@ last_reviewed: 2026-10-11
 部署（[docs/hosts/tui.md 第 2.4 节](../hosts/tui.md#24-core-产物定位tui-rssrccore_rootrs)的产物定位是它的消费方）。
 
 交叉引用：Core 产物矩阵与指纹见 [docs/core/standalone-core.md 第 3 节](../core/standalone-core.md#3-core-形态)；
-平台目标（Windows / Linux × x64 / arm64，Linux 一律 musl）沿用 `scripts/build-core.mjs` 的 `TARGETS`。
+平台目标（Windows / Linux × x64 / arm64，Linux 一律 musl）取 `scripts/build-core.mjs` 的 `TARGETS`
+去掉 macOS arm64 的子集（`TUI_TARGETS`；macOS arm64 Core 不进 TUI 安装器）。
 
 ## 1. 用户场景与验收标准
 
@@ -124,8 +125,8 @@ npm run package:tui
 
 ### 3.1 载荷嵌入（`installer-rs/build.rs`）
 
-- 目标三元组 → 产物目录的映射与 `build-core.mjs` 的 `TARGETS` 一致（Rust 侧拷贝，
-  改名多处同步）。
+- 目标三元组 → 产物目录的映射与 `build-core.mjs` 的 `TUI_TARGETS`（`TARGETS` 去掉 macOS arm64）
+  一致（Rust 侧拷贝，改名多处同步）。
 - 产品名与指纹在构建期从仓库读出并烧进载荷常量（`PRODUCT_DIR` =
   `share/<core.deployPrefix>`、`FINGERPRINT`）：读 `src/config/project.json`
   （install-rs 保持零第三方依赖，用定向字段提取，排版变化即构建失败）与产物自带

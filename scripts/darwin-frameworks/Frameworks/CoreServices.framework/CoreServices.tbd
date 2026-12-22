@@ -1,0 +1,17 @@
+--- !tapi-tbd
+tbd-version:     4
+targets:         [ arm64-macos ]
+install-name:    '/System/Library/Frameworks/CoreServices.framework/CoreServices'
+current-version: 1200.0
+exports:
+  - targets:     [ arm64-macos ]
+    symbols:     [ _FSEventStreamCreate, _FSEventStreamCreateRelativeToDevice,
+                   _FSEventStreamFlushAsync, _FSEventStreamFlushSync,
+                   _FSEventStreamGetDeviceBeingWatched, _FSEventStreamGetLatestEventId,
+                   _FSEventStreamInvalidate, _FSEventStreamRelease, _FSEventStreamRetain,
+                   _FSEventStreamScheduleWithRunLoop, _FSEventStreamSetExclusionPaths,
+                   _FSEventStreamShow, _FSEventStreamStart, _FSEventStreamStop,
+                   _FSEventStreamUnscheduleFromRunLoop, _FSEventsGetCurrentEventId,
+                   _FSEventsGetLastEventIdForDeviceBeforeTime,
+                   _FSEventsPurgeEventsForDeviceUpToEventId ]
+...

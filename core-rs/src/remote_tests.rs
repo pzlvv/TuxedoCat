@@ -721,9 +721,9 @@ fn start_lock_is_exclusive_and_reusable_after_release() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// 持有者已死（pid 不存在）：锁立即被接管，不等到预算耗尽。/proc 判活只有 Linux
-/// 有，其它平台按活着处理（交给 mtime 兜底），本用例只在 Linux 跑。
-#[cfg(target_os = "linux")]
+/// 持有者已死（pid 不存在）：锁立即被接管，不等到预算耗尽。Unix 上判活用 `/proc`
+/// （Linux）或 `kill(pid, 0)`（macOS）；Windows 本机调试路径不跑本用例。
+#[cfg(unix)]
 #[test]
 fn start_lock_is_taken_over_when_the_holder_is_dead() {
     let dir = temp_dir("start-lock-dead");
@@ -850,6 +850,25 @@ fn find_daemon_pids_matches_only_the_start_daemon_cmdline() {
     let pids = find_daemon_pids(&root, &exe);
     assert_eq!(pids, vec![101], "只该匹配 101 号进程，实际 {pids:?}");
     std::fs::remove_dir_all(&root).ok();
+}
+
+/// macOS 兜底强杀走的 `ps` 输出解析：只认「本可执行文件 + `start-daemon`」，
+/// 跳过自己、不误伤同前缀名字的其它程序。
+#[test]
+fn parse_daemon_pids_ps_matches_only_the_start_daemon_command() {
+    let exe = std::env::current_exe().unwrap();
+    let exe_text = exe.to_string_lossy();
+    let me = std::process::id();
+    let output = format!(
+        "{me} {exe_text} start-daemon --idle-exit 30\n\
+         101 {exe_text} start-daemon --idle-exit 30\n\
+         102 {exe_text} kill\n\
+         103 /bin/other start-daemon\n\
+         104 {exe_text} start\n\
+         105 {exe_text}2 start-daemon\n"
+    );
+    let pids = parse_daemon_pids_ps(&output, &exe);
+    assert_eq!(pids, vec![101], "只该匹配 101 号进程，实际 {pids:?}");
 }
 
 // ==================== 心跳（端到端）====================

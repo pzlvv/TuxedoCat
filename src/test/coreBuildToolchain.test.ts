@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import * as fs from 'fs';
 import * as path from 'node:path';
 import { createChecker, runTests } from './helpers/harness';
 
@@ -43,6 +44,8 @@ interface Probe {
   winArm64Env?: Record<string, string>;
   winX64Env?: Record<string, string>;
   linuxMuslEnv?: Record<string, string>;
+  darwinCrossEnv?: Record<string, string>;
+  darwinHostEnv?: Record<string, string>;
   error?: string;
 }
 
@@ -62,6 +65,8 @@ runTests('coreBuildToolchain', async () => {
          out.winArm64Env = m.crossToolchainEnv('aarch64-pc-windows-msvc', 'win32');
          out.winX64Env = m.crossToolchainEnv('x86_64-pc-windows-msvc', 'win32');
          out.linuxMuslEnv = m.crossToolchainEnv('x86_64-unknown-linux-musl', 'win32');
+         out.darwinCrossEnv = m.crossToolchainEnv('aarch64-apple-darwin', 'win32', 'x64');
+         out.darwinHostEnv = m.crossToolchainEnv('aarch64-apple-darwin', 'darwin', 'arm64');
        }
      } catch (error) {
        out.error = String(error && error.message ? error.message : error);
@@ -128,6 +133,55 @@ runTests('coreBuildToolchain', async () => {
     'Linux musl 目标仍注入 zig cc + zig ar',
     /\bcc\b/.test(muslEnv.CC_x86_64_unknown_linux_musl ?? '') &&
       /\bar\b/.test(muslEnv.AR_x86_64_unknown_linux_musl ?? ''),
+  );
+
+  // ---------- macOS arm64：非 macOS 宿主经 zig 交叉，macOS 宿主走默认工具链 ----------
+  const darwinCross = parsed.darwinCrossEnv ?? {};
+  check(
+    'macOS 交叉：CC 是 zig cc、CFLAGS 用 zig 的 macos 目标（最低版本对齐 rust target 的 11.0）',
+    /zig/.test(darwinCross.CC_aarch64_apple_darwin ?? '') &&
+      (darwinCross.CFLAGS_aarch64_apple_darwin ?? '') === '--target=aarch64-macos.11.0',
+  );
+  check(
+    'macOS 交叉：静态库用 zig ar，链接经 zig 包装脚本',
+    /\bar\b/.test(darwinCross.AR_aarch64_apple_darwin ?? '') &&
+      /zig-cc/.test(darwinCross.CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER ?? '') &&
+      (darwinCross.ZIG_CC_TARGET ?? '') === '--target=aarch64-macos.11.0',
+  );
+  check(
+    'macOS 宿主本机构建不注入 zig（Xcode 命令行工具提供 clang 与 SDK）',
+    Object.keys(parsed.darwinHostEnv ?? {}).length === 0,
+  );
+  // 框架桩：非 macOS 宿主没有 Apple SDK，链接期的 CoreFoundation / CoreServices 符号
+  // 由仓库内最小桩声明，运行期仍由 macOS 系统框架解析。
+  const coreFoundationStub = fs.readFileSync(
+    path.join(REPO_ROOT, 'scripts', 'darwin-frameworks', 'Frameworks', 'CoreFoundation.framework', 'CoreFoundation.tbd'),
+    'utf8',
+  );
+  const coreServicesStub = fs.readFileSync(
+    path.join(REPO_ROOT, 'scripts', 'darwin-frameworks', 'Frameworks', 'CoreServices.framework', 'CoreServices.tbd'),
+    'utf8',
+  );
+  check(
+    'macOS 框架桩声明 notify 用到的 CoreFoundation 符号与真实 install-name',
+    coreFoundationStub.includes('_kCFRunLoopDefaultMode') &&
+      coreFoundationStub.includes('_kCFTypeArrayCallBacks') &&
+      coreFoundationStub.includes(
+        'install-name:    \'/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation\'',
+      ),
+  );
+  check(
+    'macOS 框架桩声明 notify 的 FSEvents 符号与真实 install-name',
+    coreServicesStub.includes('_FSEventStreamCreate') &&
+      coreServicesStub.includes('_FSEventsPurgeEventsForDeviceUpToEventId') &&
+      coreServicesStub.includes(
+        'install-name:    \'/System/Library/Frameworks/CoreServices.framework/CoreServices\'',
+      ),
+  );
+  const linkerShim = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'zig-cc-linker.mjs'), 'utf8');
+  check(
+    'zig 链接器垫片在 macOS 目标下补框架桩搜索路径',
+    linkerShim.includes('darwin-frameworks') && linkerShim.includes('Frameworks'),
   );
 
   // ---------- RT-1 / RT-2：判据不依赖本机装没装 zig ----------

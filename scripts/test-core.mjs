@@ -28,13 +28,14 @@ import { crossToolchainEnv } from './build-core.mjs';
 
 /**
  * 宿主三元组 → rust 三元组。与 `build-core.mjs` 的 `TARGETS` 同源口径：
- * 只列平台矩阵里的四种组合，其余返回 `null`（不注入）。
+ * 只列平台矩阵里的五种组合，其余返回 `null`（不注入）。
  */
 const HOST_TRIPLES = new Map([
   ['win32:x64', 'x86_64-pc-windows-msvc'],
   ['win32:arm64', 'aarch64-pc-windows-msvc'],
   ['linux:x64', 'x86_64-unknown-linux-musl'],
   ['linux:arm64', 'aarch64-unknown-linux-musl'],
+  ['darwin:arm64', 'aarch64-apple-darwin'],
 ]);
 
 const triple = HOST_TRIPLES.get(`${process.platform}:${process.arch}`) ?? null;
