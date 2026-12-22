@@ -23,6 +23,7 @@ import type { ModelRef } from './llm/modelRef.js';
 import type { PermissionResult, ToolProgressData } from './tools/Tool.js';
 import type { UserChoiceOptions, UserChoiceResult } from './UserChoiceQueue.js';
 import type { ConversationMetadata } from './history/Conversation.js';
+import type { ConversationSearchResult } from './conversationSearch.js';
 import type {
   WorkViewPublishResult,
   WorkViewPublishState,
@@ -935,6 +936,20 @@ export type UiRequest =
   /** 对话列表元数据（`loadConversationList` 的等价物） */
   | { type: 'conversationListRequested'; workspacePath?: string }
   /**
+   * 单会话正文内容搜索（specs/070 FR-002 / FR-003）。
+   *
+   * Electron 侧栏按对话 `updatedAt` 倒序逐个会话调用，Core 只读该会话已落盘 JSONL，
+   * 返回前 5 项命中与命中总项数；排除 thinking / tool_use / tool_result / 系统消息 /
+   * 压缩摘要与归档。`workspacePath` 是会话所属工作目录（宿主据此路由到本地 / 远程 Core，
+   * 也是 Core 定位会话目录的依据）。
+   */
+  | {
+      type: 'conversationContentSearchRequested';
+      sessionId: string;
+      workspacePath: string;
+      query: string;
+    }
+  /**
    * 本 Core 的文件存储能力（specs/045 FR-001）。
    *
    * 宿主据此决定是否渲染「Overlay 对话」入口。能力由 Core 判断——宿主平台回答不了
@@ -1171,6 +1186,7 @@ export type SpinDesignSaveResult =
 /** 请求 → 结果的类型映射（判别联合，字段完整） */
 export type UiRequestResultMap = {
   conversationListRequested: ConversationMetadata[];
+  conversationContentSearchRequested: ConversationSearchResult;
   storageCapabilitiesRequested: StorageCapabilities;
   workViewFilesRequested: WorkViewFilesResult;
   workViewChangesRequested: WorkViewChangesResult;

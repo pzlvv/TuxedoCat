@@ -23,6 +23,7 @@ import type {
 import type { SpinDesign } from '../shared/spin/Types.js';
 import { getSystemLocale, setHostLocale, setHostUiLanguage } from './i18n.js';
 import type { ConversationMetadata } from '../shared/history/Conversation.js';
+import type { ConversationSearchResult } from '../shared/conversationSearch.js';
 import type {
   StorageCapabilities,
   WorkViewChangesResult,
@@ -262,6 +263,26 @@ export async function requestFlushSession(sessionId: string): Promise<void> {
  */
 export async function loadConversationForHost(sessionId: string): Promise<LoadedConversation> {
   return requireEventBus().requestCore({ type: 'conversationLoadRequested', sessionId });
+}
+
+/**
+ * 单会话正文内容搜索（specs/070 FR-002 / FR-003）。
+ *
+ * Electron 侧栏按对话 `updatedAt` 倒序逐个会话调用；`workspacePath` 让 Client 把请求
+ * 路由到会话所属 Connection（远程工作目录由远端 Core 读它自己的会话文件）。
+ * 成功带前若干项命中与命中总项数；业务失败（单会话读取失败）回 `{ ok: false, error }`。
+ */
+export async function requestConversationContentSearch(params: {
+  sessionId: string;
+  workspacePath: string;
+  query: string;
+}): Promise<ConversationSearchResult> {
+  return requireEventBus().requestCore({
+    type: 'conversationContentSearchRequested',
+    sessionId: params.sessionId,
+    workspacePath: params.workspacePath,
+    query: params.query,
+  });
 }
 
 /**

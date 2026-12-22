@@ -85,6 +85,7 @@ async function run(): Promise<void> {
     watchWorkspaceFileRequested: async () => ({ ok: true }),
     remoteBashRequested: async () => ({ error: 'not supported' }),
     unwatchWorkspaceFileRequested: async () => null,
+    conversationContentSearchRequested: async () => ({ ok: true, totalHits: 0, hits: [] }),
   };
   bus.onUiRequests(handlers);
   setGlobalEventBus(bus);

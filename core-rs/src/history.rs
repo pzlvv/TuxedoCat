@@ -1083,6 +1083,103 @@ pub fn load_messages(session_id: &str, project: &str) -> Vec<Value> {
     parse_messages(&text)
 }
 
+/// 内容搜索每个会话最多返回的命中项数（specs/070 FR-003）。
+pub const CONTENT_SEARCH_HIT_LIMIT: usize = 5;
+
+/// 单会话正文内容搜索（Electron 侧栏内容搜索，specs/070 FR-002 / FR-003）。
+///
+/// 检索口径：
+/// - 只读当前 `<sessionId>.jsonl`（压缩归档在独立文件里，不参与）；
+/// - 只取真实用户输入与 assistant 输出的正文文本块：跳过 thinking / tool_use / tool_result、
+///   系统消息、压缩摘要（`isCompactSummary`）、`silent` / `isMeta` 等不展示消息，以及
+///   `origin = bash / agent`（含存量 `fromBashTask` / `fromSubAgent`）的自动通知；
+/// - 命中判定：`query.trim()` 后大小写不敏感、非重叠的字面子串；
+/// - 同一正文块里出现多次只算 1 项并记次数；按消息顺序最多返回前
+///   `CONTENT_SEARCH_HIT_LIMIT` 项，`total_hits` 是全部命中项数。
+///
+/// 文件不存在（新会话还没落盘）按空会话返回 `Ok((vec![], 0))`；其它读取失败返回 `Err`，
+/// 由宿主按「单对话读取失败」计数。
+pub fn search_conversation_content(
+    session_id: &str,
+    project: &str,
+    query: &str,
+) -> Result<(Vec<Value>, usize), String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Err("search query must not be empty".to_string());
+    }
+    let path = messages_path(session_id, project)?;
+    let text = match util::read_to_string_lossy(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+        Err(err) => return Err(format!("read {} failed: {err}", path.display())),
+    };
+    let messages = parse_messages(&text);
+    let mut hits: Vec<Value> = Vec::new();
+    let mut total_hits = 0usize;
+    for message in &messages {
+        let kind = message.get("type").and_then(Value::as_str).unwrap_or("");
+        if kind != "user" && kind != "assistant" {
+            continue;
+        }
+        if message.get("silent").and_then(Value::as_bool) == Some(true)
+            || message.get("isMeta").and_then(Value::as_bool) == Some(true)
+            || message.get("isCompactSummary").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+        // 只收真实用户输入与 assistant 输出：后台 Bash 完成通知 / 子代理 Reply 等自动消息
+        // （含存量 fromSubAgent / fromBashTask 布尔字段）不属于用户输入，不参与搜索
+        // （判定与 UI 的 getMessageOrigin + isAutoMessage 同口径）。
+        if crate::compact::is_auto_message(message) {
+            continue;
+        }
+        let Some(message_id) = message.get("uuid").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(content) = message
+            .get("message")
+            .and_then(|inner| inner.get("content"))
+        else {
+            continue;
+        };
+        let mut block_texts: Vec<&str> = Vec::new();
+        match content {
+            Value::String(text) => block_texts.push(text.as_str()),
+            Value::Array(blocks) => {
+                for block in blocks {
+                    if block.get("type").and_then(Value::as_str) != Some("text") {
+                        continue;
+                    }
+                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                        block_texts.push(text);
+                    }
+                }
+            }
+            _ => {}
+        }
+        for block_text in block_texts {
+            if block_text.trim().is_empty() {
+                continue;
+            }
+            let occurrences = block_text.to_lowercase().matches(needle.as_str()).count();
+            if occurrences == 0 {
+                continue;
+            }
+            total_hits += 1;
+            if hits.len() < CONTENT_SEARCH_HIT_LIMIT {
+                hits.push(json!({
+                    "messageId": message_id,
+                    "role": kind,
+                    "text": block_text,
+                    "occurrences": occurrences,
+                }));
+            }
+        }
+    }
+    Ok((hits, total_hits))
+}
+
 /// 解析一行 JSONL 记录；空行与损坏行返回 `None`。
 ///
 /// 过滤口径是 **JS** 空白（含 U+FEFF、不含 U+0085），且过滤后仍按**原始行**解析

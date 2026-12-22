@@ -26,6 +26,38 @@ pub(super) fn dispatch_ui_request(core: &Core, request: &Value) -> Result<Value,
             let workspace = request.get("workspacePath").and_then(Value::as_str);
             Ok(Value::Array(history::load_conversation_list(workspace)))
         }
+        // 单会话正文内容搜索（specs/070 FR-002 / FR-003）：Electron 侧栏按对话逐个发起，
+        // 宿主按结果逐个显示。缺参数 / 空查询是请求非法回 Err；读文件失败回 ok:false
+        // 让宿主按「单对话读取失败」计数，不中断其余对话的扫描。
+        "conversationContentSearchRequested" => {
+            let session_id = request
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    "conversationContentSearchRequested without sessionId".to_string()
+                })?;
+            let workspace_path = request
+                .get("workspacePath")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    "conversationContentSearchRequested without workspacePath".to_string()
+                })?;
+            let query = request
+                .get("query")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "conversationContentSearchRequested without query".to_string())?;
+            if query.trim().is_empty() {
+                return Err("conversationContentSearchRequested with empty query".to_string());
+            }
+            match history::search_conversation_content(session_id, workspace_path, query) {
+                Ok((hits, total_hits)) => Ok(json!({
+                    "ok": true,
+                    "totalHits": total_hits,
+                    "hits": hits,
+                })),
+                Err(error) => Ok(json!({ "ok": false, "error": error })),
+            }
+        }
         // 文件存储能力（specs/045 FR-001）：宿主据此决定是否渲染「Overlay 对话」入口。
         // 能力由 Core 自己给出——宿主平台回答不了这个问题（Windows 宿主连 Linux 远端
         // Core 时宿主不是 Linux，但 Core 是）。

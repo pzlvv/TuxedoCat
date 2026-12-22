@@ -5,7 +5,7 @@
  * 全部是 memo 组件，比较器在 `./itemParts.ts`（`areEqual`）：消息对象在流式期间
  * 会被就地修改，浅比较会把更新吃掉，因此按字段比。
  */
-import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -23,6 +23,11 @@ import { uiFontSizePx } from '../fontSize';
 import { isAutoMessageOrigin as isAutoOrigin } from '../../shared/utils/messageOrigin';
 import { firstLineSummary, parseBackgroundCompletion } from '../autoMessageCard';
 import { t } from '../i18n';
+import {
+  ContentSearchQueryContext,
+  highlightPlainText,
+  rehypeSearchHighlight,
+} from '../searchHighlight';
 import { areEqual, escapeNumericTildeInMarkdown, TOOL_COMPONENT_MAP } from './itemParts';
 import {
   THINKING_CONTENT_MAX_HEIGHT,
@@ -240,6 +245,8 @@ const UserMessage = memo(function UserMessage({
   const [expanded, setExpanded] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const [isTruncated, setIsTruncated] = useState(false);
+  // 内容搜索关键词（specs/070 FR-004）：命中红色高亮；空串不处理
+  const searchQuery = useContext(ContentSearchQueryContext);
 
   // 从 meta 读取元信息；部分来源（如历史/回放消息）只带顶层 filePath/fileSelectedLines，这里做兼容
   const meta = message.meta;
@@ -371,6 +378,8 @@ const UserMessage = memo(function UserMessage({
 
   // memo 化 ReactMarkdown：content 未变化时跳过重复解析（例如流式结束帧、
   // isStreaming/status 等字段变化触发的重渲染），只有内容或主题色变化时才重新解析。
+  // 这里的 Markdown 路径只用于子代理自动消息（origin=agent）：自动通知不属于内容搜索
+  // 范围（specs/070 FR-002），正文不做关键词高亮。
   const userMarkdownElement = useMemo(() => {
     if (message.origin !== 'agent') return null;
     return (
@@ -550,7 +559,7 @@ const UserMessage = memo(function UserMessage({
           )}
           {message.content && (
             <p className="whitespace-pre-wrap ui-fs-13 leading-relaxed" style={{ overflowWrap: 'break-word', wordBreak: 'break-word' }}>
-              {message.content}
+              {searchQuery ? highlightPlainText(message.content, searchQuery) : message.content}
             </p>
           )}
         </>
@@ -869,6 +878,8 @@ const AssistantMessage = memo(function AssistantMessage({
   message: Message;
   colors: Colors;
 }) {
+  // 内容搜索关键词（specs/070 FR-004）：Markdown 正文命中片段包 <mark>；空串不处理
+  const searchQuery = useContext(ContentSearchQueryContext);
   const markdownComponents = useMemo(() => ({
     p: ({ children }: any) => <p className="mb-1 last:mb-0" style={{ color: colors.textPrimary }}>{children}</p>,
     code: ({ children, className }: any) => {
@@ -914,12 +925,12 @@ const AssistantMessage = memo(function AssistantMessage({
   const markdownElement = useMemo(() => (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[rehypeRaw, rehypeKatex]}
+      rehypePlugins={searchQuery ? [rehypeRaw, rehypeKatex, rehypeSearchHighlight(searchQuery)] : [rehypeRaw, rehypeKatex]}
       components={markdownComponents}
     >
       {escapeNumericTildeInMarkdown(message.content)}
     </ReactMarkdown>
-  ), [message.content, markdownComponents]);
+  ), [message.content, markdownComponents, searchQuery]);
 
   // 超大输出被持久化到磁盘时（如 Web Search 后模型输出超长、Bash 输出超限），
   // 直接渲染文件路径 + 预览，不再走 markdown，避免显示原始 <persisted-output> 标签。

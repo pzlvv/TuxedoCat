@@ -123,6 +123,10 @@ async function run(): Promise<void> {
       sent.push(req);
       return null;
     },
+    conversationContentSearchRequested: async (req) => {
+      sent.push(req);
+      return { ok: true, totalHits: 0, hits: [] };
+    },
   };
   bus.onUiRequests(handlers);
   setGlobalEventBus(bus);

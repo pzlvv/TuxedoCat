@@ -536,6 +536,12 @@ export class Client implements AssistantEventBus {
 
   /** requestCore 的路由：按请求携带的会话 / 工作区找归属，否则落到当前 Connection */
   private connectionForRequest(request: UiRequest): Connection | null {
+    // 会话正文内容搜索按 workspacePath 路由（specs/070）：侧栏搜的是活动目录的对话列表，
+    // 其中大多数会话尚未装载，不在 sessionToConnection 表里。按 sessionId 找归属会落空；
+    // workspacePath 是会话所属工作目录（本地按宿主判等、远程逐字比较），与列表同口径。
+    if (request.type === 'conversationContentSearchRequested') {
+      return this.connectionForWorkspacePath(request.workspacePath) ?? null;
+    }
     const sessionId = (request as { sessionId?: unknown }).sessionId;
     if (typeof sessionId === 'string') {
       return this.connectionForSessionOrNull(sessionId);

@@ -233,7 +233,7 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
 ## 9. 侧栏
 
 - 头部：搜索框 + 新对话按钮。
-- 搜索框按对话标题过滤当前活动工作目录的对话列表；输入即时过滤；清空恢复全部。
+- 搜索框作用于当前活动工作目录的对话列表（specs/070）：输入即时按标题过滤（大小写不敏感，标题命中红色高亮，底部 `N / M 个对话`，无匹配显示「没有匹配的对话标题」+「按 Enter 搜索消息内容」）；回车按消息内容搜索——只搜已落盘消息里真实用户输入与 assistant 输出的正文 text 块，排除 thinking / tool_use / tool_result / 系统消息 / 压缩摘要与压缩归档 / bash 与子代理自动通知（含存量 `fromBashTask` / `fromSubAgent`）；按对话 `updatedAt` 从近到远异步逐个扫描，每个对话命中即追加分组（每组最多 5 项，超出显示「仅显示前 5 项 · 共 N 项匹配」；同块多次只占 1 项并标次数），扫描中底部显示 `搜索中 scanned/total · X 个对话 · Y 项命中`，结束显示 `X 个对话 · Y 项命中`（单对话读取失败追加 `K 个对话读取失败`，整体通道失败显示「搜索消息内容失败」空态）；命中关键词与片段红色高亮；点击命中打开对应对话并滚动定位到该消息（正文关键词红色高亮、排除块不亮；对话已打开则原地定位，连续点击以最后一次为准，目标消息不存在时提示「目标消息已不存在」）；搜索框右侧清除按钮（输入非空时可见）与 Esc 清空输入、取消扫描并恢复全量列表；修改输入回到标题过滤，切换工作目录清空关键词并取消扫描；不新增模式提示行；搜索与定位全程只读。
 - 对话列表展示当前活动工作目录的对话（含子对话树）。
 - 跨工作区子代理的对话是**顶层普通行**（specs/025 FR-001）：有消息、可打开、行内操作
   （重命名 / 智能命名 / 删除）与普通对话一致，无占位节点与占位页。
@@ -337,7 +337,7 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
 2. 切换标签页时侧栏对话列表与聊天区随之切换。
 3. 在标签页 A 新建对话后切到 B，再切回 A，A 的对话仍在 A 的列表中。
 4. 在 A、B 分别打开对话，各自的历史文件写入各自目录。
-5. 搜索框按标题过滤活动目录的对话列表。
+5. 搜索框：输入按标题过滤活动目录的对话列表并红色高亮命中；右侧清除按钮 / Esc 清空恢复；回车按内容搜索（只收真实用户输入与 assistant 输出，排除 thinking / 工具调用 / 已压缩内容 / bash 与子代理自动通知，按对话时间从近到远异步逐个显示、每对话最多 5 项），点击命中打开对话并定位到消息（正文红色高亮；扫描中改输入 / 清除 / 切目录取消旧扫描）。
 6. 菜单为单一图标；点击展开全部条目。
 7. 无工作目录时空态展示添加按钮与最近列表；点击最近项即添加。
 8. 关闭标签页后其目录移出集合；关闭活动项后活动权移交相邻项。
@@ -479,8 +479,8 @@ core 持有进程级映射 `sessionId → 工作目录`。登记时机：
 | 标签快捷键偏好 | `electron/shortcut.ts` 的 `DEFAULT_NEXT_TAB_SHORTCUT` / `DEFAULT_PREV_TAB_SHORTCUT` / `DEFAULT_OPEN_TERMINAL_SHORTCUT` / `findShortcutConflict`；持久化字段 `electron/workspaceStateStore.ts` 的 `nextTabShortcut` / `prevTabShortcut` / `openTerminalShortcut` |
 | 自绘菜单渲染 | `electron/titlebar/main.ts` 的 `renderMenubar`、`electron/titlebarMenuHtml.ts` |
 | 标题栏品牌 / 模式状态 | `electron/titlebar/main.ts` 的 `applyModeState`、`electron/main.ts` 的 `pushTitlebarModeState` |
-| 侧栏头部 | `electron/sidebar/index.html` 的静态 `.header`；数据刷新走 `electron/sidebar/main.ts` 的 `render()` |
-| 侧栏对话列表 | `electron/sidebar/main.ts` 的 `render`、`sidebar:conversations-updated` 流 |
+| 侧栏头部 / 搜索 | `electron/sidebar/index.html` 的 `.header` / `#searchInput` / `#searchClear`；标题过滤、清除、回车内容搜索与异步逐会话追加在 `electron/sidebar/main.ts`（纯渲染 `electron/sidebar/searchView.ts`）；IPC `sidebar:search-conversation-content` / `sidebar:set-content-search-query` / `sidebar:open-conversation-at-message` |
+| 侧栏对话列表 | `electron/sidebar/main.ts` 的 `render`、`sidebar:conversations-updated` 流；搜索命中跳转的消息定位走 `electron/main.ts` 下发 `locateMessage`（`ui.onConversationLoaded` 落定待定位） |
 | 远程终端窗口 | `electron/terminalWindow.ts` 的 `openTerminalWindow` / `closeTerminalWorkspace` / `closeAllTerminalWindows`；挂点 `electron/main.ts` 的 `popupTabContextMenu`（条目）/ `teardownWorkspace` / `will-quit` |
 | 终端标签 / 通道状态机 | `electron/terminalShells.ts` 的 `TerminalSessionGroup`；单测 `src/test/terminalShells.test.ts` |
 | 终端 SSH shell 通道 | `src/host/standalone/sshClient.ts` 的 `openShell`；连接复用 `electron/sidebarFilesRemote.ts` 的 `sharedClientFor` |

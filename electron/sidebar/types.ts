@@ -8,6 +8,7 @@ import type {
   WorkViewPublishResult,
   WorkViewPublishState,
 } from '../../src/shared/workViewPublish.js';
+import type { ConversationSearchResult } from '../../src/shared/conversationSearch.js';
 
 export interface ConversationMeta {
   sessionId: string;
@@ -103,6 +104,34 @@ export interface SidebarAPI {
   activateWorkspace: (path: string) => void;
   closeWorkspace: (path: string) => void;
   openConversation: (sessionId: string, project?: string) => void;
+  /**
+   * 单会话正文内容搜索（specs/070 FR-002 / FR-003）。
+   *
+   * 侧栏按对话 `updatedAt` 倒序逐个会话调用，搜到一个就追加一个；`project` 是会话所属
+   * 工作目录（本地 / 远程的路由与 Core 读盘依据）。
+   */
+  searchConversationContent: (
+    sessionId: string,
+    project: string,
+    query: string,
+  ) => Promise<ConversationSearchResult>;
+  /**
+   * 同步侧栏内容搜索关键词（specs/070 FR-004 / FR-005）：非空 = 内容搜索激活，宿主把
+   * 关键词高亮下发给已打开的对话视图；空串 = 退出内容搜索，清除对话区高亮。
+   */
+  setContentSearchQuery: (query: string) => void;
+  /**
+   * 打开对话并定位到指定消息（specs/070 FR-004）：会话尚未装载时等装载完成后滚动定位；
+   * `query` 为当前内容搜索关键词，随定位消息一并下发正文高亮；`messageText` 是命中正文
+   * 块全文（实时流式 assistant 消息还没有 JSONL uuid 时，webview 用它兜底匹配节点）。
+   */
+  openConversationAtMessage: (
+    sessionId: string,
+    project: string | undefined,
+    messageUuid: string,
+    query: string,
+    messageText: string,
+  ) => void;
   /** 侧栏 ⋯ 菜单查询发布状态；未打开对话时宿主会先在 Core 后台装载会话。 */
   getWorkViewPublishState: (sessionId: string, project?: string) => Promise<WorkViewPublishState>;
   /** 侧栏分支名弹框确认后直接发布；不打开聊天视图。 */

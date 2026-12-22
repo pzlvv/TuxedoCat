@@ -8,7 +8,12 @@
   </head>
   <body>
     <div class="header">
-      <input class="search-input" id="searchInput" type="text" placeholder="搜索对话标题" autocomplete="off" spellcheck="false" />
+      <div class="search-box" id="searchBox">
+        <input class="search-input" id="searchInput" type="text" placeholder="搜索标题，回车搜内容" autocomplete="off" spellcheck="false" />
+        <button class="search-clear" id="searchClear" type="button" title="清除搜索" aria-label="清除搜索" hidden>
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
       <button class="new-chat-btn" id="newChat">+ 新对话</button>
     </div>
     <div class="list" id="list"></div>

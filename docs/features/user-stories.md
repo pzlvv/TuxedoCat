@@ -51,6 +51,7 @@ last_reviewed: 2026-12-12
 | `e2e/electron/smartNaming.spec.ts` | US-21 | Electron 整应用 |
 | `e2e/electron/streamStatsRate.spec.ts` | US-4（流式统计的解码速率口径：分母取思考段 token 到达跨度，不被正文与空档稀释） | Electron 整应用 |
 | `e2e/electron/sessions.spec.ts` | US-19、US-20、US-21、US-22 | Electron 整应用 |
+| `e2e/electron/sidebarSearch.spec.ts` | US-19（标题过滤 / 红色高亮 / 清除按钮 / 空态）、US-83（内容搜索排除与异步逐项 / 5 项上限 / 跳转定位 / 高亮生命周期 / 取消与只读） | Electron 整应用 |
 | `e2e/electron/workspace.spec.ts` | US-30、US-35、US-36、US-53（标签页快捷键切换与环绕） | Electron 整应用 |
 | `e2e/electron/remoteWorkspace.spec.ts` | US-36（SSH 连接表单与历史） | Electron 整应用 |
 | `e2e/electron/remoteSshExecution.spec.ts` | US-37、US-38（远程变更档：两侧原文经远端 git 与 SFTP 取回）、US-42（远端文件浏览：树读取 / 刷新 / 永久删除）、US-54（打开终端 / 标题含工作区路径 / shell 退出关窗）、US-62（远端条目修改时间）、US-63（远端文档视图：git 口径 / 行数 / 远端哨兵自动刷新）、US-82（`RemoteBash` 本地→真实 SSH 工作区往返） | Electron 整应用 |

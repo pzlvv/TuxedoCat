@@ -177,6 +177,22 @@ export type HostToWebviewMessage = {
   sessionId: string;
   workMode: 'normal' | 'spin';
 } | {
+  /**
+   * 内容搜索定位与关键词高亮（specs/070 FR-004 / FR-005）。
+   *
+   * - `messageUuid` 非空：滚动到该 JSONL uuid 的消息节点并短暂提示；`null` = 只更新高亮；
+   * - `messageText`：命中正文块全文（`messageUuid: null` 时必为 `null`）——实时流式产生的
+   *   assistant 消息还未带 JSONL uuid，webview 按该文本兜底匹配时间线节点；
+   * - `query`：当前内容搜索关键词（空串 = 清除正文关键词高亮）；
+   * - `requestId`：每次宿主下发递增，同一目标的重复点击也能重新触发定位。
+   */
+  type: 'locateMessage';
+  sessionId: string;
+  messageUuid: string | null;
+  messageText: string | null;
+  query: string;
+  requestId: number;
+} | {
   type: 'aiBegin';
   sessionId: string;
 } | {

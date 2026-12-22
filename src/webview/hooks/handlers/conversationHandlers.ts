@@ -77,6 +77,22 @@ export function handleConversationSetWorkMode(
           }
 }
 
+export function handleConversationLocateMessage(
+  msg: Extract<HostToWebviewWire, { type: 'locateMessage' }>,
+  ctx: HandlerContext,
+): void {
+  // 内容搜索定位 / 关键词高亮（specs/070 FR-004 / FR-005）：只作用于当前展示的会话；
+  // query 为空串时 App 会清除正文高亮；messageUuid 非空才触发滚动定位。
+  const { props } = ctx;
+  if (msg.sessionId !== props.currentSessionIdRef.current) return;
+  props.setContentSearchQuery(msg.query);
+  props.setLocateRequest(
+    msg.messageUuid
+      ? { messageUuid: msg.messageUuid, messageText: msg.messageText, requestId: msg.requestId }
+      : null,
+  );
+}
+
 export function handleConversationConversationsData(
   msg: Extract<HostToWebviewWire, { type: 'conversationsData' }>,
   ctx: HandlerContext,

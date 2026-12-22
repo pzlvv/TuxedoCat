@@ -59,8 +59,16 @@ import type {
   WorkViewPublishState,
 } from '../../src/shared/workViewPublish.js';
 import { positionFloatingMenu } from '../../src/shared/floatingMenuPosition.js';
+import type { ConversationSearchResult } from '../../src/shared/conversationSearch.js';
 import { escapeHtml } from './escapeHtml.js';
 import { bindFilesEvents, setFilesWorkspace, syncOverlaySession } from './filesPanel.js';
+import {
+  buildContentGroupHtml,
+  contentSearchEmptyHtml,
+  contentSearchFailedHtml,
+  highlightHtml,
+  titleSearchEmptyHtml,
+} from './searchView.js';
 import type {
   ConversationMeta,
   SessionRuntimeState,
@@ -71,6 +79,7 @@ const listEl = document.getElementById('list')!;
 const footerEl = document.getElementById('footer')!;
 const newChatBtn = document.getElementById('newChat') as HTMLButtonElement;
 const searchInputEl = document.getElementById('searchInput') as HTMLInputElement;
+const searchClearBtn = document.getElementById('searchClear') as HTMLButtonElement;
 // 侧栏宽度拖拽手柄（US-44，吸附在侧栏右缘）
 const resizeHandleEl = document.getElementById('resizeHandle')!;
 
@@ -93,8 +102,19 @@ let activeSessionId: string | null = null;
  * 用 `null` 把两者分开，避免 core 未就绪时把侧栏错渲染成「尚未打开工作区」。
  */
 let workspacesState: WorkspacesState | null = null;
-/** 搜索框内容：按标题过滤当前活动工作目录的对话列表 */
+/** 搜索框内容（trim 后原文）：标题过滤按小写比较，展示高亮与内容搜索用原文 */
 let searchQuery = '';
+/** 搜索态：'title' = 输入即时过滤标题；'content' = 回车后的异步内容搜索（specs/070） */
+let searchMode: 'title' | 'content' = 'title';
+/** 内容搜索取消令牌：输入 / 清除 / Esc / 切工作目录 / 重新搜索都会自增，旧扫描见不一致即退出 */
+let searchGeneration = 0;
+/** 内容搜索扫描状态：'failed' 时允许原词再按 Enter 重试 */
+let contentSearchState: 'idle' | 'running' | 'done' | 'failed' = 'idle';
+/**
+ * 内容命中按钮 → 该命中正文块全文：点击时随定位消息带给 webview，供实时流式
+ * assistant 消息（尚未带 JSONL uuid）按文本兜底定位（specs/070 FR-004）。
+ */
+const hitTextByElement = new WeakMap<HTMLElement, string>();
 /** 侧栏对话三点悬浮菜单（单例）。 */
 let conversationMenuEl: HTMLElement | null = null;
 let conversationMenuCleanup: (() => void) | null = null;
@@ -341,17 +361,24 @@ function render(): void {
   clearLoadingWait();
   const list = conversations;
 
-  // 搜索框按标题过滤当前活动工作目录的对话列表
+  // 内容搜索态下列表 DOM 归扫描流程管（逐会话追加）；列表推送 / 状态刷新不得覆盖结果
+  if (searchMode === 'content' && searchQuery) return;
+
+  // 搜索框按标题过滤当前活动工作目录的对话列表（大小写不敏感）
+  const queryLower = searchQuery.toLowerCase();
   const filtered = searchQuery
-    ? list.filter((c) => (c.title || '').toLowerCase().includes(searchQuery))
+    ? list.filter((c) => (c.title || '').toLowerCase().includes(queryLower))
     : list;
 
   if (!filtered.length) {
     resetList();
-    listEl.innerHTML = searchQuery
-      ? '<div class="empty">没有匹配的对话</div>'
-      : '<div class="empty">暂无对话</div>';
-    footerEl.textContent = '';
+    if (searchQuery) {
+      listEl.innerHTML = titleSearchEmptyHtml();
+      footerEl.textContent = `0 / ${list.length} 个对话`;
+    } else {
+      listEl.innerHTML = '<div class="empty">暂无对话</div>';
+      footerEl.textContent = '';
+    }
     return;
   }
 
@@ -519,7 +546,7 @@ function itemHtml(
     : '';
   const titleHtml = isRenaming
     ? `<input class="rename-input" type="text" value="${escapeHtml(renameValue)}" spellcheck="false" />`
-    : `<div class="title">${subTagHtml}${isolatedTagHtml}${escapeHtml(title)}${isNaming ? ' <span class="naming-hint">智能命名中…</span>' : ''}</div>`;
+    : `<div class="title">${subTagHtml}${isolatedTagHtml}<span class="title-text">${highlightHtml(title, searchQuery)}</span>${isNaming ? ' <span class="naming-hint">智能命名中…</span>' : ''}</div>`;
 
   // 操作按钮组（hover 显示），保持原 2 行 2 列：
   // 重命名 / ⋯（智能命名 + 发布 Overlay）/ 删除 / 关闭。
@@ -679,7 +706,7 @@ function smartName(sessionId: string): void {
 
 function setActive(sessionId: string | null): void {
   activeSessionId = sessionId;
-  listEl.querySelectorAll<HTMLElement>('.item').forEach((el) => {
+  listEl.querySelectorAll<HTMLElement>('.item, .group-head').forEach((el) => {
     el.classList.toggle('active', el.dataset.sessionId === sessionId);
   });
   syncOverlaySession(overlaySessionOfActive());
@@ -1074,9 +1101,176 @@ function showConversationMenu(entry: ConversationMeta, anchor: HTMLElement): voi
   };
 }
 
+/* ── 搜索：标题过滤 / 回车内容搜索 / 清除（specs/070） ── */
+
+/** 活动工作目录的路径（会话缺少 project 时的兜底路由与请求依据） */
+function activeWorkspacePath(): string | undefined {
+  const state = workspacesState;
+  if (!state || !state.active) return undefined;
+  return state.workspaces.find((w) => w.id === state.active)?.path;
+}
+
+/** 搜索框内容是否可清除：原始输入非空才显示清除按钮 */
+function updateSearchClearButton(): void {
+  searchClearBtn.hidden = searchInputEl.value.length === 0;
+}
+
+/** 结束内容搜索态：取消在途扫描、清空宿主侧关键词高亮（若原先处于内容搜索） */
+function leaveContentSearch(): void {
+  searchGeneration += 1;
+  if (searchMode === 'content') {
+    searchMode = 'title';
+    window.sidebarAPI?.setContentSearchQuery('');
+  }
+  contentSearchState = 'idle';
+  document.body.classList.remove('searching-content');
+}
+
+function clearSearch(focusInput: boolean): void {
+  leaveContentSearch();
+  searchInputEl.value = '';
+  searchQuery = '';
+  updateSearchClearButton();
+  render();
+  if (focusInput) searchInputEl.focus();
+}
+
+function describeSearchError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 回车内容搜索（specs/070 FR-002 / FR-003）：按对话 updatedAt 从近到远逐个请求 Core，
+ * 搜到一个就立即追加一个分组；输入 / 清除 / 切目录 / 再次开始都会让代次自增从而取消旧扫描。
+ */
+async function enterContentSearch(): Promise<void> {
+  const api = window.sidebarAPI;
+  if (!api || !searchQuery || !conversations) return;
+  const generation = ++searchGeneration;
+  const query = searchQuery;
+  searchMode = 'content';
+  contentSearchState = 'running';
+  document.body.classList.add('searching-content');
+  resetList();
+  listEl.innerHTML =
+    `<div class="search-scanning" id="searchScanning">` +
+      `<span class="mini-spinner" aria-hidden="true"></span>` +
+      `<span id="searchScanningText">正在搜索最近的消息…</span>` +
+    `</div>` +
+    `<div class="search-results" id="searchResults"></div>`;
+  const scanningEl = document.getElementById('searchScanning')!;
+  const scanningText = document.getElementById('searchScanningText')!;
+  const resultsEl = document.getElementById('searchResults')!;
+  // 先同步关键词：已打开的对话视图立刻高亮 / 清除旧关键词
+  api.setContentSearchQuery(query);
+
+  const ordered = [...conversations].sort(
+    (a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt),
+  );
+  const total = ordered.length;
+  let scanned = 0;
+  let groups = 0;
+  let hitsTotal = 0;
+  let failed = 0;
+  const updateProgress = (): void => {
+    footerEl.textContent = `搜索中 ${scanned}/${total} · ${groups} 个对话 · ${hitsTotal} 项命中`;
+  };
+  updateProgress();
+
+  for (const conv of ordered) {
+    if (generation !== searchGeneration) return;
+    const project = conv.project || activeWorkspacePath();
+    if (!project) {
+      scanned += 1;
+      failed += 1;
+      updateProgress();
+      continue;
+    }
+    let result: ConversationSearchResult;
+    try {
+      result = await api.searchConversationContent(conv.sessionId, project, query);
+    } catch (err) {
+      if (generation !== searchGeneration) return;
+      // 整体搜索通道失败（Core 不可用 / IPC reject）：中止并显示失败空态，不冒充 0 命中
+      contentSearchState = 'failed';
+      scanningEl.remove();
+      listEl.innerHTML = contentSearchFailedHtml(describeSearchError(err));
+      footerEl.textContent = '搜索失败';
+      return;
+    }
+    if (generation !== searchGeneration) return;
+    scanned += 1;
+    if (!result.ok) {
+      failed += 1;
+    } else if (result.hits.length > 0) {
+      if (groups === 0) {
+        // 第一项到达后把扫描提示挪到结果列表底部，表示仍在继续搜索更早的对话
+        scanningText.textContent = '继续搜索更早的对话…';
+        if (scanningEl.isConnected) listEl.appendChild(scanningEl);
+      }
+      if (resultsEl.isConnected) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = buildContentGroupHtml(conv, result, query, activeSessionId).trim();
+        const groupEl = tmp.firstElementChild as HTMLElement | null;
+        if (groupEl) {
+          const hitEls = groupEl.querySelectorAll<HTMLElement>('.hit');
+          result.hits.forEach((hit, index) => {
+            const hitEl = hitEls[index];
+            if (hitEl) hitTextByElement.set(hitEl, hit.text);
+          });
+          resultsEl.appendChild(groupEl);
+        }
+      }
+      groups += 1;
+      hitsTotal += result.totalHits;
+    }
+    updateProgress();
+  }
+  if (generation !== searchGeneration) return;
+  contentSearchState = 'done';
+  scanningEl.remove();
+  if (groups === 0) {
+    listEl.innerHTML = contentSearchEmptyHtml(failed);
+  }
+  footerEl.textContent = failed > 0
+    ? `${groups} 个对话 · ${hitsTotal} 项命中 · ${failed} 个对话读取失败`
+    : `${groups} 个对话 · ${hitsTotal} 项命中`;
+}
+
 function bindListEvents(): void {
   listEl.addEventListener('click', (e) => {
     const target = e.target as HTMLElement;
+
+    // 内容搜索结果：点命中打开对话并定位消息；点分组头只打开对话（specs/070 FR-004）
+    const hitEl = target.closest<HTMLElement>('.hit');
+    if (hitEl) {
+      const sessionId = hitEl.dataset.sessionId;
+      const messageId = hitEl.dataset.messageId;
+      if (!sessionId || !messageId) return;
+      listEl.querySelectorAll('.hit.active').forEach((el) => el.classList.remove('active'));
+      hitEl.classList.add('active');
+      const entry = conversations?.find((c) => c.sessionId === sessionId);
+      const project = entry?.project ?? activeWorkspacePath();
+      const hitText = hitTextByElement.get(hitEl) ?? '';
+      window.sidebarAPI?.openConversationAtMessage(
+        sessionId,
+        project,
+        messageId,
+        searchQuery,
+        hitText,
+      );
+      setActive(sessionId);
+      return;
+    }
+    const groupHeadEl = target.closest<HTMLElement>('.group-head');
+    if (groupHeadEl) {
+      const sessionId = groupHeadEl.dataset.sessionId;
+      if (!sessionId) return;
+      const entry = conversations?.find((c) => c.sessionId === sessionId);
+      window.sidebarAPI?.openConversation(sessionId, entry?.project ?? activeWorkspacePath());
+      setActive(sessionId);
+      return;
+    }
 
     // 操作按钮优先：按钮在 .item 内部，处理完直接返回，避免同时触发「打开对话」
     const actionEl = target.closest<HTMLElement>('[data-action]');
@@ -1190,9 +1384,11 @@ function subscribe(): void {
       // 旧目录的列表不能继续展示（否则切换后一瞬间还能看到/点开上一个目录的对话）；
       // 新目录的列表尚未取到，置回等待态（null）：延时内留白，超过 100ms 显示「加载中」
       conversations = null;
-      // 搜索关键字属于上一个目录：清空，避免新目录被旧关键字过滤成空列表
+      // 搜索关键字与在途内容扫描属于上一个目录：取消并清空，避免新目录被旧结果 / 旧词污染
+      leaveContentSearch();
       searchQuery = '';
       searchInputEl.value = '';
+      updateSearchClearButton();
     }
     render();
     window.sidebarAPI?.getConversations()
@@ -1302,11 +1498,42 @@ async function init(): Promise<void> {
     window.sidebarAPI?.newConversation();
   });
 
-  // 搜索框：按标题过滤当前活动工作目录的对话列表（即时过滤）
+  // 搜索框：输入即时按标题过滤当前活动工作目录的对话列表；回车按内容搜索（specs/070）
   searchInputEl.addEventListener('input', () => {
-    searchQuery = searchInputEl.value.trim().toLowerCase();
+    searchQuery = searchInputEl.value.trim();
+    // 修改关键词即取消内容搜索并回到标题过滤；再按回车才重新搜索内容
+    leaveContentSearch();
+    updateSearchClearButton();
     render();
   });
+  searchInputEl.addEventListener('keydown', (e) => {
+    // 输入法组字中：回车用于上屏，不触发内容搜索
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!searchQuery) return;
+      // 搜索中或已成功完成时同词重复回车不重复发起；整体失败后允许重试
+      if (searchMode === 'content' && contentSearchState !== 'failed') return;
+      void enterContentSearch();
+    } else if (e.key === 'Escape') {
+      if (!searchInputEl.value && searchMode !== 'content') return;
+      e.preventDefault();
+      clearSearch(true);
+    }
+  });
+  searchClearBtn.addEventListener('click', () => {
+    clearSearch(true);
+  });
+  // 输入框不在焦点时按 Esc 也能退出当前搜索（打开的自绘菜单 / 重命名输入框优先）
+  document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.key !== 'Escape') return;
+    if (document.querySelector('.publish-dialog, .conversation-menu, .files-context-menu')) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('.rename-input, .files-rename-input')) return;
+    if (!searchQuery && searchMode !== 'content' && !searchInputEl.value) return;
+    clearSearch(true);
+  });
+  updateSearchClearButton();
 
   const generation = listGeneration;
 

@@ -70,6 +70,10 @@ interface MessagesViewProps {
    * 非空闲时菜单项置灰（spec FR-005）：回退与 core 的忙守卫同口径。
    */
   sessionIdle?: boolean;
+  /** 内容搜索命中定位请求（specs/070 FR-004）：messageUuid 为消息 JSONL 行 uuid；messageText 供实时消息兜底匹配 */
+  locateRequest?: { messageUuid: string; messageText: string | null; requestId: number } | null;
+  /** 定位落定回调（找到 / 未找到；未找到时由 App 提示目标消息已不存在） */
+  onLocateSettled?: (found: boolean) => void;
 }
 
 const MessagesView = memo(({
@@ -92,6 +96,8 @@ const MessagesView = memo(({
   onRetryQuery,
   onRewindRequest,
   sessionIdle,
+  locateRequest,
+  onLocateSettled,
 }: MessagesViewProps) => {
   // 空态那一处的 thinking 画法与时间线共用同一份事实（specs/062 FR-001）：
   // 两处都订阅它，才不会出现「时间线换了、空态没换」的分裂。
@@ -107,6 +113,57 @@ const MessagesView = memo(({
   }, [messages]);
   const fallbackContainerRef = useRef<HTMLDivElement>(null);
   const containerRef = containerRefProp ?? fallbackContainerRef;
+
+  // ── 内容搜索命中定位（specs/070 FR-004）──────────────────────────────
+  // 目标消息按 JSONL uuid 定位（时间线 li 与用户消息容器都挂 data-node-id）。
+  // 同一行的 assistant 消息会拆成 thinking / 正文多个节点：优先带高亮关键词的节点。
+  const handledLocateRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!locateRequest || isLoadingConversation) return;
+    if (handledLocateRef.current === locateRequest.requestId) return;
+    const container = containerRef.current;
+    if (!container) return;
+    const raf = requestAnimationFrame(() => {
+      handledLocateRef.current = locateRequest.requestId;
+      const nodes = Array.from(
+        container.querySelectorAll<HTMLElement>(`[data-node-id="${CSS.escape(locateRequest.messageUuid)}"]`),
+      );
+      let target = nodes.find((node) => node.querySelector('mark.search-keyword-hl')) ?? nodes[0];
+      if (!target && locateRequest.messageText) {
+        // 实时流式产生的 assistant 消息落盘前没有 JSONL uuid（data-node-id 为空）：
+        // 只在「无身份的实时节点」里按命中正文块全文精确匹配时间线节点，优先带高亮
+        // 的正文节点。用相等而非包含，避免把回复里引用了用户原话的另一条消息误当目标。
+        const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim();
+        const normalizeLoose = (text: string): string =>
+          text.replace(/[\s*_`#>()[\]~-]+/g, '');
+        const needle = normalize(locateRequest.messageText);
+        const looseNeedle = normalizeLoose(locateRequest.messageText);
+        const candidates = Array.from(
+          container.querySelectorAll<HTMLElement>('.msg-timeline-item'),
+        )
+          .filter((node) => !node.dataset.nodeId)
+          .filter((node) => {
+            const text = normalize(node.textContent ?? '');
+            return text === needle
+              || (looseNeedle.length > 0 && normalizeLoose(node.textContent ?? '') === looseNeedle);
+          });
+        target = candidates.find((node) => node.querySelector('mark.search-keyword-hl')) ?? candidates[0];
+      }
+      if (!target) {
+        onLocateSettled?.(false);
+        return;
+      }
+      container.querySelectorAll('.search-locate-flash').forEach((el) => {
+        el.classList.remove('search-locate-flash');
+      });
+      // 强制重排让同一目标的重复定位也能重新播放闪烁动画
+      void target.offsetWidth;
+      target.classList.add('search-locate-flash');
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      onLocateSettled?.(true);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [locateRequest, isLoadingConversation, messages, containerRef, onLocateSettled]);
 
   // ── 用户消息滚动置顶（sticky）──────────────────────────────────────
   // 真正的用户消息（不含 From/To 子代理消息与压缩摘要）外层包一个 sticky 容器：
@@ -925,6 +982,7 @@ const MessagesView = memo(({
                 {groupUserMsg && (
                   <div
                     className={pinnable ? 'user-msg-pin' : undefined}
+                    data-node-id={groupUserMsg.messageUuid ?? ''}
                     ref={pinnable ? (el: HTMLDivElement | null) => { pinElsRef.current[groupIndex] = el; } : undefined}
                     style={stickyEnabled || isPinned ? {
                       ...(stickyEnabled ? {
@@ -974,7 +1032,7 @@ const MessagesView = memo(({
                   return (
                     <div key={`segment-${globalIndex}`} className={isLastInGroup ? undefined : 'mb-4'}>
                       {segmentUserMsg && (
-                        <div>
+                        <div data-node-id={segmentUserMsg.messageUuid ?? ''}>
                           {/* From/To 等 agent 消息不参与置顶分组，走这里渲染：
                               必须带上 onNavigate，否则点击子代理链接会变成空操作 */}
                           <MessageItem message={segmentUserMsg} colors={colors} isDark={isDark} onNavigate={onNavigate} />
