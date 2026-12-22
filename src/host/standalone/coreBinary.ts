@@ -2,7 +2,7 @@
  * Standalone Core 产物的定位（见 docs/core/standalone-core.md 第 3.1 节）。
  *
  * 产物目录命名与 `resources/ripgrep/` 一致：`<arch>-<platform>`。
- * 平台矩阵里的每个组合都有一个目录；当前只有 Windows x64 有实际产物。
+ * 平台矩阵覆盖 Windows / Linux 的 x64 / arm64 与 macOS arm64（darwin/x64 不在矩阵内）。
  *
  * 定位基准是应用 / 扩展根目录，不用会话工作目录：
  * 优先 `dist/resources`（打包产物），其次 `resources`（开发期未 build）。
@@ -29,6 +29,10 @@ export function corePlatformDir(
   const archName = arch === 'x64' || arch === 'arm64' ? arch : null;
   if (!archName) return null;
   if (platform === 'win32' || platform === 'linux') {
+    return `${archName}-${platform}`;
+  }
+  // macOS 只产出 arm64（docs/core/standalone-core.md 第 3.1 节），x64 不在矩阵内
+  if (platform === 'darwin' && archName === 'arm64') {
     return `${archName}-${platform}`;
   }
   return null;
@@ -116,7 +120,7 @@ export function coreDeployDirPath(fingerprint: string): string {
  *
  * 内置工具与指纹无关（`rg` 的搜索行为、`fd` 的遍历行为都不随 Core 版本变），全部指纹槽位
  * 共享同一份；Core 侧按「自己所在槽位的上一级目录里的 `<tool.dir>`」定位它
- * （`core-rs/src/bundled_tools.rs` 的 `tool_candidates`）。远端只支持 Linux，文件名不带 `.exe`。
+ * （`core-rs/src/bundled_tools.rs` 的 `tool_candidates`）。远端支持 Linux / macOS，文件名不带 `.exe`。
  */
 export function coreDeployToolPath(dir: string): string {
   return `${coreDeployShareDirName()}/${requireTool(dir).dir}`;

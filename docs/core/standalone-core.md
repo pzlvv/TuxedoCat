@@ -35,8 +35,8 @@ last_reviewed: 2026-11-29
    载荷字段逐项确定。
 3. **独立进程**：Core 是独立的可执行文件，承载 core 侧全部职责
    （引擎、工具、历史、MCP 子进程、技能）。
-4. **平台范围**：产出 Windows x64 / arm64 与 Linux x64 / arm64 四个目标，全部属于默认打包
-   集合（`PACKAGE_DIRS`）；单独重建用 `--target` / `npm run build:core:win32-arm64`。
+4. **平台范围**：产出 Windows x64 / arm64、Linux x64 / arm64 与 macOS arm64 五个目标，全部属于默认打包
+   集合（`PACKAGE_DIRS`）；单独重建用 `--target` / `npm run build:core:win32-arm64` / `npm run build:core:darwin-arm64`。
 5. **一条帧通道**：UI 与 Core 之间只有一条双向帧通道；UI 为客户端，Core 为服务端。
 6. **一个工作区一个 Core 进程**：每个打开的工作区对应一个 Core 进程，只服务它的 Connection
    （[docs/core/client-connection.md 第 5 节](client-connection.md#5-connection-生命周期)）。
@@ -128,6 +128,7 @@ Core 进程承载的 core 侧业务：
 | Windows | arm64 | `aarch64-pc-windows-msvc` | `resources/core/arm64-win32/` | 产出（Windows 宿主交叉编译，见第 3.3 节） |
 | Linux | x64 | `x86_64-unknown-linux-musl` | `resources/core/x64-linux/` | 产出（静态 musl；Windows 上交叉编译，见第 3.3 节） |
 | Linux | arm64 | `aarch64-unknown-linux-musl` | `resources/core/arm64-linux/` | 产出（静态 musl；Windows 上交叉编译，见第 3.3 节） |
+| macOS | arm64 | `aarch64-apple-darwin` | `resources/core/arm64-darwin/` | 产出（Apple Silicon；非 macOS 宿主交叉编译，见第 3.3 节） |
 
 产物目录命名与 `resources/ripgrep/` 一致。宿主按运行平台的平台名 / 架构名解析产物目录，
 不写死单一平台。
@@ -177,9 +178,9 @@ project.json 与各 crate 的包名，不改逻辑代码。
 
 - Core 侧不依赖 Windows 专有 API；平台差异收敛在少量模块：进程管理、路径处理、
   shell 探测、资源定位。
-- 构建脚本按目标三元组参数化；当前产出 Windows x64 与 Linux x64 / arm64（musl 静态），
-  Windows arm64 可按需构建（见第 3.3 节）。
-  Linux 目标在 Windows 上交叉编译（rust-lld + zig + make，见第 3.3 节），不需要 Linux 环境。
+- 构建脚本按目标三元组参数化；当前产出 Windows x64 / arm64、Linux x64 / arm64（musl 静态）与
+  macOS arm64，全部是默认打包目标（见第 3.3 节）。
+  Linux 与 macOS 目标在 Windows 上交叉编译（rust-lld / zig，见第 3.3 节），不需要对应平台环境。
 - 宿主侧的启动、帧通道与契约不随平台变化。
 - 新增平台时只补产物目录与构建目标，不改契约与磁盘格式。
 
@@ -233,14 +234,12 @@ macOS 从 launchd 启动时只有最小 PATH，远端 daemon 经 SSH exec 拉起
 
 ### 3.3 构建与目标平台
 
-Linux 产物一律用 **musl**：静态链接、不依赖目标机器的 glibc 版本。这个 core 要拷到别人的
-远端机器上跑，发行版未知，gnu 目标很容易撞上 glibc 太旧。
+Linux 产物一律用 **musl**：静态链接、不依赖目标机器的 glibc 版本（core 要拷到远端机器上跑，发行版未知，gnu 目标容易撞上 glibc 太旧）。
 
 Linux 产物的全局分配器是 **mimalloc**（`core-rs/Cargo.toml` 的 musl 依赖 + `core-rs/src/main.rs` 的
 `#[global_allocator]`），替掉 musl 自带的 mallocng：会话循环分配密集且跨线程，碎片与峰值偏高。开
-`override` 后 libc 的 malloc / free 也归它（`ring` 等 C 依赖与 Rust 侧同堆）；Windows 与 ASAN 变体
-（gnu 三元组）不挂它，ASAN 要自己拦截 malloc / free。mimalloc 的 C 源文件由 cc-rs 直接编译，构建链
-不需要 autoconf / make，交叉编译只要 zig。
+`override` 后 libc 的 malloc / free 也归它（`ring` 等 C 依赖与 Rust 侧同堆）；Windows 与 ASAN 变体（gnu 三元组）
+不挂它，ASAN 要自己拦截 malloc / free。mimalloc 的 C 源文件由 cc-rs 直接编译，交叉编译只要 zig。
 
 | 目标 | 三元组 | 产物目录 |
 | --- | --- | --- |
@@ -248,12 +247,14 @@ Linux 产物的全局分配器是 **mimalloc**（`core-rs/Cargo.toml` 的 musl �
 | Linux x64 | `x86_64-unknown-linux-musl` | `resources/core/x64-linux/` |
 | Windows arm64 | `aarch64-pc-windows-msvc` | `resources/core/arm64-win32/` |
 | Linux arm64 | `aarch64-unknown-linux-musl` | `resources/core/arm64-linux/` |
+| macOS arm64 | `aarch64-apple-darwin` | `resources/core/arm64-darwin/` |
 
 ```bash
-npm run build:core            # 打包要携带的全部目标（Windows x64 / arm64 + Linux x64 / arm64）
+npm run build:core            # 打包要携带的全部目标（Windows x64 / arm64 + Linux x64 / arm64 + macOS arm64）
 npm run build:core:host       # 只建当前平台 / 架构（本地调试用）
 npm run build:core:linux-x64  # 只建 Linux x64（Windows 上就是交叉编译，不需要 WSL）
 npm run build:core:win32-arm64 # 只建 Windows arm64（打包集合成员，见下）
+npm run build:core:darwin-arm64 # 只建 macOS arm64（Apple Silicon）
 npm run build:core:asan       # 建当前平台 / 架构 + Linux x64 的 ASAN 插桩构建（内存诊断用）
 ```
 
@@ -292,19 +293,19 @@ ELF 平台的 asan 运行库静态链进二进制，无此文件）。指纹 pro
    （`zig-cc-linker.mjs` 垫片还原 `-Wl,<绝对路径>`）；Windows arm64 上 ring 的 build.rs 对该目标
    **硬性要求 clang**（MSVC 的 cl.exe 不被接受），由 zig cc 充当，静态库打包用 VS 的 lib.exe（cc-rs 自行定位，不注入 AR）；
    非 Windows 宿主上的 msvc 目标不注入 C 工具链（整条链归 `cargo xwin` 的 clang-cl 包装）。
-   判据与探测分两层：`crossToolchainEnv` 只回答「注入什么」、不探测本机有没有 zig，检查落在构建入口（`requiresZig` → `requireZig`）。
+   macOS arm64 的非 macOS 宿主交叉构建同样走 zig（`zig cc --target=aarch64-macos.11.0` 编 C / 链接）；链接期的
+   CoreFoundation / CoreServices 符号由 `scripts/darwin-frameworks/` 的最小框架桩声明（只提供链接符号、运行期由 macOS 系统框架解析）。判据与探测分两层：`crossToolchainEnv` 只回答「注入什么」、不探测本机有没有 zig，检查落在构建入口（`requiresZig` → `requireZig`）。
 打包（`npm run package:ext` / `package:app`）会校验要携带的 Core 产物（`verify-core-artifacts.mjs`）：产物缺失、比
 `core-rs/src/**` 旧、构建指纹与源码不一致、或没同步进 `dist/resources/` 都直接报错。平台列表取自
 `PACKAGE_DIRS`（asan 变体取 `asanDefaultTargets`，即本机 + Linux x64），两处不各写一份：校验拦住「改了 Rust 源码
 没重编」与「`copy-assets` 没跑」，旧产物会静默打进 vsix / 安装包。
 
 **交叉目标的工具链**：非 Windows 宿主交叉编 Windows 目标还要求 `rustc` 来自 rustup（发行版那份缺
-`*-pc-windows-msvc` 的 std，报 `can't find crate for core`）；指纹把编译器身份算进哈希（[第 3.4 节](#34-构建指纹)），
-构建与校验要在同一 shell 环境里用同一套工具链。TUI 安装器对缺产物的目标按需补建 Core（`scripts/build-tui-installer.mjs`）。
+`*-pc-windows-msvc` 的 std，报 `can't find crate for core`）；指纹把编译器身份算进哈希（[第 3.4 节](#34-构建指纹)），构建与校验要在同一 shell 环境里用同一套工具链。TUI 安装器对缺产物的目标按需补建 Core（`scripts/build-tui-installer.mjs`）。
 
-预编译内置工具四个平台取自各自官方发布物的同一版本：ripgrep（`resources/ripgrep/<arch>-<platform>/`，
+预编译内置工具五个平台取自各自官方发布物的同一版本：ripgrep（`resources/ripgrep/<arch>-<platform>/`，
 15.2.0）与 fd（`resources/fd/<arch>-<platform>/`，10.5.2），入库前按官方 `.sha256` 逐份校验；
-Linux 两份均取 `unknown-linux-musl` 静态链接目标。
+Linux 两份取 `unknown-linux-musl` 静态链接目标，macOS arm64 取 `aarch64-apple-darwin`。
 
 ### 3.4 构建指纹
 

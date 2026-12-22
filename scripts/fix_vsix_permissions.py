@@ -24,7 +24,7 @@ CORE_BINARY_NAME = _PROJECT["core"]["binaryName"]
 
 # 内置工具（rg / fd）随 Core 产物落位，打包只带 dist/resources/core/**/<tool>/：
 # 两份工具（与 Core 可执行文件同级，Grep / Glob 与工具 shell 的 PATH 前置靠它们）在
-# x64-linux 与 arm64-linux 各一份（build-core.mjs 的 PACKAGE_DIRS）。
+# x64-linux、arm64-linux 与 arm64-darwin 各一份（build-core.mjs 的 PACKAGE_DIRS）。
 # 本变体里不存在的条目匹配不到，静默跳过。
 TARGET_FILES = [
     f"extension/dist/resources/core/x64-linux/{CORE_BINARY_NAME}",
@@ -34,8 +34,10 @@ TARGET_FILES = [
     f"extension/dist/resources/core/arm64-linux/{CORE_BINARY_NAME}",
     "extension/dist/resources/core/arm64-linux/ripgrep/rg",
     "extension/dist/resources/core/arm64-linux/fd/fd",
-    # Add more linux/macos binaries here if needed
-    # "extension/dist/resources/core/x64-darwin/ripgrep/rg",
+    # macOS arm64（Apple Silicon）同在打包要携带的平台内
+    f"extension/dist/resources/core/arm64-darwin/{CORE_BINARY_NAME}",
+    "extension/dist/resources/core/arm64-darwin/ripgrep/rg",
+    "extension/dist/resources/core/arm64-darwin/fd/fd",
 ]
 
 

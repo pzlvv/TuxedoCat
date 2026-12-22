@@ -12,8 +12,15 @@
  * `--no-whole-archive` 仍是 `-Wl,` 选项，顺序不变，链接结果与 rustc 预期一致。
  *
  * 目标三元组经环境变量 `ZIG_CC_TARGET` 传入（如 `--target=x86_64-linux-gnu`）。
+ *
+ * macOS 交叉链接（`--target=aarch64-macos.11.0`）：非 macOS 宿主没有 Apple SDK，
+ * `notify` 的 FSEvents 后端会引用 CoreFoundation / CoreServices 的符号。这里把
+ * `scripts/darwin-frameworks/` 的最小框架桩目录加进搜索路径——桩只声明符号与真实框架的
+ * install-name（运行期仍由 macOS 的 `/System/Library/Frameworks/...` 解析），不替代系统框架。
  */
 import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** rustc 传给链接器的参数 */
 const args = process.argv.slice(2);
@@ -26,7 +33,13 @@ const rewritten = args.map((arg) => {
 });
 
 const target = process.env.ZIG_CC_TARGET;
-const result = spawnSync('zig', ['cc', ...(target ? [target] : []), ...rewritten], {
+const extra = [];
+if (target && target.includes('-macos')) {
+  const stubRoot = join(dirname(fileURLToPath(import.meta.url)), 'darwin-frameworks');
+  extra.push('-F', join(stubRoot, 'Frameworks'), '-L', join(stubRoot, 'lib'));
+}
+
+const result = spawnSync('zig', ['cc', ...(target ? [target] : []), ...extra, ...rewritten], {
   stdio: 'inherit',
 });
 

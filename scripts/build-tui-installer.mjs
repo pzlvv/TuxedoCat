@@ -45,6 +45,14 @@ const manifestPath = join(repoRoot, 'installer-rs', 'Cargo.toml');
 const manifestDir = dirname(manifestPath);
 
 /**
+ * 安装器目标矩阵：`TARGETS` 里 Windows / Linux 的子集（四目标，见
+ * docs/features/tui-installer.md 第 2 节）。macOS arm64 是 Core 平台矩阵成员但不进
+ * TUI 安装器——`tui-rs/src/core_root.rs` 与 `installer-rs/build.rs` 的产物目录映射只登记
+ * 这四个平台。
+ */
+const TUI_TARGETS = TARGETS.filter((t) => t.platform === 'win32' || t.platform === 'linux');
+
+/**
  * cargo 二进制产物名：`Cargo.toml` 的 `[[bin]] name`（cargo 产物名的单一来源）。
  *
  * 与 `installer-rs/build.rs` 的解析口径一致（同一份来源，两处消费）；排版变化直接
@@ -96,9 +104,9 @@ function resolveTargets(options) {
     process.exit(2);
   }
   if (options.target) {
-    const found = TARGETS.find((t) => t.triple === options.target);
+    const found = TUI_TARGETS.find((t) => t.triple === options.target);
     if (!found) {
-      console.error(`[build-tui-installer] 未知目标：${options.target}（可用：${TARGETS.map((t) => t.triple).join('、')}）`);
+      console.error(`[build-tui-installer] 未知目标：${options.target}（可用：${TUI_TARGETS.map((t) => t.triple).join('、')}）`);
       process.exit(2);
     }
     return [found];
@@ -112,15 +120,15 @@ function resolveTargets(options) {
   let targets;
   if (options.arch) {
     // 架构名取矩阵登记（x64 / arm64），不认识的直接报错，不静默产出空集
-    if (!TARGETS.some((t) => t.arch === options.arch)) {
-      console.error(`[build-tui-installer] 未知架构：${options.arch}（可用：${[...new Set(TARGETS.map((t) => t.arch))].join('、')}）`);
+    if (!TUI_TARGETS.some((t) => t.arch === options.arch)) {
+      console.error(`[build-tui-installer] 未知架构：${options.arch}（可用：${[...new Set(TUI_TARGETS.map((t) => t.arch))].join('、')}）`);
       process.exit(2);
     }
-    targets = TARGETS.filter((t) => t.arch === options.arch);
+    targets = TUI_TARGETS.filter((t) => t.arch === options.arch);
   } else if (options.host) {
     const hostPlatform = process.platform;
     const hostArch = process.arch;
-    const hostTarget = TARGETS.find((t) => t.platform === hostPlatform && t.arch === hostArch);
+    const hostTarget = TUI_TARGETS.find((t) => t.platform === hostPlatform && t.arch === hostArch);
     if (!hostTarget) {
       console.error(`[build-tui-installer] 当前宿主 ${hostPlatform}-${hostArch} 不在安装器目标矩阵里。`);
       process.exit(2);
@@ -128,7 +136,7 @@ function resolveTargets(options) {
     targets = [hostTarget];
   } else if (asanEnabled()) {
     // asan 变体的默认集合收敛为本机（显式 --target 的分支在前面已返回）
-    const hostTarget = TARGETS.find((t) => t.platform === process.platform && t.arch === process.arch);
+    const hostTarget = TUI_TARGETS.find((t) => t.platform === process.platform && t.arch === process.arch);
     if (!hostTarget) {
       console.error(`[build-tui-installer] 当前宿主 ${process.platform}-${process.arch} 不在安装器目标矩阵里。`);
       process.exit(2);
@@ -136,7 +144,7 @@ function resolveTargets(options) {
     console.log(`[build-tui-installer] asan 变体：只构建本机 ${hostTarget.dir} 的安装器（安装器只嵌本机平台的 Core）。`);
     targets = [hostTarget];
   } else {
-    targets = TARGETS;
+    targets = TUI_TARGETS;
   }
   // 默认集合与 --arch 过滤集合里构建不了的目标显式说明后跳过（不是静默降级）
   for (const target of targets.filter((t) => !buildableOnHost(t))) {

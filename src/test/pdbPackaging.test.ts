@@ -35,6 +35,8 @@ const SHIPPED_FILES = [
   'dist/resources/core/x64-win32/ripgrep/rg.exe',
   `dist/resources/core/x64-linux/${CORE_BINARY_NAME}`,
   'dist/resources/core/x64-linux/fingerprint',
+  `dist/resources/core/arm64-darwin/${CORE_BINARY_NAME}`,
+  'dist/resources/core/arm64-darwin/ripgrep/rg',
   'dist/webview/index.html',
   'assets/logo.png',
 ];

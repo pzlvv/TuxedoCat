@@ -141,7 +141,7 @@ silent Reminder 消息
 与 `prompt_tests` 的 `tool_details_prefer_read_over_cat_and_sed` /
 `tool_details_prefer_grep_and_glob_tools`、`systemPrompt.json` 对照表锁定；e2e 车道
 不为纯文本判定新增用例）；US-77 的工具 shell PATH 前置与远端部署——端到端验证要真实
-LLM 轮次与四平台产物，由 core-rs 的 `shell_env_tests`（前置顺序 / 去重 / 空表不改 PATH）、
+LLM 轮次与五平台产物，由 core-rs 的 `shell_env_tests`（前置顺序 / 去重 / 空表不改 PATH）、
 `prompt_tests`（提示词规则与对照表）、`sshDaemonBootstrap.test.ts`（两份工具补齐）与
 `e2e/tui/installer.spec.ts`（安装布局）分侧锁定，不新增 e2e 用例）。
 

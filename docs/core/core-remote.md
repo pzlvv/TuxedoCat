@@ -36,9 +36,10 @@ last_reviewed: 2026-11-25
     同一台服务器时，同指纹只拉起一个 daemon；等锁的一方锁后重查，直接复用对方拉起的。
 - `kill`：结束在跑的 daemon——连上它、`ping` 探活、发 `shutdown`，随后清掉状态文件。
   幂等：没有状态文件、或文件里的 daemon 已经不在，都算目标状态已达成（退出码 0）。
-  连上了但 `ping` 等不到 `pong`（daemon 进程卡死）时按进程兜底强杀：扫描 `/proc` 找
-  「本可执行文件 + `start-daemon`」的进程 SIGKILL（精确匹配 `argv[0]` 与 `argv[1]`，
-  不靠名字模式，不会误伤别的进程），然后同样清掉状态文件；找不到匹配进程才报错。
+  连上了但 `ping` 等不到 `pong`（daemon 进程卡死）时按进程兜底强杀：Linux 扫描 `/proc`、
+  macOS 用 `ps`，找「本可执行文件 + `start-daemon`」的进程 SIGKILL（精确匹配可执行文件
+  路径与 `start-daemon` 参数，不靠名字模式，不会误伤别的进程），然后同样清掉状态文件；
+  找不到匹配进程才报错。
 - `start-daemon` 是启动器的内部实现，不出现在 `--help` 里；也可以直接运行（调试用）。
 - 没有动作时按 `start` 处理。
 
@@ -224,7 +225,8 @@ last_reviewed: 2026-11-25
 
 目标机器只开放 SSH 端口、daemon 端口映射不出来时，用 `ssh` 接入：**全部通信走 SSH 端口**，
 不需要端口映射，也不需要目标机器预装任何东西（Host 侧用 `ssh2` 库实现 SSH 客户端，
-不依赖系统 OpenSSH）。
+不依赖系统 OpenSSH）。远端平台按 `uname -sm` 识别，支持 Linux x64 / arm64 与 macOS arm64
+（Apple Silicon）；矩阵外的平台或架构（含 Intel Mac）直接报错，不猜目录。
 
 建链（`src/host/standalone/sshTransport.ts`）：
 
@@ -288,7 +290,7 @@ last_reviewed: 2026-11-25
 - 状态文件缺失时按「没有 daemon」处理（与 `start` 同口径）：若该指纹的 daemon 实际
   仍在跑并占着端口，重新 `start` 的 daemon 由内核分配新端口并在新的状态文件里登记，
   宿主跟着状态文件接入——旧 daemon 成为无状态文件的残留，需要时用该指纹的二进制
-  `kill` 清理（`/proc` 兜底按可执行文件路径精确匹配，只命中本指纹的 daemon）。
+  `kill` 清理（Linux 扫 `/proc`、macOS 走 `ps`，按可执行文件路径精确匹配，只命中本指纹的 daemon）。
 - 指纹槽位**不做磁盘回收**：多版本累积（每个槽位约 11MB）是接受的语义，需要清理时
   在远端手工删除——先确认该指纹的 daemon 不在跑（状态文件探得通的就是在跑的）。
 - 本机产物里没有指纹文件或缺任一内置工具（`ripgrep` / `fd`）属于构建不完整，直接报错

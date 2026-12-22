@@ -39,8 +39,16 @@ pub const BUNDLED_TOOLS: [BundledTool; 2] = [
 ];
 
 /// 当前平台 / 架构的产物目录名（`<arch>-<platform>`，与 `resources/ripgrep/` 一致）。
+///
+/// 平台名与宿主口径一致：Windows `win32`、macOS `darwin`、其余 `linux`（[docs/core/standalone-core.md 第 3.1 节](../../docs/core/standalone-core.md#31-平台矩阵)的 `arm64-darwin`）。
 pub fn platform_dir() -> String {
-    let platform = if cfg!(windows) { "win32" } else { "linux" };
+    let platform = if cfg!(windows) {
+        "win32"
+    } else if cfg!(target_os = "macos") {
+        "darwin"
+    } else {
+        "linux"
+    };
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {

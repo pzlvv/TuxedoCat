@@ -54,11 +54,11 @@ jobs:
         with:
           python-version: '3.x'
       - run: npm ci
-      # build:core 默认构建全部四个携带目标：win32 x64 是本机，其余三个交叉
+      # build:core 默认构建全部五个携带目标：win32 x64 是本机，其余四个交叉
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-pc-windows-msvc,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-      # Linux musl 的 ring（C / 汇编）与 mimalloc 要 C 编译器：build-core 用 zig cc 交叉
+          targets: aarch64-pc-windows-msvc,x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,aarch64-apple-darwin
+      # Linux musl 与 macOS arm64 的 ring（C / 汇编）要 C 编译器：build-core 用 zig cc 交叉
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.13.0

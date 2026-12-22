@@ -36,7 +36,7 @@ fn exe_name_appends_extension_only_on_windows() {
 fn platform_dir_names_arch_and_platform() {
     let dir = platform_dir();
     assert!(
-        dir.ends_with("-win32") || dir.ends_with("-linux"),
+        dir.ends_with("-win32") || dir.ends_with("-linux") || dir.ends_with("-darwin"),
         "got {dir}"
     );
     assert!(
