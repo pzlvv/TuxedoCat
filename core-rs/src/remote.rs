@@ -1117,9 +1117,11 @@ fn parse_daemon_pids_ps(output: &str, exe: &Path) -> Vec<u32> {
 /// 由调用方报「没找到 daemon 进程」）。
 #[cfg(not(target_os = "linux"))]
 fn find_daemon_pids_native(exe: &Path) -> Vec<u32> {
-    let result = Command::new("ps")
-        .args(["-axww", "-o", "pid=,command="])
-        .output();
+    let mut command = Command::new("ps");
+    command.args(["-axww", "-o", "pid=,command="]);
+    // 与其它 Core 侧 spawn 同口径：仅 Windows 设 CREATE_NO_WINDOW，避免闪控制台窗口。
+    crate::util::hide_console(&mut command);
+    let result = command.output();
     match result {
         Ok(output) if output.status.success() => {
             parse_daemon_pids_ps(&String::from_utf8_lossy(&output.stdout), exe)
