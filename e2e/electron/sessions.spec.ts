@@ -133,6 +133,48 @@ test('US-21 侧栏重命名会话（行内输入，Enter 提交）', async () =>
   expect(meta.title).toBe('我的重命名会话');
 });
 
+test('US-21 重命名输入期间进行中的对话推送不打断输入、不提前提交', async () => {
+  const sb = await sidebar();
+  // 本轮回复延迟落地：给「运行中发起重命名并输入」留出确定性窗口
+  mockLlm.setHandler(() => ({ kind: 'text', text: '运行中的对话本轮完成', delayMs: 1500 }));
+  await sendMessage('正在运行的会话');
+  const item = items(sb).first();
+  await expect(item).toBeVisible({ timeout: 30_000 });
+  await expect(item.locator('.running-bar')).toBeVisible({ timeout: 30_000 });
+
+  // 额外注册一份状态流监听：侧栏自己的订阅（render）注册在前，回调按注册序同步执行，
+  // 因此 Promise resolve 时「运行中对话完成」的那次推送已经驱动过一轮 render。
+  await sb.evaluate(() => {
+    const api = (window as unknown as {
+      sidebarAPI: { onSessionStatesUpdated: (cb: (states: Array<{ idle?: boolean }>) => void) => void };
+    }).sidebarAPI;
+    (window as unknown as { __idlePushLanded?: Promise<void> }).__idlePushLanded = new Promise((resolve) => {
+      api.onSessionStatesUpdated((states) => {
+        if (states.length > 0 && states.every((s) => s.idle !== false)) resolve();
+      });
+    });
+  });
+
+  await item.hover();
+  await item.locator('[data-action="rename"]').click();
+  const renameInput = sb.locator('.rename-input');
+  await expect(renameInput).toBeVisible();
+  await renameInput.fill('尚未按回车');
+
+  // 等运行中的一轮结束：完成推送到达并触发侧栏 render
+  await sb.evaluate(() => (window as unknown as { __idlePushLanded: Promise<void> }).__idlePushLanded);
+
+  // 输入框原地保留、焦点未丢、名称未被提前提交
+  await expect(renameInput).toBeVisible();
+  await expect(renameInput).toBeFocused();
+  await expect(renameInput).toHaveValue('尚未按回车');
+
+  // 只有用户按 Enter 才提交最终名称
+  await renameInput.fill('尚未按回车-最终名');
+  await renameInput.press('Enter');
+  await expect(items(sb).first()).toContainText('尚未按回车-最终名', { timeout: 15_000 });
+});
+
 test('US-22 侧栏删除会话带二次确认，确认后数据删除', async () => {
   const sb = await sidebar();
   await sendMessage('将被删除的会话');

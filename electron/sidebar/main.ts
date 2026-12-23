@@ -317,9 +317,26 @@ function clearLoadingWait(): void {
  * 现在：
  *   - 内容未变的项原样保留（完全不触碰 DOM，动画 / hover / 焦点不受影响）；
  *   - 内容变化的项才替换元素；
- *   - 顺序变化用 insertBefore 移动，已删除的项单独移除。
+ *   - 顺序变化用 insertBefore 移动，已删除的项单独移除；
+ *   - 正在重命名的行既不替换也不移动（保留输入框 DOM 与焦点，见下方 `pinnedRenameEl`）。
+ *
+ * `domRebuilding` 串起渲染期间的程序化 DOM 操作：Chromium 在移除 / 移动已聚焦元素时
+ * 同步派发 `focusout`（此刻旧节点 `isConnected` 仍为 true），不区分的话会被提交路径
+ * 误判为用户提交（specs/defects/sidebar-rename-interrupted-by-live-push.md）。
  */
+let domRebuilding = false;
+
 function render(): void {
+  domRebuilding = true;
+  try {
+    renderList();
+  } finally {
+    domRebuilding = false;
+  }
+}
+
+/** `render()` 的实际内容；外部一律经 `render()` 进入（保证 `domRebuilding` 覆盖全部 DOM 操作） */
+function renderList(): void {
   // 工作区状态尚未从宿主取到：保持等待态（不渲染空态）。
   // 列表 / 状态推送可能先于 getWorkspaces 回包到达，此时按默认空集合渲染会错报
   // 「尚未打开工作区」——这正是启动期（core 未就绪）一直显示空态的根因。
@@ -427,6 +444,15 @@ function render(): void {
   };
   for (const c of roots) collect(c, 0);
 
+  // 正在重命名的行：元素已是输入框态就不再替换 / 移动，直到重命名结束
+  // （specs/defects/sidebar-rename-interrupted-by-live-push.md）。列表 / 状态推送
+  // 期间的脏数据不进 itemHtmlCache，重命名结束后的下一次 render 会照常重建该行。
+  let pinnedRenameEl: HTMLElement | null = null;
+  if (renamingSessionId) {
+    const el = itemEls.get(renamingSessionId);
+    if (el && el.querySelector('.rename-input')) pinnedRenameEl = el;
+  }
+
   // 阶段 1：确保每个会话都有元素，并按目标顺序排列（复用已有元素，不触碰其内容）
   const seen = new Set<string>();
   const elements: HTMLElement[] = [];
@@ -443,7 +469,8 @@ function render(): void {
   }
   let anchor: Node | null = listEl.firstChild;
   for (const el of elements) {
-    if (el !== anchor) listEl.insertBefore(el, anchor);
+    // 固定行留在原地：其余行绕它重排即可，重命名结束后自行归位
+    if (el !== anchor && el !== pinnedRenameEl) listEl.insertBefore(el, anchor);
     anchor = el.nextSibling;
   }
   // 移除已不存在的会话元素
@@ -467,6 +494,7 @@ function render(): void {
     if (itemHtmlCache.get(sid) === node.html) continue;
     const el = itemEls.get(sid);
     if (!el) continue;
+    if (el === pinnedRenameEl) continue;
     const next = createItemElement(node.html);
     el.replaceWith(next);
     itemEls.set(sid, next);
@@ -488,7 +516,7 @@ function render(): void {
   // 重建 DOM 后重新应用当前活跃会话高亮
   setActive(activeSessionId);
 
-  // 重命名输入框：元素被重建后恢复焦点（不覆盖用户已输入的内容）
+  // 重命名输入框：输入框是新元素时（首次进入重命名 / 行曾被过滤后重现）恢复焦点
   if (renamingSessionId) {
     const input = listEl.querySelector<HTMLInputElement>('input.rename-input');
     if (input && document.activeElement !== input) {
@@ -1323,8 +1351,11 @@ function bindListEvents(): void {
     const input = (e.target as HTMLElement).closest('.rename-input') as HTMLInputElement | null;
     if (input) renameValue = input.value;
   });
-  // blur 不冒泡，用 focusout 代理；元素已被移除时忽略（避免重建触发误提交）
+  // blur 不冒泡，用 focusout 代理。render() 重建 / 移动行引起的失焦不算提交：
+  // 程序化移除 / 移动已聚焦元素时浏览器会同步派发 focusout 且此刻旧节点仍
+  // isConnected（specs/defects/sidebar-rename-interrupted-by-live-push.md）
   listEl.addEventListener('focusout', (e) => {
+    if (domRebuilding) return;
     const input = (e.target as HTMLElement).closest('.rename-input') as HTMLInputElement | null;
     if (!input || !input.isConnected) return;
     commitRename();
