@@ -28,6 +28,7 @@ import {
   classifyFileForOpen,
   FILE_CODE_EXTS,
   FILE_CONFIG_EXTS,
+  FILE_HTML_EXTS,
   FILE_IMAGE_EXTS,
   FILE_MARKDOWN_EXTS,
   FILE_TEXT_EXTS,
@@ -298,7 +299,8 @@ function fileIconFor(name: string): { cls: string; svg: string } {
   const lower = name.toLowerCase();
   if (lower === 'dockerfile' || lower === 'makefile') return { cls: 'ficon-code', svg: FICON_FILE_CODE };
   const ext = lower.includes('.') ? lower.slice(lower.lastIndexOf('.') + 1) : '';
-  if (FILE_CODE_EXTS.has(ext)) return { cls: 'ficon-code', svg: FICON_FILE_CODE };
+  // HTML 图标与代码同类（specs/071 FR-001：着色不因浏览器打开而另设一档）
+  if (FILE_CODE_EXTS.has(ext) || FILE_HTML_EXTS.has(ext)) return { cls: 'ficon-code', svg: FICON_FILE_CODE };
   if (FILE_CONFIG_EXTS.has(ext)) return { cls: 'ficon-config', svg: FICON_FILE_JSON };
   // Markdown 着色与文本同类（双击才分流出 Markdown 预览窗口，图标不另设一档）
   if (FILE_MARKDOWN_EXTS.has(ext)) return { cls: 'ficon-text', svg: FICON_FILE_TEXT };

@@ -591,6 +591,12 @@ export class ElectronUIHost implements UIHost {
             // Overlay 会话里二进制已在 openOverlayWorkspaceFile 里被拒（视图取数只给文本）
             throw new Error('overlay binary open is not supported');
           },
+          // 对话内链接入口（entry = 'link'）不会把 HTML 交浏览器（specs/071 FR-001），
+          // 这里仍给真实实现而不是空桩：契约成员全必选，不因当前入口不走就留死分支
+          openInBrowser: async (url) => {
+            const { shell } = await import('electron');
+            await shell.openExternal(url);
+          },
         },
         {
           sessionId,
@@ -600,6 +606,8 @@ export class ElectronUIHost implements UIHost {
         rel,
         source,
         lineTarget,
+        // 对话内链接：HTML 仍走内置查看器（specs/071 FR-001），只有侧栏文件视图双击交浏览器
+        'link',
       );
     } catch (err) {
       // 视图取不到（视图建不起来 / 代理缺失 / 二进制）也保持「点击有响应」：

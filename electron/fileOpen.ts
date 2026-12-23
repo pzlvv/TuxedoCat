@@ -5,6 +5,9 @@
  * 根在 `electron/fileTypes.ts`）：
  * - Markdown（.md / .markdown）→ 内置 Markdown 预览窗口（渲染后的只读 HTML，
  *   本地 / 远程同样支持，US-42 验收 6）；
+ * - HTML（.html / .htm）→ 文件视图双击交系统默认浏览器（specs/071）：本地以真实路径的
+ *   `file://` 打开，远程 / Overlay 落本机临时副本后以 `file://` 打开；差异视图双击仍落
+ *   内置变更视图（保留与 HEAD 的对比）；
  * - 文本（代码 / 配置 / 文本，以及嗅探不出二进制的未知扩展名）→ 内置文本查看器
  *   （Monaco 窗口，与工具卡片点「Edit」预览同一窗口、同一效果）；
  * - 图片 → 内置图片查看器（滚轮缩放，US-38 图片预览窗口的新实现）；
@@ -18,7 +21,9 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 import { resolveWithinRoot } from './sidebarFiles.js';
+import { removeHtmlTempFile, writeHtmlTempFile } from './htmlTempFiles.js';
 import {
   classifyFileForOpen,
   imageMimeFor,
@@ -139,6 +144,39 @@ export interface FileOpenBridge {
   openLocalFile(filePath: string): void | Promise<void>;
   /** 调系统默认应用打开本地文件；失败时 reject（错误消息来自 shell.openPath 回串） */
   openWithSystemApp(filePath: string): Promise<void>;
+  /** 以 URL 交系统默认浏览器（specs/071：本地真实路径 / 临时副本的 `file://` 地址） */
+  openInBrowser(url: string): Promise<void>;
+}
+
+/**
+ * Overlay 打开入口（specs/071 FR-001）：只有侧栏文件视图双击把 HTML 交浏览器，
+ * 对话内链接仍走既有内置查看器。入口来源是独立事实，显式传参而不是从别的字段反推。
+ */
+export type OverlayOpenEntry = 'filesView' | 'link';
+
+/** 本地 HTML（specs/071 FR-002）：确认存在且是普通文件后以真实路径的 `file://` 交浏览器 */
+async function openLocalHtmlInBrowser(bridge: FileOpenBridge, abs: string): Promise<void> {
+  const stat = await fs.promises.stat(abs);
+  if (!stat.isFile()) throw new Error(`not a regular file: ${abs}`);
+  await bridge.openInBrowser(pathToFileURL(abs).href);
+}
+
+/**
+ * 远程 / Overlay HTML（specs/071 FR-003）：内容落本机临时副本后以 `file://` 交浏览器；
+ * 拉起浏览器失败时立刻删掉刚写的副本（FR-004）并原样上抛错误。
+ */
+async function openHtmlCopyInBrowser(
+  bridge: FileOpenBridge,
+  fileName: string,
+  bytes: Buffer,
+): Promise<void> {
+  const tempPath = await writeHtmlTempFile(fileName, bytes);
+  try {
+    await bridge.openInBrowser(pathToFileURL(tempPath).href);
+  } catch (err) {
+    removeHtmlTempFile(tempPath);
+    throw err;
+  }
 }
 
 /**
@@ -202,7 +240,12 @@ export async function openLocalWorkspaceFile(
   const abs = resolveWithinRoot(root, rel);
   if (!abs) throw new Error(`path escapes the workspace root: ${rel}`);
   const kind = classifyFileForOpen(path.posix.basename(rel));
-  const textual = kind === 'text' || kind === 'markdown' || kind === 'sniff';
+  // 文件视图双击 HTML → 系统默认浏览器（specs/071 FR-001 / FR-002）；差异视图仍落内置变更
+  if (kind === 'html' && source !== 'changes') {
+    await openLocalHtmlInBrowser(bridge, abs);
+    return;
+  }
+  const textual = kind === 'text' || kind === 'markdown' || kind === 'html' || kind === 'sniff';
   const git = textual ? await gitContext(rel) : { inGit: false, hasHeadVersion: false };
   const initialView = resolveInitialView(source, textual ? !git.hasHeadVersion : false);
   // 非 git 工作区没有可对比的 HEAD（AC-9）：不传 diffSource，按钮在页面里置灰
@@ -227,7 +270,7 @@ export async function openLocalWorkspaceFile(
     });
     return;
   }
-  if (kind === 'text') {
+  if (kind === 'text' || kind === 'html') {
     await bridge.openTextViewer({
       filePath: abs,
       title: path.posix.basename(rel),
@@ -254,7 +297,10 @@ export async function openLocalWorkspaceFile(
   });
 }
 
-/** 远程（SSH）工作区双击打开：文本 / Markdown / 图片经 SFTP 读出进内置窗口；二进制不支持打开 */
+/**
+ * 远程（SSH）工作区双击打开：文本 / Markdown / 图片经 SFTP 读出进内置窗口；二进制不支持打开；
+ * HTML 在文件视图双击时落本机临时副本交系统浏览器（specs/071 FR-003），差异视图仍落内置变更。
+ */
 export async function openRemoteWorkspaceFile(
   bridge: FileOpenBridge,
   reader: RemoteFileReader,
@@ -277,9 +323,14 @@ export async function openRemoteWorkspaceFile(
   if (kind === 'binary') {
     throw new Error(REMOTE_BINARY_UNSUPPORTED);
   }
+  // 文件视图双击 HTML → 远端原始字节落本机临时副本交浏览器（specs/071 FR-001 / FR-003）
+  if (kind === 'html' && source !== 'changes') {
+    await openHtmlCopyInBrowser(bridge, name, await reader.readBytes(abs));
+    return;
+  }
   // 变更视图同样支持远程（specs/040 FR-004 最后一句）：判别值带 endpoint，查看器窗口
   // 据此走 SSH exec 的同一个 `GitCommandRunner` + SFTP 读当前侧；页面拿到的仍是两侧原文
-  const textual = kind === 'text' || kind === 'markdown' || kind === 'sniff';
+  const textual = kind === 'text' || kind === 'markdown' || kind === 'html' || kind === 'sniff';
   const git = textual ? await gitContext(rel) : { inGit: false, hasHeadVersion: false };
   const initialView = resolveInitialView(source, textual ? !git.hasHeadVersion : false);
   const diffSource: DiffSource | null = git.inGit ? { kind: 'remote', endpoint, root, rel } : null;
@@ -303,7 +354,7 @@ export async function openRemoteWorkspaceFile(
     });
     return;
   }
-  if (kind === 'text') {
+  if (kind === 'text' || kind === 'html') {
     await bridge.openTextViewer({
       title: name,
       content: await reader.readText(abs),
@@ -353,7 +404,8 @@ async function readFileHead(abs: string, maxBytes: number): Promise<Buffer> {
  * （[docs/core/conversation-work-view.md 第 5 节](../../docs/core/conversation-work-view.md#5-工具语义)）。
  *
  * 只支持文本与 Markdown：图片与二进制需要真实文件路径（系统应用打不开视图里的路径），
- * Overlay 对话里明确不支持，回错误而不是打开磁盘上的旧内容。
+ * Overlay 对话里明确不支持，回错误而不是打开磁盘上的旧内容。HTML 在侧栏文件视图双击时
+ * 落本机临时副本交系统浏览器（specs/071 FR-003），对话内链接与差异视图仍走内置查看器。
  *
  * 变更视图的基线是**视图里的 HEAD**（不是磁盘 HEAD）：`readDiff` 一次给出两侧原文与
  * 「有没有 HEAD 版本」，因此「是否新增」「能否显示变更」与内容同源，不各判一次。
@@ -370,6 +422,8 @@ export async function openOverlayWorkspaceFile(
    * （渲染视图对不上源行号，US-38 验收 1 的同一口径）。
    */
   lineTarget: LineTarget | null,
+  /** 打开入口（specs/071 FR-001）：决定 HTML 走浏览器还是内置查看器，不从行目标反推 */
+  entry: OverlayOpenEntry,
 ): Promise<void> {
   // 越界校验与本地路径同一份实现：真实工作区路径的包含关系对视图同样成立
   const abs = resolveWithinRoot(root, rel);
@@ -381,6 +435,12 @@ export async function openOverlayWorkspaceFile(
   }
   const diff = await reader.readDiff(rel);
   if (!diff.ok) throw new Error(diff.error);
+  // 文件视图双击 HTML → Core 取到的视图内容落本机临时副本交浏览器（specs/071 FR-001 / FR-003）；
+  // 对话链接与差异视图双击仍走下面的内置查看器
+  if (kind === 'html' && entry === 'filesView' && source !== 'changes') {
+    await openHtmlCopyInBrowser(bridge, name, Buffer.from(diff.after, 'utf8'));
+    return;
+  }
   // 非 git 工作区：只有内容，「新增」与「变更视图」都不适用（AC-9 同口径）
   const isNewFile = diff.kind === 'git' && diff.before === null;
   const initialView = resolveInitialView(source, diff.kind === 'git' ? isNewFile : true);
@@ -399,9 +459,9 @@ export async function openOverlayWorkspaceFile(
     });
     return;
   }
-  // text 与 sniff 都进文本查看器：嗅探判二进制的活需要真实字节流，视图里不提供
-  // （`classifyFileForOpen` 对未知扩展名回 sniff，此处按文本处理——Core 侧
-  // `read_to_string` 对非 UTF-8 会报错，错误如实上抛）
+  // text / sniff 与「非浏览器入口的 html（对话链接、差异视图）」都进文本查看器：
+  // 嗅探判二进制的活需要真实字节流，视图里不提供（`classifyFileForOpen` 对未知扩展名回
+  // sniff，此处按文本处理——Core 侧 `read_to_string` 对非 UTF-8 会报错，错误如实上抛）
   await bridge.openTextViewer({
     title: name,
     content: diff.after,

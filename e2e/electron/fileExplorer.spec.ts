@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile as execFileCb } from 'node:child_process';
 import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { startMockLlm } from '../helpers/mockLlmServer';
 import { launchApp, makeWorkspace, waitForMessageBox, clickMessageBoxButton, messageBoxText, mainEval } from '../helpers/electronApp';
 import type { AppHandle } from '../helpers/electronApp';
@@ -407,6 +408,76 @@ test('US-42 双击文件行打开：图片进内置查看器，二进制调系�
     const raw = await mainEval<string>(app, 'JSON.stringify(globalThis.__openPathCalls)');
     return JSON.parse(raw) as string[];
   }, { timeout: 10_000 }).toEqual([path.join(workspaceDir, 'payload.bin')]);
+});
+
+/** 把主进程的 shell.openExternal 换成记录器（验证「交系统浏览器」的地址，不真的拉起浏览器） */
+async function stubOpenExternal(): Promise<void> {
+  const injected = await mainEval<string>(app, `(function(){try{
+    const e = process.mainModule ? process.mainModule.require('electron') : require('electron');
+    globalThis.__openExternalCalls = [];
+    e.shell.openExternal = async (u) => { globalThis.__openExternalCalls.push(String(u)); };
+    return 'ok';
+  } catch (err) { return 'ERR ' + err.message; }})()`);
+  if (injected !== 'ok') throw new Error(`openExternal 注入失败：${injected}`);
+}
+
+async function openExternalCalls(): Promise<string[]> {
+  return JSON.parse(
+    await mainEval<string>(app, 'JSON.stringify(globalThis.__openExternalCalls)'),
+  ) as string[];
+}
+
+test('US-42 specs/071 文件视图双击 HTML 交系统浏览器（真实路径 file://，不落临时文件）', async () => {
+  const htmlPath = path.join(workspaceDir, 'page.html');
+  await fs.promises.writeFile(htmlPath, '<!doctype html><link rel="stylesheet" href="./style.css"><h1>hello</h1>', 'utf8');
+  const sb = await sidebar();
+  await expandFiles(sb);
+  await stubOpenExternal();
+
+  await sb.locator(`${FILE_ROWS}[data-path="page.html"]`).dblclick();
+  await expect.poll(openExternalCalls, { timeout: 15_000 }).toEqual([pathToFileURL(htmlPath).href]);
+  // 不进内置查看器：没有 monaco 窗口被打开
+  expect(app.context.pages().some((p) => p.url().includes('monaco/'))).toBe(false);
+});
+
+test('US-42 specs/071 差异视图双击 HTML 仍进内置查看器（保留变更对比，不拉起浏览器）', async () => {
+  await initGitRepo();
+  const htmlPath = path.join(workspaceDir, 'page.html');
+  await fs.promises.writeFile(htmlPath, '<h1>v1</h1>\n', 'utf8');
+  await gitExec(workspaceDir, 'add', '-A');
+  await gitExec(workspaceDir, 'commit', '-q', '-m', 'html base');
+  await fs.promises.writeFile(htmlPath, '<h1>v2</h1>\n', 'utf8');
+
+  const sb = await sidebar();
+  await expandFiles(sb);
+  await stubOpenExternal();
+  await sb.locator('#filesModeSwitch .files-mode-seg[data-mode="changes"]').click();
+  const row = sb.locator(`${FILE_ROWS}[data-path="page.html"]`);
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.dblclick();
+
+  const page = await app.waitForPage('monaco/index.html', 20_000);
+  await expect(page.locator('.monaco-diff-editor')).toBeVisible({ timeout: 20_000 });
+  expect(await openExternalCalls()).toEqual([]);
+});
+
+test('US-42 specs/071 文件视图双击 HTML 失败：不拉起浏览器，弹「无法打开」提示框', async () => {
+  const htmlPath = path.join(workspaceDir, 'gone.html');
+  await fs.promises.writeFile(htmlPath, '<h1>gone</h1>', 'utf8');
+  const sb = await sidebar();
+  await expandFiles(sb);
+  await expect(sb.locator(`${FILE_ROWS}[data-path="gone.html"]`)).toBeVisible();
+  await stubOpenExternal();
+
+  // 树已列出、文件在打开前被外部删除 → 主进程统计失败，走侧栏打开失败通道
+  await fs.promises.rm(htmlPath);
+  await sb.locator(`${FILE_ROWS}[data-path="gone.html"]`).dblclick();
+  const box = await waitForMessageBox(app);
+  const text = await messageBoxText(box);
+  expect(text.message).toContain('gone.html');
+  expect(text.detail).toContain('ENOENT');
+  await clickMessageBoxButton(box, 0);
+  expect(await openExternalCalls()).toEqual([]);
 });
 
 test('US-44 拖拽侧栏右缘改宽度并持久化，双击恢复默认', async () => {
