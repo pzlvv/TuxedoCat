@@ -8,8 +8,10 @@ user-invocable: true
 产物：`specs/<NNN>-<slug>/spec.md`。只做这一件事，产出即停，等人评审；评审通过前不得
 进入 /implement。
 
-本流程只有这一个评审闸门：spec 通过后由 /implement 一次性完成 plan → tasks → 实施 →
-收敛归档，中间不再停等人评审（口径见 [ADR-0020](../../../docs/adr/0020-spec-only-review-gate.md)）。
+本流程只有这一个评审闸门：spec 通过后由 /implement 直接实施、收敛归档，中间不再停等人
+评审，也不产出 `plan.md` / `tasks.md`（口径见
+[ADR-0020](../../../docs/adr/0020-spec-only-review-gate.md) 与
+[ADR-0024](../../../docs/adr/0024-retire-plan-and-tasks-artifacts.md)）。
 
 步骤：
 
@@ -38,13 +40,13 @@ user-invocable: true
    `- **AC-n**（FR-nnn）：GIVEN … WHEN … THEN …`，回指功能需求条目；不写
    「支持 / 优化 / 合理 / 尽量」这类不可判定的词。
 7. 功能需求：`### FR-nnn：<标题>`（nnn 三位、不重复），只写「应该是什么样」，
-   不写实现方案（那是 /implement 里 plan.md 的事）。
+   不写实现方案（那是 /implement 里定的事）。
 8. 补齐边界与错误路径、非目标、对 docs/features/user-stories.md 的影响（新增 US 必须登记 e2e
    用例或按既有口径登记豁免；流程类改动写「无新增 US」+ 理由）。
 9. 未决问题写入「待澄清」节：`[待澄清]` 必须同行带去向链接（转 ADR / 转
    [docs/architecture/open-questions.md](../../../docs/architecture/open-questions.md) / 写成非目标）；实施前必须清零。
 10. 停：把 status 改「待评审」，把 spec.md 交给用户评审，等明确反馈；评审意见回本步改
-    spec（次数不限），通过后由 /implement 一次做完 plan → tasks → 实施 → 收敛归档。
+    spec（次数不限），通过后由 /implement 直接实施 → 收敛归档。
     提交信息写 `Flow: L3` + `Spec: <NNN>`。
 
 规则出处：`specs/README.md`（工作流与守卫口径）、`AGENTS.md` 第 0 节（specs/ 例外与

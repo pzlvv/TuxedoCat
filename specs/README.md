@@ -4,44 +4,43 @@
 是 as-built 规格（`docs/<topic>.md`，只写现状）与冻结档案（`docs/archive/`）之间的活动层。
 `specs/` 不受「只写现状」约束（[AGENTS.md 第 0 节](../AGENTS.md#0-文档要求)的显式例外）；
 落地后 delta 并入 `docs/`，已完成的规格不留在本目录。决策背景见
-[ADR-0004](../docs/adr/0004-spec-driven-change-workflow.md)（改动规格层）与
-[ADR-0020](../docs/adr/0020-spec-only-review-gate.md)（spec 是唯一评审面）。
+[ADR-0004](../docs/adr/0004-spec-driven-change-workflow.md)（改动规格层）、
+[ADR-0020](../docs/adr/0020-spec-only-review-gate.md)（spec 是唯一评审面）与
+[ADR-0024](../docs/adr/0024-retire-plan-and-tasks-artifacts.md)（评审通过后直接实施）。
 
 ## 1. 目录约定
 
 `specs/<NNN>-<slug>/`：三位编号**递增且不复用**（含 `docs/archive/specs/` 里的已归档编号）；
-slug 为小写连字符，与实施分支同名。目录内固定三件套：
+slug 为小写连字符，与实施分支同名。目录内只有一个文件：
 
 | 文件 | 内容 | 产出入口 |
 | --- | --- | --- |
 | `spec.md` | 意图与验收：用户场景、功能需求（FR）、验收标准（AC）、非目标、影响基线 | /spec |
-| `plan.md` | 技术方案、受影响模块与契约、宪章检查、被否决的替代方案 | /implement |
-| `tasks.md` | 任务分解（T 编号）与勾选进度，勾选状态即进度 | /implement |
 
 本目录另有两个入口：缺陷规格 `specs/defects/<slug>.md`（扁平单文件、不编号，见第 8 节）与
 需求变更的就地修订（不新增目录，见第 9 节）。四档判据（L0 直改 / L1 缺陷修复 / L2 需求变更 /
-L3 新特性）见 [AGENTS.md 第 5 节](../AGENTS.md#5-工作流)——**三件套只服务 L3**。
+L3 新特性）见 [AGENTS.md 第 5 节](../AGENTS.md#5-工作流)——**改动规格目录只服务 L3**。
 
-`_templates/` 存放四份模板（`spec.md` / `defect-report.md` / `plan.md` / `tasks.md`），是保留
-目录名，docsLint 不扫描。spec 的生命周期状态只有一个：`spec.md` frontmatter 的 status，取值
-起草 / 待评审 / 实施中 / 已收敛；`plan.md` 与 `tasks.md` 不带 frontmatter。
+`_templates/` 存放两份模板（`spec.md` / `defect-report.md`），是保留目录名，docsLint 不扫描。
+spec 的生命周期状态只有一个：`spec.md` frontmatter 的 status，取值
+起草 / 待评审 / 实施中 / 已收敛。
 
 ## 2. 生命周期
 
 起草（/spec，status 起草）→ 评审（人审，status 待评审；**只有 spec 这一步过闸**）→
-实施（/implement：一次做完 plan → tasks → 逐任务实施，status 实施中；同步逐条核对验收
-标准与实现 / 测试证据，产出「已满足 / 偏差 / 未做」三分类，status 已收敛）→ delta 按
-「影响基线」并入 `docs/<topic>.md` → 整目录移入 `docs/archive/specs/`（保留审计轨迹）。
+实施（/implement：评审通过后直接实施，status 实施中；同步逐条核对验收标准与实现 / 测试
+证据，产出「已满足 / 偏差 / 未做」三分类，status 已收敛）→ delta 按「影响基线」并入
+`docs/<topic>.md` → 整目录移入 `docs/archive/specs/`（保留审计轨迹）。
 
 - **唯一评审面是 `spec.md`**（[ADR-0020](../docs/adr/0020-spec-only-review-gate.md)）：
-  /spec 产出即停等人评审；评审通过后 /implement 一轮做完 plan、tasks、实施与收敛归档，
-  中途不停等人评审。`plan.md` 与 `tasks.md` 是实施过程产物，自己写完直接往下做。
-- 闸门写进 skill：待澄清项未清零不进 /implement；宪章检查不过就先改方案再实施；
-  收敛不绿不归档（不绿时把未做项回写 `tasks.md` 并向用户报卡点）。
-- 未完成项回写 `tasks.md`（不勾选并注明），不另立进度表。
+  /spec 产出即停等人评审；评审通过后 /implement 一轮做完实施、收敛与归档，中途不停等人
+  评审。实施过程不产出方案 / 任务清单文件（[ADR-0024](../docs/adr/0024-retire-plan-and-tasks-artifacts.md)）。
+- 闸门写进 skill：待澄清项未清零不进 /implement；宪章四项义务（分层与依赖 / 架构铁律 /
+  Core 行为与落盘格式 / 文档同步）在实施前自查，不过就先定方案消解再动手；收敛不绿不归档。
+- 未完成项留在「收敛记录」并向用户报卡点，不另立进度表。
 - 放弃的改动同样归档（frontmatter status 改「放弃」），编号不复用。
 
-本节描述三件套的生命周期（L3）；缺陷规格的寿命见第 8 节，需求变更见第 9 节。
+本节描述改动规格的生命周期（L3）；缺陷规格的寿命见第 8 节，需求变更见第 9 节。
 
 ## 3. 需求 ID 与追溯
 
@@ -50,7 +49,6 @@ L3 新特性）见 [AGENTS.md 第 5 节](../AGENTS.md#5-工作流)——**三件
 | `US-xx` | 用户故事（已有） | [docs/features/user-stories.md](../docs/features/user-stories.md)，e2e 用例以之编号 |
 | `FR-nnn` | spec 的功能需求条目 | `spec.md` 的「功能需求」节 |
 | `AC-n` | 验收标准，一行式 GIVEN / WHEN / THEN，回指 FR | `spec.md` 的「用户场景与验收标准」节 |
-| `Tnnn` | 任务，回指 FR，带依赖与完成判据 | `tasks.md` |
 
 `spec.md` 的追溯矩阵逐 FR 登记实现落点（文件 / 契约成员 / 事件名）与测试落点；每条验收
 标准要么有实现与测试，要么显式登记「无自动覆盖 + 理由」。落地时同步
@@ -69,10 +67,10 @@ spec 级未决问题写入 `spec.md`（或 `defect.md`）的「待澄清」节�
 `specs/` 在 `src/test/docsLint.test.ts` 的扫描范围内（`docs/README.md` 开篇有索引）：
 
 - **适用**：跨文档引用必须是链接（目标文件与锚点存在）、固化术语无别名、禁行号引用、
-  文档内代码块 `src=` 来源标注、结构组——三件套必填章节齐全、H1 前缀、FR / AC / T
-  编号规范、tasks 覆盖全部 FR、追溯矩阵逐 FR 登记、status 取值合法、澄清标记带去向。
-- **三件套按 status 递进**：`起草` / `待评审` 只要求 `spec.md`，`实施中` / `已收敛` 要求
-  三件套齐——评审闸门只卡 spec，/implement 一轮内补齐 plan 与 tasks。
+  文档内代码块 `src=` 来源标注、结构组——`spec.md` 必填章节齐全、H1 前缀、FR / AC
+  编号规范、追溯矩阵逐 FR 登记、status 取值合法、澄清标记带去向。
+- **状态递进不要求额外文件**：改动规格目录里只有 `spec.md`，进度由 frontmatter 的 status
+  表达（实施中 / 已收敛与起草 / 待评审同形）。
 - **缺陷规格组**：`specs/defects/<slug>.md` 的 slug 格式、H1 前缀、status 取值、五节齐全、
   RT 编号、验证记录表四列与结果取值合法；`待修` 豁免存在性检查，`已修` 受落点存活检查
   （与 `已收敛` 的 spec 同口径）。
@@ -86,7 +84,7 @@ spec 级未决问题写入 `spec.md`（或 `defect.md`）的「待澄清」节�
 ## 6. 与 TODO.md 的分工
 
 未排期的想法与跨 spec 的缺口留在 [TODO.md](../TODO.md)，每条带验收判据；进入实施的
-改动在本目录跟踪，`tasks.md` 的勾选状态即进度。一条想法进入实施时：从 TODO.md 删除，
+改动在本目录跟踪，`spec.md` 的 status 即进度。一条想法进入实施时：从 TODO.md 删除，
 按第 1 节开目录。
 
 ## 7. 收敛与归档
@@ -94,7 +92,7 @@ spec 级未决问题写入 `spec.md`（或 `defect.md`）的「待澄清」节�
 收敛与归档都在 /implement 的同一轮里完成（不再单独一次产出即停）：
 
 - 收敛检查逐条核对验收标准与实现 / 测试证据，结论只分三类：已满足（附证据）、
-  偏差（要么改代码、要么改 spec 并留痕）、未做（回写 `tasks.md`）。
+  偏差（要么改代码、要么改 spec 并留痕）、未做（留在「收敛记录」并报卡点）。
 - 收敛通过才允许把 delta 并入 `docs/`、把 spec 归档；归档执行
   `git mv specs/<NNN>-<slug> docs/archive/specs/<NNN>-<slug>`，归档件冻结
   （docsLint 不再扫描）。

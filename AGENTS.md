@@ -16,7 +16,8 @@
   生命周期与闸门见 [specs/README.md](specs/README.md)）；实施完成后 delta 并入
   `docs/<topic>.md`，改动规格整目录归档进 `docs/archive/specs/`，缺陷规格常驻仓库不归档。
   spec 内未决问题用 `[待澄清]` 标记（必须带去向链接），实施前清零；评审闸门只卡
-  `spec.md`，`plan.md` 与 `tasks.md` 随实施一轮产出（[ADR-0020](docs/adr/0020-spec-only-review-gate.md)）；
+  `spec.md`，评审通过后直接实施、不产出方案 / 任务清单文件
+  （[ADR-0020](docs/adr/0020-spec-only-review-gate.md)、[ADR-0024](docs/adr/0024-retire-plan-and-tasks-artifacts.md)）；
   其存在性类对照（路径 / 常量 / 标识符 / npm 脚本）与 TODO.md 同口径豁免。
 - **章节引用对应**：文档侧跨文档章节引用一律写成相对链接 + 标题锚点（如
   `[第 9 节](docs/architecture/principles.md#9-同一字段的默认值只有一处)`），不写「某文件第 N 节」的文字形式；
@@ -35,7 +36,7 @@
   （相对链接 + 锚点）→ `## 1. 能力` 等分节；300 行以上补内部目录。特性规格（`docs/features/`）
   用固定七节骨架（场景 / FR / 行为规格 / 边界 / 非目标 / 基线影响 / 追溯矩阵）。
 - **待办不存史**：`TODO.md` 只列未排期的想法与跨 spec 的缺口（每条带验收判据或指向某个
-  spec），完成即删；进行中的工作在 spec 的 `tasks.md` 勾选跟踪、缺陷规格以 frontmatter 的
+  spec），完成即删；进行中的工作以改动规格的 status 跟踪、缺陷规格以 frontmatter 的
   status 跟踪（见 `specs/README.md`）；
   已完成工作的溯源进 `docs/archive/`（冻结，不再更新）。
 - **聚合数字与名单不手抄**：事件数量、契约 / 端口成员数、webview 消息类型数等可从代码推导的聚合值
@@ -130,7 +131,7 @@ npm run electron      # 启动 Electron（调试用 --inspect 走 npm run electr
   | L0 直改 | 可观察效果不落任何 US / FR 的验收标准，且不触契约面（事件类型、载荷字段、契约成员、wire 消息、落盘字段）：样式、文案、配置、依赖、纯重构 | 无 | `Flow: L0`（理由写正文） |
   | L1 缺陷修复 | 代码与 as-built 规格 / 契约不一致——应有行为已定义，只是没做到 | `specs/defects/<slug>.md`（现状 / 期望 / 不变量 / 回归测试 / 验证记录；文件名即 slug，不编号、不归档） | `Flow: L1` + `Defect: <slug>` |
   | L2 需求变更 | as-built 规格定义的应有行为本身要变 | 就地修订 `docs/` 的基线 + 代码 + 测试（同一提交）；基线缺失时先补基线，单独一个提交 | `Flow: L2` |
-  | L3 新特性 | 新增 US / FR / 事件 / 契约成员 / 面板 / 宿主 / 文件格式 | `specs/<NNN>-<slug>/` 三件套 | `Flow: L3` + `Spec: <NNN>` |
+  | L3 新特性 | 新增 US / FR / 事件 / 契约成员 / 面板 / 宿主 / 文件格式 | `specs/<NNN>-<slug>/spec.md`（改动规格） | `Flow: L3` + `Spec: <NNN>` |
 
   **用例修复不参与分档**：四档判据只看**产品**（可观察效果与契约面）。测试自身的问题——
   用例判据读错了事实、断言了产品没承诺的性质、等待条件不稳、观测点选在无顺序保证的环节——
@@ -144,8 +145,8 @@ npm run electron      # 启动 Electron（调试用 --inspect 走 npm run electr
   判不清取较高档；档位可升不可降（实施中发现越档即停、重新定档）。L0 允许新增文件——判据只看
   效果，不看文件数。merge 提交与纯文档提交不要求档位；`--no-verify` 仍能跳过一切，但那是例外
   而不是出口。入口：L1 走 `/fix`，L3 走 `/spec` → `/implement`——`/spec` 产出 spec.md 即停
-  等人评审（唯一评审面），评审通过后 `/implement` 一轮做完 plan、tasks、实施与收敛归档，
-  中途不停；L2 就地改，L0 直接改。技能入库在
+  等人评审（唯一评审面），评审通过后 `/implement` 直接实施并收敛归档，中途不停（不产出
+  plan / tasks）；L2 就地改，L0 直接改。技能入库在
   `.agents/skills/`（跨工具共享目录，产品运行时也优先读它）；ZCode 会话的技能入口是
   `.zcode/skills`，它是**本机**指向 `.agents/skills` 的 junction，不入库——克隆后自行建一次
   （Windows `cmd /c mklink /J .zcode\skills .agents\skills`，POSIX `ln -s ../../.agents/skills

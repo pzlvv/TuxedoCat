@@ -61,12 +61,11 @@
  *     出现在 `README.md`（README 手写平台清单而脚本扩平台时失败）。
  * 21. **禁「表 #N」行号引用**：代码注释与文档禁止「表 #N / 表格 #N」写法——事件表重编号时
  *     行号引用静默腐烂（`表 #32` / `#41` 是实例），一律点名事件名。
- * 22. **specs/ 改动规格结构**：`specs/<NNN>-<slug>/` 的 H1 前缀、必填章节、FR / AC / T
- *     编号与覆盖（tasks 覆盖全部 FR、追溯矩阵逐 FR 一行、AC 回指 FR 且为 GIVEN / WHEN /
- *     THEN 一行式）、plan 宪章检查四项义务、status 取值合法、`[待澄清]` 标记必须带去向
- *     链接且落定后清零（口径见 `specs/README.md`）；**三件套按 status 递进**（起草 / 待评审
- *     只要求 spec.md，实施中 / 已收敛要求三件套齐）；编号与 `docs/archive/specs/`
- *     已归档编号不复用。
+ * 22. **specs/ 改动规格结构**：`specs/<NNN>-<slug>/` 的 H1 前缀、必填章节、FR / AC 编号、
+ *     追溯矩阵逐 FR 一行、AC 回指 FR 且为 GIVEN / WHEN / THEN 一行式、status 取值合法、
+ *     `[待澄清]` 标记必须带去向链接且落定后清零（口径见 `specs/README.md`）；改动规格
+ *     目录里只有 `spec.md`（`plan.md` / `tasks.md` 已撤回，ADR-0024），不按 status 要求
+ *     额外文件；编号与 `docs/archive/specs/` 已归档编号不复用。
  * 23. **主题规格 frontmatter**：`docs/` 全部规格（各级 README.md 地图除外）必须带 owner /
  *     last_reviewed（YYYY-MM-DD）——规格所有权与新鲜度的可执行下限；引用源码的时间
  *     对比是独立报告（`scripts/docs-freshness.mjs`，只出报告不进门禁）。
@@ -1535,8 +1534,6 @@ function main(): void {
     const SPEC_STATUSES = new Set(['起草', '待评审', '实施中', '已收敛']);
     /** 改动规格的 H1 前缀（不含 `# `） */
     const SPEC_H1 = '改动规格：';
-    const PLAN_H1 = '实施方案：';
-    const TASKS_H1 = '任务分解：';
     const SPEC_SECTIONS = [
       '影响基线', '用户场景与验收标准', '功能需求', '边界与错误路径', '非目标',
       '对需求基线的影响', '追溯矩阵', '待澄清', '收敛记录',
@@ -1546,8 +1543,6 @@ function main(): void {
     const DEFECT_STATUSES = new Set(['待修', '已修', '已放弃']);
     const DEFECT_SECTIONS = ['现状', '期望', '不变量', '回归测试', '验证记录'];
     const DEFECT_RESULTS = new Set(['红', '绿', 'skipped', 'not-run', '部分验证']);
-    const PLAN_SECTIONS = ['技术方案', '受影响模块与契约', '宪章检查', '被否决的替代方案'];
-    const CHARTER_ITEMS = ['分层', '铁律', 'Core 行为', '文档同步'];
 
     /**
      * `[待澄清]` 标记检查：行内代码与 fenced 块里的出现是文档（写法说明）不算标记；
@@ -1612,37 +1607,15 @@ function main(): void {
         if (!SPEC_STATUSES.has(status)) {
           specProblems.push(`${specRel}: frontmatter status 非法「${status}」（起草 / 待评审 / 实施中 / 已收敛）`);
         }
-        // 三件套按 status 递进（specs/README.md 第 5 节）：/spec 产出 spec.md 即停，
-        // 评审闸门只卡 spec.md；plan.md 与 tasks.md 由 /implement 一次产出，因此「待评审」
-        // 不要求 plan.md（ADR-0020：spec 唯一评审面，plan / tasks 跟着一轮做完）。
-        const REQUIRED_BY_STATUS: Record<string, string[]> = {
-          '起草': [],
-          '待评审': [],
-          '实施中': ['plan.md', 'tasks.md'],
-          '已收敛': ['plan.md', 'tasks.md'],
-        };
-        for (const required of REQUIRED_BY_STATUS[status] ?? []) {
-          if (!dirFiles.has(required)) specProblems.push(`specs/${name}: status「${status}」缺 ${required}`);
-        }
+        // 改动规格目录里只有 spec.md：不按 status 要求额外文件，进度由 status 表达
+        // （ADR-0024：plan.md / tasks.md 已撤回，不产出也不校验）。
         for (const keyword of SPEC_SECTIONS) {
           if (!hasSection(specText, keyword)) specProblems.push(`${specRel}: 缺「${keyword}」章节`);
         }
 
-        // FR / AC / 追溯矩阵 / tasks 覆盖。
+        // FR / AC / 追溯矩阵。
         const frs = [...specText.matchAll(/^### (FR-\d{3})：/gm)].map((m) => m[1] ?? '');
         const frSet = new Set(frs);
-        const taskText = dirFiles.has('tasks.md') ? readText(`specs/${name}/tasks.md`) : '';
-        const taskLines = [...taskText.matchAll(/^- \[( |x)\] \*\*(T\d{3})\*\*(.*)$/gm)];
-        const taskFrs = new Set<string>();
-        for (const m of taskLines) {
-          for (const f of (m[3] ?? '').matchAll(/FR-\d{3}/g)) taskFrs.add(f[0]);
-        }
-        const tIds = taskLines.map((m) => m[2] ?? '');
-        for (const t of tIds) {
-          if (tIds.indexOf(t) !== tIds.lastIndexOf(t)) {
-            specProblems.push(`specs/${name}/tasks.md: ${t} 重复`);
-          }
-        }
         if (frs.length === 0) specProblems.push(`${specRel}: 无 FR-nnn 功能需求条目`);
         for (const fr of frSet) {
           if (frs.indexOf(fr) !== frs.lastIndexOf(fr)) specProblems.push(`${specRel}: ${fr} 重复定义`);
@@ -1659,13 +1632,6 @@ function main(): void {
         }
         for (const fr of frSet) {
           if (!acLines.some((m) => m[2] === fr)) specProblems.push(`${specRel}: ${fr} 无验收标准`);
-          // tasks 覆盖只在 tasks.md 已产出后强制（/spec 的出 spec 阶段还没有它）
-          if (dirFiles.has('tasks.md') && !taskFrs.has(fr)) {
-            specProblems.push(`specs/${name}/tasks.md: 未覆盖 ${fr}`);
-          }
-        }
-        for (const fr of taskFrs) {
-          if (!frSet.has(fr)) specProblems.push(`specs/${name}/tasks.md: 回指不存在的 ${fr}`);
         }
         // 追溯矩阵：逐 FR 一行；覆盖列「自动」要求实现与测试落点非空，
         // 「无自动覆盖」要求同行给出理由
@@ -1691,29 +1657,6 @@ function main(): void {
           if (!frSet.has(m[1] ?? '')) specProblems.push(`${specRel}: 追溯矩阵列了不存在的 ${m[1] ?? ''}`);
         }
 
-        // plan.md：H1、必填章节、宪章检查四项义务
-        if (dirFiles.has('plan.md')) {
-          const planRel = `specs/${name}/plan.md`;
-          const planText = readText(planRel);
-          const planH1 = /^#\s+(.+?)\s*$/m.exec(planText)?.[1] ?? '';
-          if (!planH1.startsWith(PLAN_H1)) specProblems.push(`${planRel}: H1 应以「${PLAN_H1}」开头`);
-          for (const keyword of PLAN_SECTIONS) {
-            if (!hasSection(planText, keyword)) specProblems.push(`${planRel}: 缺「${keyword}」章节`);
-          }
-          const charter = sectionBody(planText, '宪章检查');
-          for (const keyword of CHARTER_ITEMS) {
-            if (!charter.includes(keyword)) specProblems.push(`${planRel}: 宪章检查缺「${keyword}」项`);
-          }
-          scanClarification(planRel, planText, status, specProblems);
-        }
-        // tasks.md：H1 与待澄清标记
-        if (dirFiles.has('tasks.md')) {
-          const tasksRel = `specs/${name}/tasks.md`;
-          const tasksH1 = /^#\s+(.+?)\s*$/m.exec(taskText)?.[1] ?? '';
-          if (!tasksH1.startsWith(TASKS_H1)) specProblems.push(`${tasksRel}: H1 应以「${TASKS_H1}」开头`);
-          if (taskLines.length === 0) specProblems.push(`${tasksRel}: 无 T 编号任务条目`);
-          scanClarification(tasksRel, taskText, status, specProblems);
-        }
         scanClarification(specRel, specText, status, specProblems);
       }
 

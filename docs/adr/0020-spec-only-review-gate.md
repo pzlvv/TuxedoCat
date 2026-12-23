@@ -1,6 +1,6 @@
 # ADR-0020：spec 是唯一评审面，plan / tasks / 实施 / 收敛一轮做完
 
-- 状态：已采纳
+- 状态：已采纳（`plan.md` / `tasks.md` 两个产物由 [0024](0024-retire-plan-and-tasks-artifacts.md) 取代）
 - 日期：2026-11-20
 - 规格：`specs/README.md`（工作流与生命周期）、[AGENTS.md 第 5 节](../../AGENTS.md#5-工作流)（四档入口）
 

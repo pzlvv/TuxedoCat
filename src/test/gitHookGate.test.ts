@@ -170,19 +170,17 @@ runTests('gitHookGate', async () => {
   {
     const dir = newRepo();
     stage(dir, 'src/a.ts');
-    stage(dir, 'specs/010-x/spec.md', '# 改动规格：x\n');
-    const res = commit(dir, 'feat: 三件套不齐\n\nFlow: L3\nSpec: 010');
-    check('L3 三件套不齐拒绝', res.status !== 0 && res.output.includes('缺 plan.md'));
+    stage(dir, 'specs/010-x/plan.md', '# 实施方案：x\n');
+    const res = commit(dir, 'feat: 目录缺 spec\n\nFlow: L3\nSpec: 010');
+    check('L3 目录缺 spec.md 拒绝', res.status !== 0 && res.output.includes('缺 spec.md'));
   }
 
   {
     const dir = newRepo();
     stage(dir, 'src/a.ts');
     stage(dir, 'specs/010-x/spec.md', '# 改动规格：x\n');
-    stage(dir, 'specs/010-x/plan.md', '# 实施方案：x\n');
-    stage(dir, 'specs/010-x/tasks.md', '# 任务分解：x\n');
-    const res = commit(dir, 'feat: 三件套齐\n\nFlow: L3\nSpec: 010');
-    check('L3 三件套齐放行', res.status === 0);
+    const res = commit(dir, 'feat: 有 spec.md\n\nFlow: L3\nSpec: 010');
+    check('L3 目录带 spec.md 放行', res.status === 0);
   }
 
   // ---------- 场景 5：豁免 ----------

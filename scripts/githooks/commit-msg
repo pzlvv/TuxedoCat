@@ -5,8 +5,8 @@
 #   L0 直改    —— 无产物，只声明
 #   L1 缺陷    —— specs/defects/<slug>.md（Defect trailer 指向）
 #   L2 需求变更 —— 暂存区必须含 docs/ 下的规格改动（需求与文档同提交）
-#   L3 新特性  —— specs/<NNN>-<slug>/ 三件套（Spec trailer 指向；spec 评审通过后由
-#                 /implement 一轮产出 plan / tasks，所以带代码的提交三件套必然齐）
+#   L3 新特性  —— specs/<NNN>-<slug>/spec.md（Spec trailer 指向；spec 评审通过后
+#                 /implement 直接实施并收敛归档，目录里只有 spec.md）
 #
 # 用例修复不参与分档（AGENTS.md 第 5 节）：测试自身的问题——判据读错事实、断言了产品
 # 没承诺的性质、等待条件不稳——产品行为一个字节都没变，既不是 L1 也不该借 L0 混进
@@ -89,18 +89,16 @@ case "$flow" in
     fi
     specDir=$(ls -d "specs/$num"-*/ 2>/dev/null | head -1)
     # 已收敛的规格整目录归档到 docs/archive/specs/：归档与代码同一提交时 specs/ 下
-    # 已经没有了，回退到归档位置找三件套（否则「收敛 + 提交」永远过不了闸门）
+    # 已经没有了，回退到归档位置找改动规格（否则「收敛 + 提交」永远过不了闸门）
     if [ -z "$specDir" ]; then
       specDir=$(ls -d "docs/archive/specs/$num"-*/ 2>/dev/null | head -1)
     fi
     if [ -z "$specDir" ]; then
       fail "specs/$num-*/ 不存在——L3 的产物是改动规格目录，先按 /spec 起草并评审通过。"
     fi
-    for required in spec.md plan.md tasks.md; do
-      if [ ! -f "$specDir$required" ]; then
-        fail "$specDir 缺 $required——三件套齐备才能提交。"
-      fi
-    done
+    if [ ! -f "${specDir}spec.md" ]; then
+      fail "${specDir}缺 spec.md——L3 的产物是改动规格本身。"
+    fi
     exit 0
     ;;
   *)
