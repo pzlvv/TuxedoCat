@@ -148,6 +148,7 @@ import {
   type FileOpenBridge,
   type OpenSource,
 } from './fileOpen.js';
+import { cleanupHtmlTempFiles } from './htmlTempFiles.js';
 import { sshTargetFor, sshTargetKey } from '../src/host/sshTarget.js';
 import { runSshAuthChain, endpointWithAuth, authFromSource } from '../src/host/sshConnectChain.js';
 import { classifySshFailure } from '../src/host/sshAuth.js';
@@ -936,6 +937,9 @@ async function main(): Promise<void> {
     closeAllTerminalWindows();
     // 侧栏文件浏览器的 SSH 连接（远程工作区的 SFTP 会话）一并释放
     disposeAllRemoteFilesClients();
+    // 远程 / Overlay HTML 的本机临时副本（specs/071 FR-003）：退出时统一删除；
+    // 工作区关闭不删（浏览器里已打开的页面仍可刷新）
+    cleanupHtmlTempFiles();
     // core 侧的进程级资源（MCP 子进程 / Standalone Core 进程）统一由共享骨架释放；
     // Standalone 下关闭 Core 进程需要一点时间，此处不阻塞退出——Core 也会在
     // 标准输入关闭（EOF）时自行退出。决策表承载退出确认链的选择（specs/031）：
@@ -6090,6 +6094,11 @@ function setupIpc(): void {
       const failure = await shell.openPath(filePath);
       if (failure) throw new Error(failure);
     },
+    // HTML 以 file:// 地址交系统默认浏览器（specs/071 FR-002 / FR-003）：openExternal
+    // 明确走浏览器，不用按扩展名关联应用的 shell.openPath
+    openInBrowser: async (url) => {
+      await shell.openExternal(url);
+    },
   };
 
   ipcMain.handle('sidebar:files-open', async (event, payload: unknown) => {
@@ -6187,6 +6196,8 @@ function setupIpc(): void {
         source,
         // 侧栏双击没有行号语义（US-42）：不做行定位（lineTarget 为 null）
         null,
+        // 侧栏文件视图双击（specs/071 FR-001）：HTML 落临时文件交浏览器，差异视图仍落变更档
+        'filesView',
       );
       return { ok: true };
     } catch (err) {

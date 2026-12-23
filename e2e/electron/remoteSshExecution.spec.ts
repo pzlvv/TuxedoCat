@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client } from 'ssh2';
 import { startMockLlm, lastUserText } from '../helpers/mockLlmServer';
-import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText, closeAppAfterTest } from '../helpers/electronApp';
+import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText, closeAppAfterTest, mainEval } from '../helpers/electronApp';
 import type { AppHandle } from '../helpers/electronApp';
 import type { MockLlm, RecordedRequest } from '../helpers/mockLlmServer';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
@@ -708,6 +709,46 @@ test('US-42 远程（SSH）文件浏览：树来自远端、悬停显示修改�
   expect(await sshReadFile(addedPath)).toBeNull();
   // 同目录的既有文件不受影响
   expect(await sshReadFile(`${remoteWs}/notes/hello.txt`)).toContain('e2e-remote-marker-42');
+});
+
+/**
+ * specs/071 FR-003：远程 HTML 文件视图双击 → 远端字节落本机临时副本 → file:// 交系统浏览器。
+ * 相对资源加载不到是已记录的限制（spec 边界 / 非目标）；这里验证浏览器拿到的是本机副本、
+ * 内容与远端一致、文件名保留 basename。
+ */
+test('US-42 specs/071 远程 HTML 文件视图双击：落本机临时副本交系统浏览器', async () => {
+  test.setTimeout(180_000);
+  await sshExec(`printf '<!doctype html><p>remote-html-071</p>\\n' > ${remoteWs}/notes/report.html`);
+  await launchWithRemoteWorkspace();
+  const sb = await app!.sidebarPage();
+  await sb.locator('#filesHeader').click();
+  const notesDir = sb.locator('#filesTree .file-row[data-path="notes"]');
+  await expect(notesDir).toBeVisible({ timeout: 45_000 });
+  await notesDir.click();
+  const row = sb.locator('#filesTree .file-row[data-path="notes/report.html"]');
+  await expect(row).toBeVisible({ timeout: 60_000 });
+
+  // stub 系统浏览器拉起：验证调用链路与传入的 file:// 地址，不真的开浏览器
+  const injected = await mainEval<string>(app!, `(function(){try{
+    const e = process.mainModule ? process.mainModule.require('electron') : require('electron');
+    globalThis.__openExternalCalls = [];
+    e.shell.openExternal = async (u) => { globalThis.__openExternalCalls.push(String(u)); };
+    return 'ok';
+  } catch (err) { return 'ERR ' + err.message; }})()`);
+  if (injected !== 'ok') throw new Error(`openExternal 注入失败：${injected}`);
+
+  const readCalls = async (): Promise<string[]> => JSON.parse(
+    await mainEval<string>(app!, 'JSON.stringify(globalThis.__openExternalCalls)'),
+  ) as string[];
+
+  await row.dblclick();
+  await expect.poll(async () => (await readCalls()).length, { timeout: 60_000 }).toBe(1);
+  const [url] = await readCalls();
+  expect(url.startsWith('file://')).toBe(true);
+  const opened = fileURLToPath(url);
+  expect(path.basename(opened)).toBe('report.html');
+  expect(path.dirname(opened)).toContain('tuxedo-cat-html-open');
+  expect(fs.readFileSync(opened, 'utf8')).toContain('remote-html-071');
 });
 
 /**

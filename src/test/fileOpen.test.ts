@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { classifyFileForOpen } from '../../electron/fileTypes';
+import { cleanupHtmlTempFiles } from '../../electron/htmlTempFiles';
 import {
   lineTargetForLink,
   openLocalWorkspaceFile,
@@ -19,12 +21,16 @@ import { resolveOverlayOpenTarget, workViewRelForOpen } from '../host/overlayOpe
 import { createChecker, runTests } from './helpers/harness';
 
 /**
- * 侧栏「双击打开」的分流与 Markdown 预览正文生成（US-42 验收 6）。
+ * 侧栏「双击打开」的分流与 Markdown 预览正文生成（US-42 验收 6 / specs/071）。
  *
  * 覆盖点：
- * - `classifyFileForOpen`：markdown / 文本 / 图片 / 二进制 / 嗅探五类分流；
+ * - `classifyFileForOpen`：markdown / html / 文本 / 图片 / 二进制 / 嗅探分流；
  * - `openLocalWorkspaceFile` / `openRemoteWorkspaceFile`：Markdown 走
  *   `openMarkdownViewer`，文本 / 图片 / 系统应用分流不回归，远程二进制仍拒绝；
+ *   HTML 文件视图双击交浏览器（本地真实路径 `file://`、远程落本机临时副本）、
+ *   差异视图仍落内置查看器；
+ * - `openOverlayWorkspaceFile`：HTML 只在 `filesView` 入口落临时副本交浏览器，
+ *   链接（`link`）与差异视图仍进内置查看器；
  * - `getMarkdownPreviewBodyHtml`：GFM 渲染 + 内容净化（原生 HTML 转义、危险协议
  *   链接降级、安全链接带 noopener）。页面样式（标题栏 / 三档状态按钮 / 配色）归
  *   `electron/monaco/markdown.css`，不在本模块。
@@ -40,6 +46,18 @@ function recordingBridge(calls: { method: string; init: unknown }[]): FileOpenBr
     openTextViewer: (init) => void calls.push({ method: 'text', init }),
     openLocalFile: (filePath) => void calls.push({ method: 'local', init: filePath }),
     openWithSystemApp: async (filePath) => void calls.push({ method: 'system', init: filePath }),
+    openInBrowser: async (url) => void calls.push({ method: 'browser', init: url }),
+  };
+}
+
+/** 记录调用序列、且浏览器拉起可控失败的假 bridge（specs/071 FR-004 回滚用例用） */
+function failingBrowserBridge(calls: { method: string; init: unknown }[]): FileOpenBridge {
+  return {
+    ...recordingBridge(calls),
+    openInBrowser: async (url) => {
+      calls.push({ method: 'browser', init: url });
+      throw new Error('browser launch failed');
+    },
   };
 }
 
@@ -68,6 +86,9 @@ runTests('fileOpen + markdown 预览', async () => {
   check('markdown 分流为 markdown', classifyFileForOpen('notes.markdown') === 'markdown');
   check('大小写不敏感', classifyFileForOpen('README.MD') === 'markdown');
   check('txt 分流为 text', classifyFileForOpen('notes.txt') === 'text');
+  // specs/071：HTML 从代码类拆出为独立打开类型（大小写不敏感）
+  check('html 分流为 html', classifyFileForOpen('index.html') === 'html');
+  check('htm 分流为 html', classifyFileForOpen('page.HTM') === 'html');
   check('代码扩展名分流为 text', classifyFileForOpen('main.ts') === 'text');
   check('png 分流为 image', classifyFileForOpen('logo.png') === 'image');
   check('zip 分流为 binary', classifyFileForOpen('a.zip') === 'binary');
@@ -109,6 +130,55 @@ runTests('fileOpen + markdown 预览', async () => {
     await openLocalWorkspaceFile(recordingBridge(localCalls), tmp, 'note.txt', 'tree', async () => ({ inGit: false, hasHeadVersion: false }));
     check('本地 txt 走文本查看器出口（带初始视图）', localCalls.length === 1 && localCalls[0].method === 'text'
       && (localCalls[0].init as { initialView: string }).initialView === 'full');
+
+    // specs/071：本地 HTML 文件视图双击 → 真实路径的 file:// 交系统浏览器（不落临时文件）
+    fs.writeFileSync(path.join(tmp, 'page.html'), '<!doctype html><link rel="stylesheet" href="./style.css">');
+    fs.writeFileSync(path.join(tmp, 'PAGE.HTM'), '<h1>hi</h1>');
+    localCalls.length = 0;
+    await openLocalWorkspaceFile(
+      recordingBridge(localCalls), tmp, 'page.html', 'tree', async () => ({ inGit: false, hasHeadVersion: false }),
+    );
+    check('本地 html 文件视图 → 浏览器出口', localCalls.length === 1 && localCalls[0].method === 'browser');
+    check(
+      '本地 html 打开地址是真实路径的 file:// URL',
+      localCalls.length === 1 && localCalls[0].init === pathToFileURL(path.join(tmp, 'page.html')).href,
+    );
+    localCalls.length = 0;
+    await openLocalWorkspaceFile(
+      recordingBridge(localCalls), tmp, 'PAGE.HTM', 'tree', async () => ({ inGit: false, hasHeadVersion: false }),
+    );
+    check(
+      '本地大写 .HTM 同样走浏览器（真实路径 file://）',
+      localCalls.length === 1
+        && localCalls[0].method === 'browser'
+        && localCalls[0].init === pathToFileURL(path.join(tmp, 'PAGE.HTM')).href,
+    );
+
+    // specs/071：差异视图双击 HTML 仍落内置查看器的变更档
+    const htmlDiffCalls: { method: string; init: unknown }[] = [];
+    await openLocalWorkspaceFile(
+      recordingBridge(htmlDiffCalls), tmp, 'page.html', 'changes',
+      async () => ({ inGit: true, hasHeadVersion: true }),
+    );
+    check('本地 html 差异视图仍走文本查看器', htmlDiffCalls.length === 1 && htmlDiffCalls[0].method === 'text');
+    check(
+      '本地 html 差异视图落变更档并带本地 diffSource',
+      (htmlDiffCalls[0]?.init as { initialView?: string }).initialView === 'changes'
+        && JSON.stringify((htmlDiffCalls[0]?.init as { diffSource?: unknown }).diffSource)
+          === JSON.stringify({ kind: 'local', root: tmp, rel: 'page.html' }),
+    );
+
+    // specs/071 FR-004：本地 HTML 缺失时不拉起浏览器、错误原样上抛
+    const missingCalls: { method: string; init: unknown }[] = [];
+    let missingError = '';
+    try {
+      await openLocalWorkspaceFile(
+        recordingBridge(missingCalls), tmp, 'missing.html', 'tree', async () => ({ inGit: false, hasHeadVersion: false }),
+      );
+    } catch (err) {
+      missingError = err instanceof Error ? err.message : String(err);
+    }
+    check('本地 html 不存在时不拉起浏览器并上抛 ENOENT', missingError.includes('ENOENT') && missingCalls.length === 0);
 
     localCalls.length = 0;
     let escaped = false;
@@ -176,7 +246,7 @@ runTests('fileOpen + markdown 预览', async () => {
     await openOverlayWorkspaceFile(
       recordingBridge(mdCalls),
       overlayReader({ ok: true, kind: 'git', before: 'a\nb\n', after: 'a\nB\n' }),
-      overlayRoot, 'doc.md', 'changes', null,
+      overlayRoot, 'doc.md', 'changes', null, 'filesView',
     );
     check('Overlay md → Markdown 预览出口', mdCalls.length === 1 && mdCalls[0].method === 'markdown');
     check('Overlay md 内容来自 Core 而非磁盘',
@@ -194,7 +264,7 @@ runTests('fileOpen + markdown 预览', async () => {
     await openOverlayWorkspaceFile(
       recordingBridge(txtCalls),
       overlayReader({ ok: true, kind: 'git', before: null, after: 'brand new\n' }),
-      overlayRoot, 'note.txt', 'changes', null,
+      overlayRoot, 'note.txt', 'changes', null, 'filesView',
     );
     check('Overlay 文本 → 文本查看器出口', txtCalls.length === 1 && txtCalls[0].method === 'text');
     check('Overlay 新增文件初始落全文（没有可对比的旧版本）',
@@ -208,7 +278,7 @@ runTests('fileOpen + markdown 预览', async () => {
     await openOverlayWorkspaceFile(
       recordingBridge(nonGitCalls),
       overlayReader({ ok: true, kind: 'not-a-git-workspace', after: 'plain\n' }),
-      overlayRoot, 'note.txt', 'changes', null,
+      overlayRoot, 'note.txt', 'changes', null, 'filesView',
     );
     check('Overlay 非 git 工作区落全文',
       (nonGitCalls[0]?.init as { initialView: string }).initialView === 'full');
@@ -220,7 +290,7 @@ runTests('fileOpen + markdown 预览', async () => {
     await openOverlayWorkspaceFile(
       recordingBridge(targetCalls),
       overlayReader({ ok: true, kind: 'git', before: 'a\nb\n', after: 'a\nB\n' }),
-      overlayRoot, 'note.txt', 'readLink', { start: 2, end: 2, select: true },
+      overlayRoot, 'note.txt', 'readLink', { start: 2, end: 2, select: true }, 'link',
     );
     check(
       'Overlay 行目标原样透传（select 在目标里）',
@@ -234,7 +304,7 @@ runTests('fileOpen + markdown 预览', async () => {
       await openOverlayWorkspaceFile(
         recordingBridge([]),
         { sessionId: 'sess-overlay', readDiff: async () => ({ ok: false as const, error: '视图未建立' }) },
-        overlayRoot, 'note.txt', 'tree', null,
+        overlayRoot, 'note.txt', 'tree', null, 'filesView',
       );
     } catch (err) {
       failed = err instanceof Error ? err.message : String(err);
@@ -247,7 +317,7 @@ runTests('fileOpen + markdown 预览', async () => {
     for (const name of ['logo.png', 'a.zip']) {
       let rejected = '';
       try {
-        await openOverlayWorkspaceFile(recordingBridge([]), okReader, overlayRoot, name, 'tree', null);
+        await openOverlayWorkspaceFile(recordingBridge([]), okReader, overlayRoot, name, 'tree', null, 'filesView');
       } catch (err) {
         rejected = err instanceof Error ? err.message : String(err);
       }
@@ -257,11 +327,71 @@ runTests('fileOpen + markdown 预览', async () => {
     // 越界路径与本地同一份校验
     let escaped = '';
     try {
-      await openOverlayWorkspaceFile(recordingBridge([]), okReader, overlayRoot, '../etc/passwd', 'tree', null);
+      await openOverlayWorkspaceFile(recordingBridge([]), okReader, overlayRoot, '../etc/passwd', 'tree', null, 'filesView');
     } catch (err) {
       escaped = err instanceof Error ? err.message : String(err);
     }
     check('Overlay 拒绝越界路径', escaped.includes('escapes the workspace root'));
+
+    // ── specs/071：Overlay HTML 只认文件视图双击入口 ──
+    const htmlViewCalls: { method: string; init: unknown }[] = [];
+    await openOverlayWorkspaceFile(
+      recordingBridge(htmlViewCalls),
+      overlayReader({ ok: true, kind: 'git', before: '<p>disk</p>', after: '<p>view</p>' }),
+      overlayRoot, 'index.html', 'tree', null, 'filesView',
+    );
+    check('Overlay html 文件视图 → 浏览器出口', htmlViewCalls.length === 1 && htmlViewCalls[0].method === 'browser');
+    const overlayTemp = htmlViewCalls.length === 1 && htmlViewCalls[0].method === 'browser'
+      ? fileURLToPath(String(htmlViewCalls[0].init))
+      : '';
+    check('Overlay html 临时副本保留 basename', path.basename(overlayTemp) === 'index.html');
+    check(
+      'Overlay html 临时副本内容来自 Core 视图而非磁盘',
+      overlayTemp !== '' && fs.readFileSync(overlayTemp, 'utf8') === '<p>view</p>',
+    );
+
+    // 对话内链接（link 入口）仍进内置文本查看器，并保留链接来源的初始视图与行目标
+    const overlayLinkCalls: { method: string; init: unknown }[] = [];
+    await openOverlayWorkspaceFile(
+      recordingBridge(overlayLinkCalls),
+      overlayReader({ ok: true, kind: 'git', before: '<p>a</p>', after: '<p>B</p>' }),
+      overlayRoot, 'index.html', 'editLink', { start: 1, end: 1, select: false }, 'link',
+    );
+    check('Overlay html 对话链接仍走内置文本查看器', overlayLinkCalls.length === 1 && overlayLinkCalls[0].method === 'text');
+    check(
+      'Overlay html 对话链接保留变更档与 Edit 行目标（不选中）',
+      (overlayLinkCalls[0]?.init as { initialView?: string }).initialView === 'changes'
+        && JSON.stringify((overlayLinkCalls[0]?.init as { lineTarget?: unknown }).lineTarget)
+          === JSON.stringify({ start: 1, end: 1, select: false }),
+    );
+
+    // 差异视图双击（filesView + changes 来源）仍落内置变更查看器
+    const overlayChangesCalls: { method: string; init: unknown }[] = [];
+    await openOverlayWorkspaceFile(
+      recordingBridge(overlayChangesCalls),
+      overlayReader({ ok: true, kind: 'git', before: '<p>a</p>', after: '<p>B</p>' }),
+      overlayRoot, 'index.html', 'changes', null, 'filesView',
+    );
+    check(
+      'Overlay html 差异视图仍走内置文本查看器并落变更档',
+      overlayChangesCalls.length === 1
+        && overlayChangesCalls[0].method === 'text'
+        && (overlayChangesCalls[0].init as { initialView?: string }).initialView === 'changes',
+    );
+
+    // 视图取数失败（specs/071 FR-004）：不落临时文件、不拉起浏览器，错误原样上抛
+    const overlayFailCalls: { method: string; init: unknown }[] = [];
+    let overlayFail = '';
+    try {
+      await openOverlayWorkspaceFile(
+        recordingBridge(overlayFailCalls),
+        { sessionId: 'sess-overlay', readDiff: async () => ({ ok: false as const, error: '视图不可用' }) },
+        overlayRoot, 'index.html', 'tree', null, 'filesView',
+      );
+    } catch (err) {
+      overlayFail = err instanceof Error ? err.message : String(err);
+    }
+    check('Overlay html 视图取数失败上抛且不打开浏览器', overlayFail === '视图不可用' && overlayFailCalls.length === 0);
   }
 
   // ── 远程分流 ──
@@ -323,6 +453,84 @@ runTests('fileOpen + markdown 预览', async () => {
     remoteBinaryRejected = err instanceof Error && err.message === REMOTE_BINARY_UNSUPPORTED;
   }
   check('远程已知二进制仍拒绝', remoteBinaryRejected);
+
+  // ── specs/071：远程 HTML 文件视图双击 → 本机临时副本交浏览器 ──
+  remoteFiles.set('/srv/remote/index.html', Buffer.from('<!doctype html><p>remote</p>', 'utf8'));
+  remoteCalls.length = 0;
+  await openRemoteWorkspaceFile(
+    bridge, reader, endpoint, '/srv/remote', 'index.html', 'tree', async () => ({ inGit: false, hasHeadVersion: false }),
+  );
+  check('远程 html 文件视图 → 浏览器出口', remoteCalls.length === 1 && remoteCalls[0].method === 'browser');
+  const remoteTemp = remoteCalls.length === 1 && remoteCalls[0].method === 'browser'
+    ? fileURLToPath(String(remoteCalls[0].init))
+    : '';
+  check(
+    '远程 html 落本机应用临时目录并保留原 basename',
+    remoteTemp !== '' && path.basename(remoteTemp) === 'index.html'
+      && path.basename(path.dirname(path.dirname(remoteTemp))) === 'tuxedo-cat-html-open',
+  );
+  check(
+    '远程 html 临时副本字节与远端一致',
+    remoteTemp !== '' && fs.readFileSync(remoteTemp).equals(Buffer.from('<!doctype html><p>remote</p>', 'utf8')),
+  );
+
+  // 同一 HTML 再打开一次：新副本、新路径，不复用前一次的文件（specs/071 FR-003）
+  remoteCalls.length = 0;
+  await openRemoteWorkspaceFile(
+    bridge, reader, endpoint, '/srv/remote', 'index.html', 'tree', async () => ({ inGit: false, hasHeadVersion: false }),
+  );
+  const remoteTemp2 = remoteCalls.length === 1 && remoteCalls[0].method === 'browser'
+    ? fileURLToPath(String(remoteCalls[0].init))
+    : '';
+  check('远程 html 每次打开生成独立的新临时文件', remoteTemp2 !== '' && remoteTemp2 !== remoteTemp);
+
+  // 差异视图双击远程 HTML 仍落内置变更查看器
+  remoteCalls.length = 0;
+  await openRemoteWorkspaceFile(
+    bridge, reader, endpoint, '/srv/remote', 'index.html', 'changes', async () => ({ inGit: true, hasHeadVersion: true }),
+  );
+  check(
+    '远程 html 差异视图仍走文本查看器并落变更档',
+    remoteCalls.length === 1
+      && remoteCalls[0].method === 'text'
+      && (remoteCalls[0].init as { initialView?: string }).initialView === 'changes'
+      && JSON.stringify((remoteCalls[0].init as { diffSource?: unknown }).diffSource)
+        === JSON.stringify({ kind: 'remote', endpoint, root: '/srv/remote', rel: 'index.html' }),
+  );
+
+  // SFTP 读取失败（specs/071 FR-004）：不落临时文件、不拉起浏览器，错误原样上抛
+  const sftpFailCalls: { method: string; init: unknown }[] = [];
+  const sftpBrokenReader: RemoteFileReader = {
+    ...reader,
+    readBytes: async () => { throw new Error('sftp read failed'); },
+  };
+  let sftpError = '';
+  try {
+    await openRemoteWorkspaceFile(
+      recordingBridge(sftpFailCalls), sftpBrokenReader, endpoint, '/srv/remote', 'index.html', 'tree',
+      async () => ({ inGit: false, hasHeadVersion: false }),
+    );
+  } catch (err) {
+    sftpError = err instanceof Error ? err.message : String(err);
+  }
+  check('远程 html 读失败时不拉起浏览器并上抛原错误', sftpError === 'sftp read failed' && sftpFailCalls.length === 0);
+
+  // 浏览器拉起失败（specs/071 FR-004）：错误上抛，刚写的临时副本即时回滚
+  const launchFailCalls: { method: string; init: unknown }[] = [];
+  let launchError = '';
+  try {
+    await openRemoteWorkspaceFile(
+      failingBrowserBridge(launchFailCalls), reader, endpoint, '/srv/remote', 'index.html', 'tree',
+      async () => ({ inGit: false, hasHeadVersion: false }),
+    );
+  } catch (err) {
+    launchError = err instanceof Error ? err.message : String(err);
+  }
+  const rolledBack = launchFailCalls.length === 1 && launchFailCalls[0].method === 'browser'
+    ? fileURLToPath(String(launchFailCalls[0].init))
+    : '';
+  check('浏览器拉起失败原样上抛', launchError === 'browser launch failed');
+  check('浏览器拉起失败时临时副本即时回滚', rolledBack !== '' && !fs.existsSync(rolledBack));
 
   // ── 打开时的初始视图（specs/040 FR-003 / specs/066 FR-001 的映射表） ──
   check('tree + 新增 → full', resolveInitialView('tree', true) === 'full');
@@ -440,5 +648,7 @@ runTests('fileOpen + markdown 预览', async () => {
     resolveOverlayOpenTarget({ ...overlayBase, workspaceRoot: null }) === null,
   );
 
+  // specs/071 用例留下的临时副本统一清掉（生产路径由 main.ts 的 will-quit 清理）
+  cleanupHtmlTempFiles();
   finish();
 });
