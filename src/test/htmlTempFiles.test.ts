@@ -8,6 +8,7 @@ import {
   sanitizeHtmlTempName,
   writeHtmlTempFile,
 } from '../../electron/htmlTempFiles';
+import { EXTENSION_NAME } from '../config/project';
 import { createChecker, runTests } from './helpers/harness';
 
 /**
@@ -37,7 +38,7 @@ runTests('htmlTempFiles', async () => {
   try {
     check(
       '根目录使用产品身份目录名（不落字面量）',
-      htmlTempRoot(base) === path.join(base, 'tuxedo-cat-html-open'),
+      htmlTempRoot(base) === path.join(base, `${EXTENSION_NAME}-html-open`),
     );
 
     const bytes = Buffer.from('<!doctype html><p>报告 1</p>\n', 'utf8');

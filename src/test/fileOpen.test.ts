@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { EXTENSION_NAME } from '../config/project';
 import { classifyFileForOpen } from '../../electron/fileTypes';
 import { cleanupHtmlTempFiles } from '../../electron/htmlTempFiles';
 import {
@@ -467,7 +468,7 @@ runTests('fileOpen + markdown 预览', async () => {
   check(
     '远程 html 落本机应用临时目录并保留原 basename',
     remoteTemp !== '' && path.basename(remoteTemp) === 'index.html'
-      && path.basename(path.dirname(path.dirname(remoteTemp))) === 'tuxedo-cat-html-open',
+      && path.basename(path.dirname(path.dirname(remoteTemp))) === `${EXTENSION_NAME}-html-open`,
   );
   check(
     '远程 html 临时副本字节与远端一致',

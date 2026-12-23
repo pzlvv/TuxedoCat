@@ -10,7 +10,7 @@ import { launchApp, waitForMessageBox, clickMessageBoxButton, messageBoxText, cl
 import type { AppHandle } from '../helpers/electronApp';
 import type { MockLlm, RecordedRequest } from '../helpers/mockLlmServer';
 import type { SerializedWorkspaceRef } from '../../src/host/workspaceState';
-import { CONFIG_DIR_NAME, CORE_BINARY_NAME, CORE_DEPLOY_PREFIX, LOG_FILE_NAME } from '../../src/config/project';
+import { CONFIG_DIR_NAME, CORE_BINARY_NAME, CORE_DEPLOY_PREFIX, EXTENSION_NAME, LOG_FILE_NAME } from '../../src/config/project';
 import { coreProcessPattern, daemonProcessPattern, requireLocalCoreFingerprint } from '../helpers/remoteCoreProcess';
 
 /** 远端部署目录 / 状态目录（产品身份唯一来源 `src/config/project.json`，用例里不落字面量） */
@@ -747,7 +747,7 @@ test('US-42 specs/071 远程 HTML 文件视图双击：落本机临时副本交�
   expect(url.startsWith('file://')).toBe(true);
   const opened = fileURLToPath(url);
   expect(path.basename(opened)).toBe('report.html');
-  expect(path.dirname(opened)).toContain('tuxedo-cat-html-open');
+  expect(path.dirname(opened)).toContain(`${EXTENSION_NAME}-html-open`);
   expect(fs.readFileSync(opened, 'utf8')).toContain('remote-html-071');
 });
 
