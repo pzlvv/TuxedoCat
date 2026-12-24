@@ -166,10 +166,14 @@ test('US-58 验收 4：Enter 下一页 / Shift+Enter 换行 / 合成中的回车
 
   const overlay = page.locator('.user-choice-overlay');
   await expect(overlay).toBeVisible({ timeout: 10_000 });
+  // 与 permission.spec 同源的时序竞态：选择框打开后 50ms 的延时聚焦会落到首个选项按钮，
+  // 必须先等它落定，再让输入框接管焦点并按键，否则按键落到按钮上。
+  await expect(overlay.locator('.user-choice-button').first()).toBeFocused();
   const input = overlay.locator('textarea');
 
   // Shift+Enter 换行不翻页
   await input.fill('第一页的补充');
+  await expect(input).toBeFocused();
   await input.press('Shift+Enter');
   await expect(overlay.getByText('1 / 3')).toBeVisible();
   await expect(input).toHaveValue('第一页的补充\n');

@@ -96,10 +96,15 @@ test('US-18 输入框内回车提交自定义文本、Shift+回车换行', async
 
   const overlay = page.locator('.user-choice-overlay');
   await expect(overlay).toBeVisible({ timeout: 10_000 });
+  // 选择框打开后 50ms 的延时聚焦会落到首个选项按钮上（App 的焦点管理）。先等它落定，
+  // 否则 fill 刚聚焦输入框，延时定时器就把焦点抢回按钮，Shift+Enter 落到按钮上被拦下、
+  // 永远不换行（CI run 51480791903 实测的时序竞态）。
+  await expect(overlay.locator('.user-choice-button').first()).toBeFocused();
   const input = overlay.locator('textarea');
+  await input.fill('改成只写前半部分');
+  await expect(input).toBeFocused();
 
   // Shift+回车只换行，不产生应答
-  await input.fill('改成只写前半部分');
   await input.press('Shift+Enter');
   await page.waitForTimeout(200);
   expect((await host.sentAll()).some((m) => m.type === 'respondUserChoice')).toBe(false);
