@@ -14,6 +14,7 @@ import { extractUserContent } from '../../../shared/utils/contentBlocks';
 import { DiffHunk } from '../../../shared/utils/editDiff';
 import { getMessageOrigin } from '../../../shared/utils/messageOrigin';
 import { normalizeToolInput } from '../../../shared/utils/toolInput';
+import { withWriteDisplayArgs } from '../../writeCardArgs';
 import { HostToWebviewMessage } from '../../../host/webviewMessages';
 import { AgentMode, LlmConfigPanelPayload, Message, SessionState, ThinkingMode } from '../../types';
 import { UseMessageHandlerProps } from '../useMessageHandler';
@@ -241,22 +242,10 @@ export function restoreMessagesFromConversation(msg: Extract<HostToWebviewMessag
             { beforeContent?: string; afterContent?: string; diffHunks?: DiffHunk[] } | undefined;
           // 归一化入参：历史记录里可能存在被 double-encode 成字符串的 input
           // （例如 AskUserQuestion），直接写属性会抛 TypeError，这里统一解包成对象。
-          const toolArgs = normalizeToolInput(toolUse.input);
-
-          // Write 工具：补充 webview 展示所需的 contentPreview / totalLines / isTruncated
-          // （这些字段在实时工具调用时由 requestToolPermission 添加，但不会持久化到历史记录中）
-          if (toolUse.name === 'Write' && toolArgs.content) {
-            const content = String(toolArgs.content);
-            if (!toolArgs.contentPreview) {
-              (toolArgs as any).contentPreview = content;
-            }
-            if (!toolArgs.totalLines) {
-              (toolArgs as any).totalLines = content.split('\n').length;
-            }
-            if (toolArgs.isTruncated === undefined) {
-              (toolArgs as any).isTruncated = false;
-            }
-          }
+          // Write 的展示字段（contentPreview / totalLines / isTruncated）由共用的
+          // `withWriteDisplayArgs` 补齐，与 `toUiMessage`（压缩 / 归档展开 / 回退）
+          // 同一条派生（`specs/defects/compact-drops-write-card-content.md`）。
+          const toolArgs = withWriteDisplayArgs(toolUse.name, normalizeToolInput(toolUse.input));
 
           if (blockMeta || preloadedMeta) {
             if (metaTrimmed) {
@@ -528,7 +517,13 @@ export function toUiMessage(msg: MessageData): Message {
     toolName: msg.toolName,
     // 统一归一化为对象：compact 归档展开等路径可能直接透传历史 input，
     // 其中可能存在被 double-encode 成字符串的入参。
-    toolArgs: msg.role === 'toolcall' ? normalizeToolInput(msg.toolArgs) : msg.toolArgs,
+    // Write 卡片的展示字段（contentPreview / totalLines / isTruncated）由
+    // `withWriteDisplayArgs` 补齐——压缩（messagesReplaced）、归档展开
+    // （expandCompactDone）与对话级回退的消息都经这里进入消息区
+    // （`specs/defects/compact-drops-write-card-content.md`）。
+    toolArgs: msg.role === 'toolcall'
+      ? withWriteDisplayArgs(msg.toolName || '', normalizeToolInput(msg.toolArgs))
+      : msg.toolArgs,
     status: msg.status,
     toolCallId: msg.toolCallId || (msg.role === 'toolcall' ? `tool-${Date.now()}-${Math.random()}` : undefined),
     isCompactSummary: msg.isCompactSummary,
