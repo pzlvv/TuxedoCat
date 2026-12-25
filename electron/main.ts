@@ -135,6 +135,7 @@ import {
   closeTerminalWorkspace,
   openTerminalWindow,
 } from './terminalWindow.js';
+import { reapplyMenuLessWindows, useMenuLessWindow } from './windowMenu.js';
 import {
   canOpenRemoteTerminal,
   terminalFontSizePx,
@@ -3224,6 +3225,9 @@ function setupMenu(): void {
       })),
     ),
   );
+  // Windows / Linux 上 setApplicationMenu 会把菜单挂到所有已存在窗口，覆盖窗口级
+  // setMenu(null)：把登记为无菜单栏的窗口（终端窗口 / 打开远程工作区对话框）再抹一次
+  reapplyMenuLessWindows();
 
   // 已打开的菜单先关掉并作废测量缓存，避免重建后仍展示旧内容
   // （切换工作区会重建「最近打开」列表，尺寸也随之变化）
@@ -3721,8 +3725,9 @@ function openRemoteWorkspaceDialog(): void {
       preload: path.join(__dirname, 'remoteWorkspacePreload.cjs'),
     },
   });
-  // 菜单栏只挂在 Windows / Linux 的窗口上（macOS 是应用级菜单，不受影响）
-  if (process.platform !== 'darwin') win.setMenu(null);
+  // 菜单栏只挂在 Windows / Linux 的窗口上（macOS 是应用级菜单，不受影响）；
+  // 经 windowMenu 登记，应用菜单重建后也不会再长回来
+  useMenuLessWindow(win);
   remoteWorkspaceWindow = win;
   // 页面注入 remoteWorkspacePreload（含远端目录读写）：同其他应用自有页面一样拒绝导航
   guardViewNavigation(win.webContents, 'remote-workspace');
