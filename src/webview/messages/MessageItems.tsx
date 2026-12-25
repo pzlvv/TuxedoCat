@@ -22,6 +22,7 @@ import { StreamStatsLabel } from '../StreamStatsLabel';
 import { uiFontSizePx } from '../fontSize';
 import { isAutoMessageOrigin as isAutoOrigin } from '../../shared/utils/messageOrigin';
 import { firstLineSummary, parseBackgroundCompletion } from '../autoMessageCard';
+import { isRestrictedBlockedBash } from '../restrictedBashCard';
 import { t } from '../i18n';
 import {
   ContentSearchQueryContext,
@@ -56,6 +57,11 @@ const ToolCallMessage = memo(function ToolCallMessage({
   const toolName = message.toolName || 'Unknown';
   const status = message.status || 'running';
   const toolArgs = message.toolArgs || {};
+
+  // 被 `restricted` 闸门拦下的 Bash 调用不渲染卡片正文（命令 / 输出面板），只留时间线上
+  // 的失败状态点（`docs/hosts/webview-ui.md` 第 11 节「被 restricted 闸门拦下的 Bash
+  // 卡片」）：命令没执行，卡片里只有那段给模型看的失败文案。
+  if (isRestrictedBlockedBash(toolName, status, message.content)) return null;
 
   const ToolComponent = TOOL_COMPONENT_MAP[toolName];
 
