@@ -213,7 +213,7 @@ body {
   cursor: default;
   white-space: nowrap;
   outline: none;
-  /* 拖拽排序的放置指示线用绝对定位伪元素画，不参与布局 */
+  /* 未选中标签之间的竖线分隔用绝对定位伪元素画，不参与布局 */
   position: relative;
   /* 标签页是可交互区域，从容器的拖动区里挖出来 */
   -webkit-app-region: no-drag;
@@ -228,8 +228,8 @@ body {
    两种主题下未选中标签都与标题栏同色（深色 = 透明露底 / 浅色 = 透明露底），
    不画一根竖线就分不清标签边界。只在相邻两张都未选中时出现：
    紧邻活动标签、右侧标签亮着灯条、或任一侧 hover（此时有 hover 底色）时都隐藏。
-   选择器用 :where() 把权重压到与 `.ws-tab.drop-before::before` 相同，
-   拖拽放置指示线（源文件更靠后）才能覆盖掉这条竖线。 */
+   选择器用 :where() 把权重压到与下面的灯条 / hover 隐藏规则相同，
+   那些规则（位置更靠后）才能覆盖掉这条竖线。 */
 .ws-tab:where(:not(.active)) + .ws-tab:where(:not(.active))::before,
 /* 末尾标签与「加号」之间同一条竖线：加号不是 .ws-tab，单独补一条选择器；
    规则与标签之间一致——只在末尾标签未选中时出现，紧邻活动标签则隐藏。 */
@@ -247,8 +247,7 @@ body {
 }
 /* 灯条（流水 / 等待 / 完成呼吸）贴在本标签页左边缘，与这条竖线落在同一条边上：
    1px 灰线紧挨着 3px 灯条会并成一道加粗的双线，故灯条亮着时不再画同侧竖线。
-   选择器权重与竖线规则相同、位置在其后，能覆盖掉它；
-   拖拽放置指示线权重更高（见下方 .drop-before），仍能压过这里的隐藏。 */
+   选择器权重与竖线规则相同、位置在其后，能覆盖掉它。 */
 .ws-tab.activity-running::before,
 .ws-tab.activity-waiting::before,
 .ws-tab.activity-completed::before,
@@ -277,8 +276,8 @@ body {
 }
 /* 灯条的裁切层：与标签页同形（继承上方圆角）并裁掉溢出，
    让灯条真正贴住标签页左边缘——选中标签有实色底，灯条若内缩会露出一条缝。
-   不直接在 .ws-tab 上 overflow: hidden：拖拽放置指示线与未选中标签之间的
-   分隔线都画在标签页外侧（left / right: -1px），会被一并裁掉。 */
+   不直接在 .ws-tab 上 overflow: hidden：未选中标签之间的分隔线画在
+   标签页外侧（left: -1px），会被一并裁掉。 */
 .ws-tab-activity-clip {
   position: absolute;
   inset: 0;
@@ -385,28 +384,28 @@ body {
   animation: wsTabWaitingBreathing 1.6s ease-in-out infinite;
 }
 
-/* ── 拖拽排序 ── */
+/* ── 拖拽排序 ──
+   拖拽只沿水平方向进行：标签页由脚本按指针 X 位移（transform 只写 X），
+   垂直位置固定在标签条内，不会像 HTML5 原生拖拽那样带半透明镜像任意悬浮。
+   被拖项抬高一档浮在兄弟之上；落点由实时 DOM 重排表现，不另画放置指示线。 */
 .ws-tab.dragging {
-  opacity: 0.45;
+  z-index: 20;
+  background: #2f2f37;
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  cursor: grabbing;
 }
-/* 放置指示线：插到目标之前 / 之后。
-   带 .workspace-tabs 前缀提高权重，压过上面的「未选中标签竖线分隔」——
-   两者都画在 ::before 上，且竖线会设 height / transform，这里要一并复位。 */
-.workspace-tabs .ws-tab.drop-before::before,
-.workspace-tabs .ws-tab.drop-after::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  height: auto;
-  transform: none;
-  width: 2px;
-  border-radius: 1px;
-  background: #6366f1;
-  opacity: 1;
+/* 拖拽期间整条标题栏退出窗口拖动区：指针滑出标签页也不会带起系统窗口拖动 */
+body.ws-tab-dragging {
+  cursor: grabbing;
 }
-.ws-tab.drop-before::before { left: -1px; }
-.ws-tab.drop-after::after { right: -1px; }
+body.ws-tab-dragging .titlebar,
+body.ws-tab-dragging .workspace-tabs {
+  -webkit-app-region: no-drag;
+}
+body.ws-tab-dragging .ws-tab {
+  cursor: grabbing;
+}
 .ws-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -599,6 +598,11 @@ body.platform-darwin .titlebar {
   .ws-tab { background: transparent; color: #3f3f46; }
   .ws-tab:hover { background: #f4f4f5; }
   .ws-tab.active { background: #ffffff; color: #18181b; }
+  .ws-tab.dragging {
+    background: #ffffff;
+    color: #18181b;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  }
   .ws-tab-close:hover { background: rgba(0, 0, 0, 0.06); }
 
   /* 未选中标签之间 / 末尾标签与加号之间的竖线：比标题栏底色深一档以上，分界要看得清 */
