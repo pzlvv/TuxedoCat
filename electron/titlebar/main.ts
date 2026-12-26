@@ -242,8 +242,6 @@ function renderMenubar(sections: TitlebarSection[]): void {
   }
 }
 
-/** 当前渲染的打开集合（拖拽排序时据此计算新顺序） */
-let renderedWorkspaces: TitlebarWorkspace[] = [];
 /** 拖拽刚结束的一小段时间内抑制 click，避免「拖完误触发切换标签页」 */
 let suppressTabClickUntil = 0;
 /** 当前标签页流水灯状态（工作目录路径 -> waiting / running） */
@@ -366,17 +364,20 @@ function applyTabDragTransforms(session: TabDragSession, k: number): void {
   const shift = session.draggedWidth;
   session.others.forEach((other, j) => {
     const offset = (j >= k ? shift : 0) - (j >= session.fromIndex ? shift : 0);
-    other.el.style.transform = offset === 0 ? '' : `translate3d(${offset}px, 0, 0)`;
+    other.el.style.transform = offset === 0 ? '' : `translateX(${offset}px)`;
   });
 }
 
 /** 更新被拖标签跟手位置与目标插入位：视觉中心越过相邻槽位分界（两者宽度各半）即让位 */
 function updateTabDragPosition(session: TabDragSession): void {
   if (!session.active) return;
-  const left = session.pointerX - session.grabOffsetX;
-  session.tab.style.transform = `translate3d(${left - session.startLeft}px, 0, 0)`;
-
+  // 只沿水平方向位移：垂直位置固定，水平夹在标签条可视范围内
   const containerRect = tabsEl.getBoundingClientRect();
+  const maxLeft = Math.max(containerRect.left, containerRect.right - session.draggedWidth);
+  const desiredLeft = session.pointerX - session.grabOffsetX;
+  const left = Math.min(Math.max(desiredLeft, containerRect.left), maxLeft);
+  session.tab.style.transform = `translateX(${left - session.startLeft}px)`;
+
   const centerX = left + session.draggedWidth / 2 - containerRect.left - tabsEl.clientLeft + tabsEl.scrollLeft;
   let k = 0;
   let prefix = 0;
@@ -487,7 +488,7 @@ function finishTabDrag(session: TabDragSession, commit: boolean, animate: boolea
     const dy = beforeRect.top - afterRect.top;
     if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
       tab.animate(
-        [{ transform: `translate3d(${dx}px, ${dy}px, 0)` }, { transform: 'translate3d(0, 0, 0)' }],
+        [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }],
         { duration: TAB_DRAG_ANIMATION_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
       );
     }
@@ -633,7 +634,6 @@ function renderWorkspaces(
 ): void {
   // 重建整排标签：进行中的拖拽先收尾，避免监听 / 抬起样式挂到被移除的节点上
   cancelTabDrag();
-  renderedWorkspaces = workspaces;
   if (activity !== undefined) workspaceActivity = normalizeWorkspaceActivity(activity);
   tabsEl.textContent = '';
   // 打开集合为空时不渲染标签页区域（规格 §5）：添加目录入口在侧栏空态与菜单里

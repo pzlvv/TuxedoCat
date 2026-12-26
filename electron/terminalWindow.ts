@@ -21,6 +21,7 @@ import type { ClientChannel } from 'ssh2';
 import { recordKnownHostFingerprint, SshHostKeyError } from '../src/host/standalone/sshClient.js';
 import { workspaceRefKey, type WorkspaceEndpoint, type WorkspaceRef } from '../src/host/workspaceRef.js';
 import { guardViewNavigation } from './viewNavigation.js';
+import { useMenuLessWindow } from './windowMenu.js';
 import { acceleratorFromKeyboardEvent } from './shortcut.js';
 import type { TabSwitchDirection } from './tabSwitching.js';
 import {
@@ -104,7 +105,8 @@ export function openTerminalWindow(options: TerminalWindowOptions): void {
     show: false,
     title: `${target}${ref.path}`,
     icon: path.join(options.appRoot, 'assets', 'logo.png'),
-    // 终端窗口的键盘中心是 xterm：不建菜单栏（Windows / Linux），Alt 不呼出菜单
+    // 终端窗口的键盘中心是 xterm：不建菜单栏（Windows / Linux），Alt 不呼出菜单。
+    // 应用菜单重建（setupMenu）会把菜单挂回所有窗口，故经 windowMenu 登记、重建后再抹
     autoHideMenuBar: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#16161b' : '#fafafa',
     webPreferences: {
@@ -114,7 +116,7 @@ export function openTerminalWindow(options: TerminalWindowOptions): void {
       preload: path.join(__dirname, 'terminalPreload.cjs'),
     },
   });
-  if (process.platform !== 'darwin') win.setMenu(null);
+  useMenuLessWindow(win);
   // 终端页面不开放导航（对齐其它应用自有页面的守卫口径；外部链接交系统浏览器）
   guardViewNavigation(win.webContents, 'terminal');
   win.once('ready-to-show', () => win.show());

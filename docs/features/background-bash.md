@@ -229,7 +229,8 @@ LLM 面失败文案（逐字锁定，不插值）：
 
 放行范围：`restricted: false` 的任意命令、总时长不超过 8 秒预算的 `sleep`、引号内 /
 注释里的 `sleep` 字样、heredoc 正文、首词不是 `sleep` 的写法（绝对路径、`timeout` 包裹、
-`nosleep`）。
+`nosleep`）。被拦下的调用在消息区只留时间线的失败状态点，命令与输出面板不渲染
+（[webview-ui.md 第 11 节](../hosts/webview-ui.md#11-消息区视图行为)）。
 说明面的最小披露口径（schema 与系统提示词各一句、不展开用法与案例）见
 [FR-006](#fr-006restricted-的说明面)。
 

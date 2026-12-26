@@ -20,15 +20,17 @@ interface TitlebarTestWindow {
   __getStateResolve: ((state: unknown) => void) | null;
   __workspacesListeners: Array<(state: unknown) => void>;
   __reorderCalls: string[][];
+  __activateCalls: string[];
 }
 
-/** 假 titlebarAPI：getState 挂起等测试 resolve；推送回调收集起来供测试驱动 */
+/** 假 titlebarAPI：getState 挂起等测试 resolve；推送回调与拖拽 / 切换调用收集起来供测试驱动 */
 const FAKE_TITLEBAR_API = `
   (() => {
     const w = window;
     w.__getStateResolve = null;
     w.__workspacesListeners = [];
     w.__reorderCalls = [];
+    w.__activateCalls = [];
     const noop = () => undefined;
     w.titlebarAPI = {
       getState: () => new Promise((resolve) => { w.__getStateResolve = resolve; }),
@@ -39,7 +41,8 @@ const FAKE_TITLEBAR_API = `
       // TypeError，钩子永远不置位（用例表现为 120s 超时）
       onWorkspaceCompletion: noop,
       minimize: noop, toggleMaximize: noop, close: noop, toggleMode: noop,
-      togglePin: noop, openMenu: noop, closeMenu: noop, activateWorkspace: noop,
+      togglePin: noop, openMenu: noop, closeMenu: noop,
+      activateWorkspace: (id) => w.__activateCalls.push(id),
       closeWorkspace: noop, showWorkspaceMenu: noop,
       reorderWorkspaces: (ids) => w.__reorderCalls.push(ids),
     };
@@ -148,15 +151,15 @@ test.describe('标题栏标签页快照时序（陈旧 get-state 回包不覆盖
   });
 });
 
-/** 三张本地标签的快照（宽度足够并排，让位边界按实际渲染宽度计算） */
-function threeTabSnapshot() {
+/** 三张可用标签页的快照（拖拽排序用例） */
+function dragSnapshot() {
   return {
     workspaces: [
-      { id: 'ws-a', path: 'C:\\work\\alpha', name: 'alpha', remote: false, availability: 'available' },
-      { id: 'ws-b', path: 'C:\\work\\beta', name: 'beta', remote: false, availability: 'available' },
-      { id: 'ws-c', path: 'C:\\work\\gamma', name: 'gamma', remote: false, availability: 'available' },
+      { id: 'ws-1', path: 'C:\\work\\one', name: 'one', remote: false, availability: 'available' },
+      { id: 'ws-2', path: 'C:\\work\\two', name: 'two', remote: false, availability: 'available' },
+      { id: 'ws-3', path: 'C:\\work\\three', name: 'three', remote: false, availability: 'available' },
     ],
-    activeWorkspace: 'ws-a',
+    activeWorkspace: 'ws-1',
     activity: {},
     platform: 'win32',
     productName: PRODUCT_NAME,
@@ -167,154 +170,225 @@ function threeTabSnapshot() {
     pinned: false,
     canToggleMode: true,
     workspaceName: null,
-    version: 1,
   };
 }
 
-async function openTitlebarWithTabs(browser: Browser) {
+async function openTitlebarWithDragTabs(browser: Browser) {
   const repoRoot = process.cwd().replace(/[\\/]e2e$/, '');
   const opened = await openStaticPage(browser, `${repoRoot}/dist/titlebar`, FAKE_TITLEBAR_API);
   const { page } = opened;
   await page.waitForFunction(() => (window as unknown as TitlebarTestWindow).__getStateResolve !== null);
   await page.evaluate((state) => {
     (window as unknown as TitlebarTestWindow).__getStateResolve?.(state);
-  }, threeTabSnapshot());
+  }, dragSnapshot());
   await expect(page.locator('#workspaceTabs [role="tab"]')).toHaveCount(3);
   return opened;
 }
 
-test.describe('标题栏标签页拖拽排序（类 Chrome 实时让位 + 过渡动画）', () => {
-  test('拖过半格实时挤开目标（带过渡动画），松手提交新顺序', async ({ browser }) => {
-    const opened = await openTitlebarWithTabs(browser);
-    try {
-      const { page } = opened;
-      const mid = await page.evaluate(() => {
-        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
-        const [first, second] = tabs;
-        const rect = first.getBoundingClientRect();
-        const startX = rect.left + rect.width / 2;
-        // 中心右移 0.75 个标签宽：越过相邻槽位分界（0.5 个标签宽）
-        const moveX = startX + rect.width * 0.75;
-        const fire = (target: EventTarget, type: string, x: number): void => {
-          target.dispatchEvent(new PointerEvent(type, {
-            bubbles: true, cancelable: true, clientX: x, pointerId: 7, button: 0, buttons: 1,
-          }));
-        };
-        fire(first, 'pointerdown', startX);
-        fire(window, 'pointermove', moveX);
-        const secondStyle = getComputedStyle(second);
-        return {
-          moveX,
-          width: rect.width,
-          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
-          dragging: first.classList.contains('dragging'),
-          secondTransform: second.style.transform,
-          transitionProperty: secondStyle.transitionProperty,
-          transitionDuration: secondStyle.transitionDuration,
-          // 松手前 DOM 顺序不变：让位只靠 transform，松手才重排
-          domIds: tabs.map((el) => el.dataset.id),
-        };
-      });
+test.describe('标签页拖拽排序：只允许左右拖动（类 Chrome 实时让位 + 过渡动画）', () => {
+  let close: (() => void) | null = null;
 
-      expect(mid.placeholderCount).toBe(1);
-      expect(mid.dragging).toBe(true);
-      expect(mid.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
-      const translateX = /translate3d\((-?[\d.]+)px/.exec(mid.secondTransform);
-      expect(translateX).not.toBeNull();
-      expect(Number(translateX?.[1])).toBeCloseTo(-mid.width, 1);
-      expect(mid.transitionProperty).toContain('transform');
-      expect(mid.transitionDuration).not.toBe('0s');
-
-      const after = await page.evaluate((x) => {
-        window.dispatchEvent(new PointerEvent('pointerup', {
-          bubbles: true, cancelable: true, clientX: x, pointerId: 7, button: 0,
-        }));
-        return {
-          domIds: Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab')).map((el) => el.dataset.id),
-          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
-          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
-          draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
-          dragActive: document.getElementById('workspaceTabs')?.classList.contains('tab-drag-active') ?? false,
-          bodyDragging: document.body.classList.contains('tab-dragging'),
-        };
-      }, mid.moveX);
-
-      expect(after.reorderCalls).toEqual([['ws-b', 'ws-a', 'ws-c']]);
-      expect(after.domIds).toEqual(['ws-b', 'ws-a', 'ws-c']);
-      expect(after.placeholderCount).toBe(0);
-      expect(after.draggingCount).toBe(0);
-      expect(after.dragActive).toBe(false);
-      expect(after.bodyDragging).toBe(false);
-    } finally {
-      await opened.close();
+  test.afterEach(async () => {
+    if (close) {
+      await close();
+      close = null;
     }
   });
 
-  test('未过半不换位；中途 Esc 取消回位且不提交', async ({ browser }) => {
-    const opened = await openTitlebarWithTabs(browser);
-    try {
-      const { page } = opened;
-      const small = await page.evaluate(() => {
-        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
-        const [first, second] = tabs;
-        const rect = first.getBoundingClientRect();
-        const startX = rect.left + rect.width / 2;
-        const moveX = startX + rect.width * 0.25;
-        const fire = (target: EventTarget, type: string, x: number): void => {
-          target.dispatchEvent(new PointerEvent(type, {
-            bubbles: true, cancelable: true, clientX: x, pointerId: 8, button: 0, buttons: 1,
-          }));
-        };
-        fire(first, 'pointerdown', startX);
-        fire(window, 'pointermove', moveX);
-        const secondTransform = second.style.transform;
-        fire(window, 'pointerup', moveX);
-        return {
-          secondTransform,
-          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
-          domIds: tabs.map((el) => el.dataset.id),
-        };
-      });
-      expect(small.secondTransform).toBe('');
-      expect(small.reorderCalls).toEqual([]);
-      expect(small.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
+  test('拖过半格实时挤开目标（带过渡动画）并提交；垂直位移不触发、拖出边界夹在标签条内', async ({ browser }) => {
+    const opened = await openTitlebarWithDragTabs(browser);
+    close = opened.close;
+    const { page } = opened;
 
-      const cancelled = await page.evaluate(() => {
-        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
-        const [first, second] = tabs;
-        const rect = first.getBoundingClientRect();
-        const startX = rect.left + rect.width / 2;
-        const moveX = startX + rect.width * 0.75;
-        const fire = (target: EventTarget, type: string, x: number): void => {
-          target.dispatchEvent(new PointerEvent(type, {
-            bubbles: true, cancelable: true, clientX: x, pointerId: 9, button: 0, buttons: 1,
-          }));
-        };
-        fire(first, 'pointerdown', startX);
-        fire(window, 'pointermove', moveX);
-        const displaced = second.style.transform !== '';
-        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-        // 取消后的 pointerup 不应再提交或抛错
-        fire(window, 'pointerup', moveX);
-        return {
-          displaced,
-          secondTransform: second.style.transform,
-          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
-          domIds: tabs.map((el) => el.dataset.id),
-          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
-          draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
-          bodyDragging: document.body.classList.contains('tab-dragging'),
-        };
-      });
-      expect(cancelled.displaced).toBe(true);
-      expect(cancelled.secondTransform).toBe('');
-      expect(cancelled.reorderCalls).toEqual([]);
-      expect(cancelled.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
-      expect(cancelled.placeholderCount).toBe(0);
-      expect(cancelled.draggingCount).toBe(0);
-      expect(cancelled.bodyDragging).toBe(false);
-    } finally {
-      await opened.close();
+    const result = await page.evaluate(() => {
+      const w = window as unknown as TitlebarTestWindow;
+      const tabs = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+      const stripRect = document.getElementById('workspaceTabs')!.getBoundingClientRect();
+      const first = tabs()[0];
+      const firstRect = first.getBoundingClientRect();
+      const startX = firstRect.left + 24;
+      const startY = firstRect.top + firstRect.height / 2;
+      const fire = (type: string, x: number, y: number, target: EventTarget = window): void => {
+        target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, clientX: x, clientY: y,
+          pointerId: 21, button: 0, buttons: 1, pointerType: 'mouse',
+        }));
+      };
+
+      fire('pointerdown', startX, startY, first);
+      // 垂直方向大幅移动（X 不变）：不算拖动，不进入拖拽态、不留占位块
+      fire('pointermove', startX, startY + 300);
+      const startedOnVerticalOnly = first.classList.contains('dragging');
+      const placeholderOnVerticalOnly = document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length;
+
+      // 水平拖过第三张标签页，并继续拖出标签条右缘：实时让位、被拖标签夹在条内
+      const thirdRect = tabs()[2].getBoundingClientRect();
+      const farRight = thirdRect.right + 400;
+      fire('pointermove', farRight, startY + 300);
+      const draggingRect = first.getBoundingClientRect();
+      const second = tabs()[1];
+      const secondStyle = getComputedStyle(second);
+      const stateDuringDrag = {
+        started: first.classList.contains('dragging'),
+        transform: first.style.transform,
+        verticalOffset: draggingRect.top - firstRect.top,
+        overflowRight: draggingRect.right - stripRect.right,
+        placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+        shifted: tabs().slice(1).map((el) => el.style.transform),
+        transitionProperty: secondStyle.transitionProperty,
+        transitionDuration: secondStyle.transitionDuration,
+        // 松手前 DOM 顺序不变：让位只靠 transform，松手才重排
+        order: tabs().map((el) => el.dataset.id),
+      };
+
+      fire('pointerup', farRight, startY + 300);
+      return {
+        startedOnVerticalOnly,
+        placeholderOnVerticalOnly,
+        stateDuringDrag,
+        finalOrder: tabs().map((el) => el.dataset.id),
+        draggingAfterUp: first.classList.contains('dragging'),
+        transformAfterUp: first.style.transform,
+        placeholderAfterUp: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+        bodyDraggingAfterUp: document.body.classList.contains('tab-dragging'),
+        reorderCalls: w.__reorderCalls,
+      };
+    });
+
+    // 垂直拖动不进入拖拽态
+    expect(result.startedOnVerticalOnly).toBe(false);
+    expect(result.placeholderOnVerticalOnly).toBe(0);
+    expect(result.stateDuringDrag.started).toBe(true);
+    // 拖拽只写水平位移（transform 只有 translateX），垂直位置保持不变
+    expect(result.stateDuringDrag.transform).toMatch(/^translateX\(/);
+    expect(result.stateDuringDrag.transform).not.toContain('translateY');
+    expect(result.stateDuringDrag.verticalOffset).toBe(0);
+    // 拖出右缘被夹在标签条右边界内
+    expect(result.stateDuringDrag.overflowRight).toBeLessThanOrEqual(0.5);
+    // 过半让位：其余两张标签被挤到左侧（各让出一个被拖标签宽度），并有 transform 过渡动画
+    expect(result.stateDuringDrag.placeholderCount).toBe(1);
+    expect(result.stateDuringDrag.order).toEqual(['ws-1', 'ws-2', 'ws-3']);
+    for (const transform of result.stateDuringDrag.shifted) {
+      expect(transform).toMatch(/^translateX\(-[\d.]+px\)$/);
     }
+    expect(result.stateDuringDrag.transitionProperty).toContain('transform');
+    expect(result.stateDuringDrag.transitionDuration).not.toBe('0s');
+
+    // 松手按目标插入位重排并提交，拖拽态清干净
+    expect(result.finalOrder).toEqual(['ws-2', 'ws-3', 'ws-1']);
+    expect(result.reorderCalls).toEqual([['ws-2', 'ws-3', 'ws-1']]);
+    expect(result.draggingAfterUp).toBe(false);
+    expect(result.transformAfterUp).toBe('');
+    expect(result.placeholderAfterUp).toBe(0);
+    expect(result.bodyDraggingAfterUp).toBe(false);
+  });
+
+  test('小于阈值只算点击：不进入拖拽态、不提交排列，click 正常切换标签页', async ({ browser }) => {
+    const opened = await openTitlebarWithDragTabs(browser);
+    close = opened.close;
+    const { page } = opened;
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as TitlebarTestWindow;
+      const tabs = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+      const second = tabs()[1];
+      const rect = second.getBoundingClientRect();
+      const x = rect.left + 24;
+      const y = rect.top + rect.height / 2;
+      const fire = (target: EventTarget, type: string, cx: number): void => {
+        target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, clientX: cx, clientY: y,
+          pointerId: 22, button: 0, buttons: 1, pointerType: 'mouse',
+        }));
+      };
+      fire(second, 'pointerdown', x);
+      fire(window, 'pointermove', x + 2); // 小于 4px 阈值
+      const draggingDuringSmallMove = second.classList.contains('dragging');
+      const placeholderDuringSmallMove = document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length;
+      fire(window, 'pointerup', x + 2);
+      // 松手后的 click 正常切换标签页（拖拽未发生，不抑制 click）
+      second.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      return {
+        draggingDuringSmallMove,
+        placeholderDuringSmallMove,
+        order: tabs().map((t) => t.dataset.id),
+        reorderCalls: w.__reorderCalls,
+        activateCalls: w.__activateCalls,
+        transform: second.style.transform,
+        dragging: second.classList.contains('dragging'),
+        bodyDragging: document.body.classList.contains('tab-dragging'),
+      };
+    });
+
+    expect(result.draggingDuringSmallMove).toBe(false);
+    expect(result.placeholderDuringSmallMove).toBe(0);
+    expect(result.order).toEqual(['ws-1', 'ws-2', 'ws-3']);
+    expect(result.reorderCalls).toEqual([]);
+    expect(result.activateCalls).toEqual(['ws-2']);
+    expect(result.dragging).toBe(false);
+    expect(result.transform).toBe('');
+    expect(result.bodyDragging).toBe(false);
+  });
+
+  test('越过阈值但未过半不换位；中途 Esc 取消回位且不提交', async ({ browser }) => {
+    const opened = await openTitlebarWithDragTabs(browser);
+    close = opened.close;
+    const { page } = opened;
+
+    const result = await page.evaluate(() => {
+      const w = window as unknown as TitlebarTestWindow;
+      const tabs = (): HTMLElement[] => Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+      const first = tabs()[0];
+      const second = tabs()[1];
+      const rect = first.getBoundingClientRect();
+      const startX = rect.left + rect.width / 2;
+      const startY = rect.top + rect.height / 2;
+      const fire = (type: string, x: number, pointerId: number, target: EventTarget = window): void => {
+        target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, clientX: x, clientY: startY,
+          pointerId, button: 0, buttons: 1, pointerType: 'mouse',
+        }));
+      };
+
+      // 越过 4px 阈值但只移动 1/4 个标签宽：进入拖拽态，但不产生让位、松手不提交
+      const belowHalfX = startX + rect.width * 0.25;
+      fire('pointerdown', startX, 31, first);
+      fire('pointermove', belowHalfX, 31);
+      const startedBelowHalf = first.classList.contains('dragging');
+      const secondTransformBelowHalf = second.style.transform;
+      fire('pointerup', belowHalfX, 31);
+
+      // 过半后按 Esc：回位、清干净拖拽态、不提交
+      const moveX = startX + rect.width * 0.75;
+      fire('pointerdown', startX, 32, first);
+      fire('pointermove', moveX, 32);
+      const displaced = second.style.transform !== '';
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      // 取消后的 pointerup 不应再提交或抛错
+      fire('pointerup', moveX, 32);
+      return {
+        startedBelowHalf,
+        secondTransformBelowHalf,
+        displaced,
+        secondTransformAfterCancel: second.style.transform,
+        reorderCalls: w.__reorderCalls,
+        order: tabs().map((el) => el.dataset.id),
+        placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+        draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
+        bodyDragging: document.body.classList.contains('tab-dragging'),
+        tabsDragActive: document.getElementById('workspaceTabs')?.classList.contains('tab-drag-active') ?? false,
+      };
+    });
+
+    expect(result.startedBelowHalf).toBe(true);
+    expect(result.secondTransformBelowHalf).toBe('');
+    expect(result.displaced).toBe(true);
+    expect(result.secondTransformAfterCancel).toBe('');
+    expect(result.reorderCalls).toEqual([]);
+    expect(result.order).toEqual(['ws-1', 'ws-2', 'ws-3']);
+    expect(result.placeholderCount).toBe(0);
+    expect(result.draggingCount).toBe(0);
+    expect(result.bodyDragging).toBe(false);
+    expect(result.tabsDragActive).toBe(false);
   });
 });

@@ -228,8 +228,8 @@ body {
    两种主题下未选中标签都与标题栏同色（深色 = 透明露底 / 浅色 = 透明露底），
    不画一根竖线就分不清标签边界。只在相邻两张都未选中时出现：
    紧邻活动标签、右侧标签亮着灯条、或任一侧 hover（此时有 hover 底色）时都隐藏。
-   选择器用 :where() 把权重压到与下方隐藏规则（`.ws-tab:hover::before`）相同，
-   靠源顺序生效。 */
+   选择器用 :where() 把权重压到与下面的灯条 / hover 隐藏规则相同，
+   那些规则（位置更靠后）才能覆盖掉这条竖线。 */
 .ws-tab:where(:not(.active)) + .ws-tab:where(:not(.active))::before,
 /* 末尾标签与「加号」之间同一条竖线：加号不是 .ws-tab，单独补一条选择器；
    规则与标签之间一致——只在末尾标签未选中时出现，紧邻活动标签则隐藏。 */
@@ -385,9 +385,9 @@ body {
 }
 
 /* ── 拖拽排序（指针驱动，类 Chrome 标签条） ──
-   被拖标签 fixed 跟随指针（抬升阴影、transform 直接跟手不过渡）；
+   被拖标签 fixed 跟随指针（垂直位置不变、水平夹在标签条可视范围内；抬升阴影、无过渡）；
    其余标签在容器带 .tab-drag-active 期间对 transform 启用过渡，目标插入位变化时
-   由 JS 写 translate3d 让位，形成被挤到对侧的滑动动画。 */
+   由 JS 写 translateX 让位，形成被挤到对侧的滑动动画。 */
 .ws-tab.dragging {
   position: fixed;
   z-index: 100;
@@ -414,13 +414,17 @@ body {
   transition: transform 160ms cubic-bezier(0.2, 0, 0, 1);
   will-change: transform;
 }
-/* 拖拽中：标签条退出窗口拖动区（指针可能滑到标签外），并压掉 hover 底色 / 关闭按钮 /
-   未选中分隔线，让让位动画不被瞬时高亮打断 */
+/* 拖拽中：整条标题栏退出窗口拖动区（指针可能滑到标签外），并压掉 hover 底色 /
+   关闭按钮 / 未选中分隔线，让让位动画不被瞬时高亮打断 */
 body.tab-dragging {
   cursor: grabbing;
 }
+body.tab-dragging .titlebar,
 body.tab-dragging .workspace-tabs {
   -webkit-app-region: no-drag;
+}
+body.tab-dragging .ws-tab {
+  cursor: grabbing;
 }
 body.tab-dragging .ws-tab:not(.dragging):hover:not(.active) {
   background: transparent;
