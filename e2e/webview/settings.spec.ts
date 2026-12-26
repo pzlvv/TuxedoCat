@@ -109,6 +109,86 @@ test('US-23 旧配置键不带端口：面板可正常保存，键按当前规�
   await expect(page.getByText('请至少使用一个服务商')).toHaveCount(0);
 });
 
+/**
+ * 两个服务商、`llm.activeProvider` 为空的历史配置（默认服务商未设置）。
+ *
+ * 面板载荷字段全部必选（同上一个用例的口径），这里按真实宿主 `readLlmConfigPanelPayload`
+ * 的形态给齐，只把默认服务商留成空串。
+ */
+const twoProvidersWithoutDefault = {
+  type: 'showLLMConfig' as const,
+  providers: [
+    {
+      key: 'a.local:1',
+      baseURL: 'http://a.local:1/v1',
+      apiKey: 'sk-a',
+      models: ['model-a'],
+      defaultModel: 'model-a',
+      modelConfigs: { 'model-a': { apiType: 'OpenAI', context: 200000, output: 8000 } },
+    },
+    {
+      key: 'b.local:2',
+      baseURL: 'http://b.local:2/v1',
+      apiKey: 'sk-b',
+      models: ['model-b'],
+      defaultModel: 'model-b',
+      modelConfigs: { 'model-b': { apiType: 'OpenAI', context: 200000, output: 8000 } },
+    },
+  ],
+  activeProvider: '',
+  thinkingEffort: 'high',
+  defaultAgentMode: 'risk',
+  webSearch: false,
+  language: 'zh',
+  fontSize: 'medium',
+  thinkingAnimation: 'frames',
+  compactLevel: 'medium',
+  mcpServers: [],
+};
+
+test('US-23 没有默认服务商时保存把当前激活的服务商设为默认，不再要求点「使用此 Provider」', async () => {
+  const { page, host } = handle;
+  await host.send(twoProvidersWithoutDefault);
+  await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
+
+  // 不改任何配置、也不双击标签页选服务商，直接保存
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+
+  const saved = await host.waitForSent('saveLLMConfig', 15_000);
+  // 默认服务商 = 面板当前激活标签页的服务商（打开时落在首个服务商）
+  expect(saved.activeProvider).toBe('a.local:1');
+  // 默认服务商要落盘：`llm.activeProvider` 只在写 providers 那一段生效，故整表一并提交
+  expect(saved.saveProviders).toBe(true);
+  await expect(page.getByText('请至少使用一个服务商')).toHaveCount(0);
+});
+
+test('US-23 没有默认服务商时保存取当前标签页：切到第二个服务商后默认它', async () => {
+  const { page, host } = handle;
+  await host.send(twoProvidersWithoutDefault);
+  await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'b.local:2', exact: true }).click();
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+
+  const saved = await host.waitForSent('saveLLMConfig', 15_000);
+  expect(saved.activeProvider).toBe('b.local:2');
+});
+
+test('US-23 默认服务商本次不可用（API Key 被清空）：保存退到载荷里的首个服务商', async () => {
+  const { page, host } = handle;
+  await host.send({ ...twoProvidersWithoutDefault, activeProvider: 'a.local:1' });
+  await expect(page.locator('h1', { hasText: '设置' })).toBeVisible();
+
+  // 清空默认服务商（a.local:1）的 API Key：它不进保存载荷，默认服务商无处可落
+  await page.locator('input[placeholder="sk-"]').fill('');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+
+  const saved = await host.waitForSent('saveLLMConfig', 15_000);
+  expect(saved.providers.map((p: any) => p.key)).toEqual(['b.local:2']);
+  expect(saved.activeProvider).toBe('b.local:2');
+  await expect(page.getByText('请至少使用一个服务商')).toHaveCount(0);
+});
+
 test('US-23 新增模型行与新增服务商', async () => {
   const { page, host } = handle;
   await openSettings(page);

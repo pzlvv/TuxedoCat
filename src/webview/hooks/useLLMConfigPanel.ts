@@ -666,8 +666,6 @@ export function useLLMConfigPanel({
 
   const handleSave = () => {
     const providerPayload = buildProvidersPayload();
-    // 有 provider 变更，或用户显式选择了要使用的服务商时，都需要保存 provider 列表。
-    const saveProviders = providersChanged || pendingUseProviderKey !== null;
     // 保存前校验地址：不允许为空，也不允许与其它服务商重复
     const duplicateKey = (() => {
       const seen = new Set<string>();
@@ -692,17 +690,30 @@ export function useLLMConfigPanel({
       return;
     }
     setBaseURLError(null);
-    // 保存前必须至少有一个可用的服务商，并且必须明确选择了要使用的服务商
-    const activeKey = pendingUseProviderKey || activeProviderKey || null;
-    if (providerPayload.length === 0 || !activeKey || !providerPayload.some((p) => p.key === activeKey)) {
+    // 保存前必须至少有一个可用的服务商
+    if (providerPayload.length === 0) {
       setApiKeyError(t('llmConfig.noProviderUsed'));
       setModelError(null);
       return;
     }
-    if (saveProviders && pendingUseProviderKey && !providerPayload.some((p) => p.key === pendingUseProviderKey)) {
+    // 显式选择（双击标签页）的服务商没进载荷 = 它的地址或 API Key 被清空了，仍要拦下，
+    // 不能悄悄退到别的服务商
+    if (pendingUseProviderKey && !providerPayload.some((p) => p.key === pendingUseProviderKey)) {
       setApiKeyError(t('llmConfig.enterApiKey'));
       return;
     }
+    // 默认服务商（`llm.activeProvider`）按「显式选择 → 已保存的默认 → 当前激活标签页 →
+    // 载荷首个可用」取第一个真正落在本次提交表里的 key。
+    // 没有默认服务商时不再要求用户额外点击「使用此 Provider」：直接把当前激活的服务商
+    // 设为默认。已保存的默认键可能指向本次不存在的 provider（旧口径键、地址被改），同样
+    // 退到当前激活标签页；标签页服务商缺 API Key / 缺地址时不在载荷里，退到首个可用项。
+    const inPayload = (key: string | null): key is string =>
+      !!key && providerPayload.some((p) => p.key === key);
+    const activeKey = [pendingUseProviderKey, activeProviderKey, providerKeyOf(activeProvider?.baseURL ?? '')]
+      .find(inPayload) ?? providerPayload[0].key;
+    // 有 provider 变更、显式选择了服务商，或本次要把默认服务商改写（原先为空 / 指向不存在的
+    // provider）时，都要保存 provider 列表——`llm.activeProvider` 只在 providers 那一段写盘。
+    const saveProviders = providersChanged || pendingUseProviderKey !== null || activeKey !== initialActiveKey;
     // 保存前必须为「每个」服务商至少添加 1 个模型，否则无法发起请求
     const providerWithoutModel = providerPayload.find((p) => p.models.length === 0);
     if (providerWithoutModel) {
@@ -723,7 +734,9 @@ export function useLLMConfigPanel({
       setApiKeyError(null);
       return;
     }
-    if (saveProviders && activeKey) {
+    // 面板内的「当前使用」标记跟随本次落盘的默认服务商（删除默认服务商的那一家后重开
+    // 面板时，标记也落到保存后的服务商上）
+    if (saveProviders) {
       setActiveProviderKey(activeKey);
     }
     setSaving(true);
