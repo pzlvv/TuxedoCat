@@ -228,6 +228,10 @@ test.describe('标签页拖拽排序：只允许左右拖动（类 Chrome 实时
       const draggingRect = first.getBoundingClientRect();
       const second = tabs()[1];
       const secondStyle = getComputedStyle(second);
+      const dividerStyle = (el: Element) => {
+        const style = getComputedStyle(el, '::before');
+        return { content: style.content, opacity: style.opacity };
+      };
       const stateDuringDrag = {
         started: first.classList.contains('dragging'),
         transform: first.style.transform,
@@ -237,6 +241,9 @@ test.describe('标签页拖拽排序：只允许左右拖动（类 Chrome 实时
         shifted: tabs().slice(1).map((el) => el.style.transform),
         transitionProperty: secondStyle.transitionProperty,
         transitionDuration: secondStyle.transitionDuration,
+        // 拖拽期间未选中标签之间 / 末尾标签与加号之间的竖线不消失
+        thirdDivider: dividerStyle(tabs()[2]),
+        addDivider: dividerStyle(document.querySelector('#workspaceTabs .ws-add')!),
         // 松手前 DOM 顺序不变：让位只靠 transform，松手才重排
         order: tabs().map((el) => el.dataset.id),
       };
@@ -273,6 +280,11 @@ test.describe('标签页拖拽排序：只允许左右拖动（类 Chrome 实时
     }
     expect(result.stateDuringDrag.transitionProperty).toContain('transform');
     expect(result.stateDuringDrag.transitionDuration).not.toBe('0s');
+    // 拖拽期间分隔线保持可见（只压 hover 底色 / 关闭按钮，不压标签边界）
+    expect(result.stateDuringDrag.thirdDivider.content).not.toBe('none');
+    expect(result.stateDuringDrag.thirdDivider.opacity).toBe('1');
+    expect(result.stateDuringDrag.addDivider.content).not.toBe('none');
+    expect(result.stateDuringDrag.addDivider.opacity).toBe('1');
 
     // 松手按目标插入位重排并提交，拖拽态清干净
     expect(result.finalOrder).toEqual(['ws-2', 'ws-3', 'ws-1']);
@@ -281,6 +293,64 @@ test.describe('标签页拖拽排序：只允许左右拖动（类 Chrome 实时
     expect(result.transformAfterUp).toBe('');
     expect(result.placeholderAfterUp).toBe(0);
     expect(result.bodyDraggingAfterUp).toBe(false);
+  });
+
+  test('真实指针：拖拽非活动标签后移开鼠标关闭按钮隐藏；悬停不隐藏分隔线', async ({ browser }) => {
+    const opened = await openTitlebarWithDragTabs(browser);
+    close = opened.close;
+    const { page } = opened;
+
+    // 末尾的非活动标签与加号前的竖线：真实悬停在标签上时也要保持可见
+    const third = page.locator('#workspaceTabs .ws-tab').nth(2);
+    const thirdBox = await third.boundingBox();
+    const addBox = await page.locator('#workspaceTabs .ws-add').boundingBox();
+    const spacerBox = await page.locator('#titlebar .titlebar-spacer').boundingBox();
+    expect(thirdBox).not.toBeNull();
+    expect(addBox).not.toBeNull();
+    expect(spacerBox).not.toBeNull();
+    const startX = thirdBox!.x + thirdBox!.width / 2;
+    const y = thirdBox!.y + thirdBox!.height / 2;
+
+    await page.mouse.move(startX, y);
+    await page.mouse.down();
+    // 越过起手阈值但不到半格：进入拖拽态且不换位（DOM 顺序不变，焦点不会因重排被动丢失）
+    await page.mouse.move(startX + 20, y, { steps: 4 });
+    const duringDrag = await page.evaluate(() => {
+      const addStyle = getComputedStyle(document.querySelector('#workspaceTabs .ws-add')!, '::before');
+      return {
+        bodyDragging: document.body.classList.contains('tab-dragging'),
+        draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
+        addDividerContent: addStyle.content,
+        addDividerOpacity: addStyle.opacity,
+      };
+    });
+    expect(duringDrag.bodyDragging).toBe(true);
+    expect(duringDrag.draggingCount).toBe(1);
+    // 指针悬停在被拖标签上（其 DOM 后继正是加号）：拖拽期间不因此隐藏加号前的竖线
+    expect(duringDrag.addDividerContent).not.toBe('none');
+    expect(duringDrag.addDividerOpacity).toBe('1');
+
+    await page.mouse.up();
+    // 鼠标移到标签条之外的标题栏空白区
+    await page.mouse.move(spacerBox!.x + spacerBox!.width / 2, y);
+    await expect(third.locator('.ws-tab-close')).toBeHidden();
+    const after = await page.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+      const last = tabs[2];
+      return {
+        activeClass: document.activeElement?.className ?? '',
+        hover: last.matches(':hover'),
+        focusWithin: last.matches(':focus-within'),
+        closeVisibility: getComputedStyle(last.querySelector('.ws-tab-close')!).visibility,
+        order: tabs.map((el) => el.dataset.id),
+      };
+    });
+    expect(after.order).toEqual(['ws-1', 'ws-2', 'ws-3']);
+    expect(after.hover).toBe(false);
+    // 拖拽结束后焦点不留在标签上，:focus-within 不会让关闭按钮一直显形
+    expect(after.activeClass).not.toContain('ws-tab');
+    expect(after.focusWithin).toBe(false);
+    expect(after.closeVisibility).toBe('hidden');
   });
 
   test('小于阈值只算点击：不进入拖拽态、不提交排列，click 正常切换标签页', async ({ browser }) => {
