@@ -612,9 +612,10 @@ pub fn build_system_prompt(
 
 /// 环境段（对齐 `generateSystemDynamicPrompt` 的文本与字段）
 ///
-/// 段里的 `git` / `which` / `uname` 都用工具命令那份 PATH
+/// 段里的 `which` / `uname` 都用工具命令那份 PATH
 /// （`docs/core/standalone-core.md` 第 3.2 节）：提示词报的可执行文件清单必须与
 /// 工具真能跑起来的东西一致，所以 PATH 解析失败时这里一并报错，不降级。
+/// 不下发 git 信息（仓库 / 分支）：那是工作目录里的事实，不属于提示词环境段。
 fn environment_section(cwd: &str) -> Result<String, String> {
     let shell = shell_description();
     let mut lines = vec![
@@ -623,7 +624,6 @@ fn environment_section(cwd: &str) -> Result<String, String> {
         format!("- **Operating System**: {}", os_description()?),
         format!("- **Shell**: {shell}"),
         format!("- **Working Directory**: {cwd}"),
-        format!("- **Git Repository**: {}", git_description(cwd)?),
     ];
 
     if shell.to_lowercase().contains("git bash") {
@@ -804,41 +804,6 @@ fn shell_description() -> String {
     let shell = crate::shell::shell();
     format!("{} ({})", shell.kind, shell.name)
 }
-
-/// 工作目录 → git 分支描述；按目录缓存，避免每轮都 spawn 一次 git
-fn git_description(cwd: &str) -> Result<String, String> {
-    {
-        let cache = GIT_CACHE.lock().unwrap();
-        if let Some(cached) = cache.as_ref().and_then(|map| map.get(cwd)) {
-            return Ok(cached.clone());
-        }
-    }
-    let mut command = std::process::Command::new("git");
-    command
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd);
-    crate::util::hide_console(&mut command);
-    crate::shell_env::apply_native(&mut command)?;
-    let branch = command
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
-    let description = match branch {
-        Some(branch) if !branch.is_empty() => format!("Yes (branch: {branch})"),
-        _ => "No".to_string(),
-    };
-    GIT_CACHE
-        .lock()
-        .unwrap()
-        .get_or_insert_with(std::collections::HashMap::new)
-        .insert(cwd.to_string(), description.clone());
-    Ok(description)
-}
-
-/// 工作目录 → git 状态描述（进程重启后自然失效）
-static GIT_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> =
-    std::sync::Mutex::new(None);
 
 /// 读取工作目录下的 `AGENTS.md`（存在时并入系统提示）
 fn read_agents_md(cwd: &str) -> Option<String> {

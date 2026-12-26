@@ -6,7 +6,7 @@ last_reviewed: 2026-11-16
 # 规格：用户消息管线
 
 本规格描述用户消息从 webview 输入到进入 LLM 上下文的完整管线：入口唯一、命令在轮次边界
-解析、排队状态与消息归属一致、Skill 注入顺序唯一、系统环境信息按工作目录缓存、斜杠补全的
+解析、排队状态与消息归属一致、Skill 注入顺序唯一、系统环境信息组装、斜杠补全的
 替换边界由光标定义。
 
 交叉引用：UiEvent 词汇表见 [events.md 第 2.3 节](../architecture/events.md#23-uieventui--core单向)；
@@ -36,8 +36,8 @@ last_reviewed: 2026-11-16
   - **AC-11**（FR-003）：GIVEN 存在排队项 WHEN 渲染发送按钮 THEN 禁用；撤回（编辑 / 删除）后恢复可用
   - **AC-12**（FR-003）：GIVEN `requestSessionRuntimeStates` WHEN 回包 THEN 只投递给请求方视图
 - 场景 4：系统环境信息
-  - **AC-13**（FR-005）：GIVEN 切换工作目录后切回 WHEN 会话创建 / 恢复 THEN 该目录的 git 信息与技能清单重新计算
-  - **AC-14**（FR-005）：GIVEN 两个工作目录的会话 WHEN 各自取系统环境信息 THEN 各自命中自己目录的缓存条目
+  - **AC-13**（FR-005）：GIVEN 任一会话 WHEN 组装系统提示词的环境段 THEN 含操作系统、shell、工作目录与可用命令，且不含 git 信息（无仓库 / 分支行）
+  - **AC-14**（FR-005）：GIVEN 两个工作目录各自带有技能目录 WHEN 各自组装系统环境信息 THEN 各自的环境段列出自己目录的技能清单
 - 场景 5：斜杠补全
   - **AC-15**（FR-006）：GIVEN 已有正文 WHEN 补 `/` 后选补全 THEN 正文保留，结果为 `/${skillName} 正文`
   - **AC-16**（FR-006）：GIVEN 输入不以 `/` 开头 WHEN 输入 THEN 不展示补全菜单
@@ -199,20 +199,21 @@ Skill 命令的注入内容是一条 assistant `tool_use`（`name: 'Skill'`）�
 首条消息与后续消息共用同一段注入逻辑，顺序一致。用户消息在消费时追加到上下文末尾，
 Skill 的 `tool_use` / `tool_result` 紧跟在用户消息之后。
 
-### FR-005：系统环境信息按工作目录缓存
+### FR-005：系统环境信息组装
 
-系统环境信息（git 信息、技能清单、可用命令）是 system prompt 的输入，按工作目录区分
-（`core-rs/src/prompt.rs`）。
+系统环境信息是 system prompt 的输入，由 `core-rs/src/prompt.rs` 的 `build_system_prompt`
+组装进 `## Environment` 段；每轮 LLM 请求重新组装（子代理用 `static_system_prompt`
+整体替换组装结果）。
 
-| 操作 | 语义 |
-| --- | --- |
-| 取系统环境信息（`cwd`） | 命中 `cwd` 的缓存条目则返回；未命中则计算并写入（如 `GIT_CACHE` 按 `cwd` 分桶） |
-| 会话创建 / 恢复时的刷新 | 重新计算该目录的条目并覆盖（刷新语义） |
+| 成员 | 来源 | 取值时机 |
+| --- | --- | --- |
+| 操作系统 / shell / 工作目录 | `os_description()` / `shell_description()` / 会话工作目录 | 每轮组装；操作系统版本在 Core 进程内探测一次并缓存 |
+| 可用命令 | `available_commands()`（`which` / `where` 探测） | 进程内探测一次并缓存，不按轮次重复 spawn 子进程 |
+| 技能清单（模型可调用项） | `skills::get_all_skills(cwd)` → `available_skills_section` | 每次组装按该会话的工作目录现取，不缓存 |
 
-- 缓存键是工作目录；不同目录的条目互不命中。
-- 条目数量有上限；超出时淘汰最早写入的条目。
-- 预热是刷新：为某工作目录下的会话创建 / 恢复引擎时，该目录的 git 信息与技能清单重新计算。
-- git 信息依赖 `cwd`；命中缓存时不重复执行 git 命令。
+- 系统 prompt 不包含 git 信息：不探测也不下发仓库 / 分支。
+- 技能清单依赖会话的工作目录：不同目录的会话各自拿到自己目录的技能清单。
+- 环境段不含随用户操作变化的文件上下文（当前文件 / 选中行由用户消息投递），保持提示词缓存前缀稳定。
 
 ### FR-006：斜杠补全
 
@@ -329,7 +330,7 @@ Agent 驱动，用户输入按「运行中开放、收尾即关闭」界定：
 - 排队项在消息进入上下文、被就地执行、被用户撤回（编辑 / 删除）、或会话关闭时被清除。
 - 排队项以消息 `uuid` 关联，不以文本内容关联。
 - 未被消费的排队项在 `queryEnd` 时回投；非用户创建的会话（FR-008）例外——收尾即丢弃。
-- 系统环境信息缓存按工作目录分桶；预热刷新该目录条目。
+- 系统 prompt 的环境段不含 git 信息；技能清单按会话工作目录现取。
 - 补全只改写 `/` 到光标之间的文本。
 - 运行中与等待用户两种活动指示的动效语义不同。
 - 空闲挂起项是 webview 本地状态：不上送宿主，触发与回收都以 core 推送的快照为准。
@@ -374,7 +375,7 @@ US-39（Spin 设计器：spin 期间禁止用户输入与父对话不跑 LLM）�
 | FR-002 | `core-rs/src/engine/command.rs` 的 `classify_injection`（入队时算处置）/ `append_user_message`（两个出口共用的落盘与注入）/ `take_queued_batch`（唯一出队口，只有内置命令按位置推迟）；`core-rs/src/commands.rs` 的 `builtin_invocation` / `skill_invocation` / `execute_builtin` | `core-rs/src/commands_tests.rs`（`non_slash_text_passes_through` 等解析用例）；`core-rs/src/engine_tests.rs` 的 `slash_builtin_command_is_handled_without_an_llm_round` / `mention_message_flushed_mid_turn_keeps_its_reminder` / `skill_command_flushed_mid_turn_keeps_its_injection` / `discarded_mention_message_also_drops_its_reminder` | 自动 |
 | FR-003 | 排队链路：`src/host/ui/webviewMessageHandler.ts` 的 `queuedMessage` 回推、`src/host/WebViewUI.ts` 的 `onCommandSend` / `onQueuedMessage`、`src/webview/hooks/useAppHandlers.ts` 的撤回（共用 `restoreQueuedMessage.ts`）→ `core-rs/src/engine/abort.rs` 的 `on_queued_message_discarded`；空闲挂起（webview 本地）：`useAppHandlers` 的挂起 / 触发 / 中止回填 | `core-rs/src/engine_tests.rs` 的 `queued_message_is_discarded_by_uuid` / `queued_message_is_flushed_before_the_next_llm_round`；e2e `e2e/webview/sendModes.spec.ts`（US-46） | 自动 |
 | FR-004 | `core-rs/src/engine/command.rs` 的 `inject_skill_tool_use` | `core-rs/src/engine_command_tests.rs` 的 `slash_skill_command_injects_the_skill_tool_use` | 自动 |
-| FR-005 | `core-rs/src/prompt.rs` 的系统环境缓存（`GIT_CACHE` 等，按 `cwd` 分桶） | `core-rs/src/prompt_tests.rs`（环境信息组装用例） | 自动 |
+| FR-005 | `core-rs/src/prompt.rs` 的 `build_system_prompt` / `environment_section`（系统环境段，不含 git 信息） | `core-rs/src/prompt_tests.rs`（环境段组装用例，断言无 Git Repository 行） | 自动 |
 | FR-006 | `src/webview/InputArea.tsx` 的 `handleInputChange` / `commitSlash` | 无自动覆盖 + webview 输入交互，现有测试车道未覆盖，AC-15 / AC-16 由人工场景验证 | 无自动覆盖 + 现有车道未建输入框补全用例 |
 | FR-007 | `core-rs/src/engine/turn.rs` 的 `on_user_message`（spin 丢弃）、`core-rs/src/engine/background.rs` 的 `enqueue_agent_message`（spin 不入队）、`core-rs/src/engine/subagent.rs` 的 `deliver_agent_reply` + `register_spin_sub_agent`（Reply 只响应一次 / 迟到 Reply 按 spin 语义处理）；`core-rs/src/spin_host.rs` 的 `CoreSpinHost::run_sub_agent` 登记 spin 子代理、`run_spin_command` 进入 spin 时清队列 | `core-rs/src/engine_session_tests.rs` 的 `user_message_is_dropped_while_spin_mode` / `spin_reply_is_consumed_once_and_late_replies_are_ignored` / `late_first_reply_from_spin_sub_agent_stays_silent`；`core-rs/src/spin_host_tests.rs` 的 `spin_run_feeds_replies_to_the_loop_not_the_main_llm`（含 Spin 结束后的重复 Reply）/ `entering_spin_clears_queued_auto_messages_and_reminders` | 自动 |
 | FR-008 | `core-rs/src/engine/command.rs` 的 `deliver_agent_reply`（Reply 置位收尾标记）、`take_queued_batch`（唯一出队收口丢弃）、`on_user_message`（收尾守卫 + 不另起裸消费循环）、`run_sub_agent` 收尾清队、`ensure_loaded`（重启恢复推导）；`src/webview/inputAreaState.ts`（空闲禁用 +「对话已结束」）、`src/webview/hooks/handlers/streamHandlers.ts`（queryEnd 丢弃排队项） | `core-rs/src/engine_session_tests.rs` 的 `reply_called_sub_agent_discards_user_messages` / `finished_sub_agent_rejects_user_message`；`src/test/inputAreaState.test.ts`（运行中可输入 / 已结束禁用 / 优先级）；e2e `e2e/electron/crossWorkspaceAgent.spec.ts`（输入关闭与文案） | 自动 |

@@ -473,6 +473,10 @@ function finishTabDrag(session: TabDragSession, commit: boolean, animate: boolea
   tab.style.removeProperty('height');
   tab.style.removeProperty('transform');
   tab.classList.remove('dragging');
+  // 按下会聚焦标签页（div 带 tabIndex）：拖拽结束后焦点若留在非活动标签上，
+  // :focus-within 会让关闭按钮一直显形（鼠标移走后也不隐藏）。拖拽是鼠标操作，
+  // 收掉这次焦点；键盘聚焦仍由 Tab 进入。
+  tab.blur();
 
   const nextIndex = commit ? session.targetIndex : session.fromIndex;
   if (nextIndex !== session.fromIndex) {

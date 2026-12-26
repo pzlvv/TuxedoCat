@@ -247,13 +247,15 @@ body {
 }
 /* 灯条（流水 / 等待 / 完成呼吸）贴在本标签页左边缘，与这条竖线落在同一条边上：
    1px 灰线紧挨着 3px 灯条会并成一道加粗的双线，故灯条亮着时不再画同侧竖线。
-   选择器权重与竖线规则相同、位置在其后，能覆盖掉它。 */
+   选择器权重与竖线规则相同、位置在其后，能覆盖掉它。
+   hover 隐藏限定在非拖拽态：拖拽期间 hover 底色已被压掉，再藏竖线会让标签边界
+   凭空消失（见下方 body.tab-dragging 规则）。 */
 .ws-tab.activity-running::before,
 .ws-tab.activity-waiting::before,
 .ws-tab.activity-completed::before,
-.ws-tab:hover::before,
-.ws-tab:hover + .ws-tab::before,
-.ws-tab:hover + .ws-add::before {
+body:not(.tab-dragging) .ws-tab:hover::before,
+body:not(.tab-dragging) .ws-tab:hover + .ws-tab::before,
+body:not(.tab-dragging) .ws-tab:hover + .ws-add::before {
   opacity: 0;
 }
 /* 注意：加号自身的 hover 不隐藏它左边那条竖线——加号要一直「在分割线右边」，
@@ -415,7 +417,8 @@ body {
   will-change: transform;
 }
 /* 拖拽中：整条标题栏退出窗口拖动区（指针可能滑到标签外），并压掉 hover 底色 /
-   关闭按钮 / 未选中分隔线，让让位动画不被瞬时高亮打断 */
+   关闭按钮，让让位动画不被瞬时高亮打断。未选中标签之间的分隔线不压：
+   它标出标签边界，拖动让位时跟着标签走（hover 隐藏规则此时也一并让位） */
 body.tab-dragging {
   cursor: grabbing;
 }
@@ -431,10 +434,6 @@ body.tab-dragging .ws-tab:not(.dragging):hover:not(.active) {
 }
 body.tab-dragging .ws-tab:not(.dragging) .ws-tab-close {
   visibility: hidden;
-}
-body.tab-dragging .ws-tab::before,
-body.tab-dragging .ws-add::before {
-  opacity: 0;
 }
 .ws-tab-label {
   overflow: hidden;
