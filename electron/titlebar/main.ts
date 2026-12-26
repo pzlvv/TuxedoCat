@@ -242,12 +242,32 @@ function renderMenubar(sections: TitlebarSection[]): void {
   }
 }
 
-/** 当前渲染的打开集合（拖拽排序时据此计算新顺序） */
-let renderedWorkspaces: TitlebarWorkspace[] = [];
-/** 正在被拖拽的标签页路径（null = 没有拖拽） */
-let draggingId: string | null = null;
 /** 拖拽刚结束的一小段时间内抑制 click，避免「拖完误触发切换标签页」 */
 let suppressTabClickUntil = 0;
+/** 标签页拖拽阈值（px）：水平位移小于它视为点击，不进入拖拽态 */
+const TAB_DRAG_THRESHOLD = 4;
+
+/**
+ * 标签页拖拽排序状态（null = 没有按下中的拖拽）。
+ *
+ * 不用 HTML5 drag：原生拖拽会带着半透明镜像随指针任意悬浮，与「只能左右拖动」不符。
+ * 这里改用指针事件，只按指针 X 位移标签页（垂直位置恒定、夹在标签条可视范围内），
+ * 落点按指针越过其它标签页中线判定并实时重排 DOM。
+ */
+interface TabDragState {
+  tab: HTMLElement;
+  pointerId: number;
+  /** 按下时的指针 X，以及指针抓住标签页时的水平偏移（clientX - 标签左缘） */
+  startX: number;
+  grabOffsetX: number;
+  /** 按下时的打开集合顺序（松手时据此判断是否需要上报） */
+  initialOrder: string[];
+  /** 当前已施加的水平位移（px）；读回布局位置时要先减掉它 */
+  translateX: number;
+  /** 越过阈值后为 true：此前只是普通点击 */
+  started: boolean;
+}
+let tabDrag: TabDragState | null = null;
 /** 当前标签页流水灯状态（工作目录路径 -> waiting / running） */
 let workspaceActivity: WorkspaceActivity = {};
 
@@ -312,9 +332,124 @@ function applyWorkspaceActivity(activity: unknown): void {
   });
 }
 
-/** 清掉所有标签页的放置指示线 */
-function clearDropIndicators(): void {
-  tabsEl.querySelectorAll('.ws-tab').forEach((el) => el.classList.remove('drop-before', 'drop-after'));
+/** 按 DOM 顺序取标签页元素（不含「添加」按钮） */
+function tabElements(): HTMLElement[] {
+  return Array.from(tabsEl.querySelectorAll<HTMLElement>('.ws-tab'));
+}
+
+/** 当前 DOM 顺序对应的标签页 id 列表 */
+function currentTabOrder(): string[] {
+  return tabElements().map((el) => el.dataset.id ?? '');
+}
+
+/** 按 id 列表重排现有标签页 DOM（「添加」按钮保持在末尾；找不到的 id 忽略） */
+function applyTabOrder(order: readonly string[]): void {
+  const byId = new Map<string, HTMLElement>();
+  for (const el of tabElements()) {
+    const id = el.dataset.id;
+    if (id) byId.set(id, el);
+  }
+  const addBtn = tabsEl.querySelector('.ws-add');
+  for (const id of order) {
+    const el = byId.get(id);
+    if (el) tabsEl.insertBefore(el, addBtn);
+  }
+}
+
+/** 结束拖拽并清掉拖拽态（revert = true 时把 DOM 顺序还原成按下时的顺序） */
+function endTabDrag(revert: boolean): void {
+  const drag = tabDrag;
+  if (!drag) return;
+  tabDrag = null;
+  if (revert && drag.started) applyTabOrder(drag.initialOrder);
+  drag.tab.classList.remove('dragging');
+  drag.tab.style.transform = '';
+  document.body.classList.remove('ws-tab-dragging');
+  try {
+    drag.tab.releasePointerCapture(drag.pointerId);
+  } catch {
+    /* 合成事件没有活动 pointer，或 capture 已随 DOM 重排失效 */
+  }
+}
+
+/** 标签页上按下左键：记录候选拖拽（越过阈值前不改变视觉） */
+function onTabsPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  // 关闭按钮上的按下走关闭，不参与排序
+  const target = event.target as HTMLElement | null;
+  if (!target || target.closest('.ws-tab-close')) return;
+  const tab = target.closest<HTMLElement>('.ws-tab');
+  const id = tab?.dataset.id;
+  if (!tab || !id) return;
+  // 上一次拖拽若未正常收尾（例如窗口失焦）先清干净
+  endTabDrag(true);
+  tabDrag = {
+    tab,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    grabOffsetX: event.clientX - tab.getBoundingClientRect().left,
+    initialOrder: currentTabOrder(),
+    translateX: 0,
+    started: false,
+  };
+}
+
+/**
+ * 拖拽移动：只沿水平方向位移标签页（垂直位置恒定），并实时重排落点。
+ * 落点判据与既有交互一致——指针越过其它标签页的中线即排到它之后。
+ */
+function onDragPointerMove(event: PointerEvent): void {
+  const drag = tabDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const dx = event.clientX - drag.startX;
+  if (!drag.started) {
+    // 垂直位移不触发起拖：只允许左右拖动
+    if (Math.abs(dx) < TAB_DRAG_THRESHOLD) return;
+    drag.started = true;
+    drag.tab.classList.add('dragging');
+    document.body.classList.add('ws-tab-dragging');
+    try {
+      drag.tab.setPointerCapture(drag.pointerId);
+    } catch {
+      /* 合成事件没有活动 pointer，靠 window 级监听照常工作 */
+    }
+  }
+
+  let anchor: HTMLElement | null = null;
+  for (const el of tabElements()) {
+    if (el === drag.tab) continue;
+    const rect = el.getBoundingClientRect();
+    if (event.clientX <= rect.left + rect.width / 2) {
+      anchor = el;
+      break;
+    }
+  }
+  if (!anchor) anchor = tabsEl.querySelector<HTMLElement>('.ws-add');
+  if (drag.tab.nextElementSibling !== anchor) tabsEl.insertBefore(drag.tab, anchor);
+
+  // 只写 X 位移：夹在标签条可视范围内，垂直方向一律不动
+  const strip = tabsEl.getBoundingClientRect();
+  const width = drag.tab.getBoundingClientRect().width;
+  const maxLeft = Math.max(strip.left, strip.right - width);
+  const desiredLeft = Math.min(Math.max(event.clientX - drag.grabOffsetX, strip.left), maxLeft);
+  const layoutLeft = drag.tab.getBoundingClientRect().left - drag.translateX;
+  drag.translateX = desiredLeft - layoutLeft;
+  drag.tab.style.transform = `translateX(${drag.translateX}px)`;
+}
+
+/** 松手 / 取消：按当前 DOM 顺序提交排列（顺序未变不提交）；拖过就抑制随后的 click */
+function onDragPointerUp(event: PointerEvent): void {
+  const drag = tabDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const wasDragging = drag.started;
+  const nextOrder = currentTabOrder();
+  const changed = wasDragging
+    && nextOrder.length === drag.initialOrder.length
+    && nextOrder.some((id, index) => id !== drag.initialOrder[index]);
+  endTabDrag(false);
+  if (!wasDragging) return;
+  suppressTabClickUntil = Date.now() + 250;
+  if (changed) api?.reorderWorkspaces(nextOrder);
 }
 
 /**
@@ -334,23 +469,6 @@ function applyWorkspacesSnapshot(state: TitlebarWorkspacesState): void {
 }
 
 /**
- * 计算把 fromId 移到 toId 前 / 后的新顺序（按工作区 id，不按展示路径）。
- * 返回 null 表示顺序未变化或参数非法（调用方据此不发提交）。
- */
-function computeReorderedIds(fromId: string, toId: string, after: boolean): string[] | null {
-  const order = renderedWorkspaces.map((w) => w.id);
-  const fromIdx = order.indexOf(fromId);
-  if (fromIdx < 0) return null;
-  order.splice(fromIdx, 1);
-  let toIdx = order.indexOf(toId);
-  if (toIdx < 0) return null;
-  if (after) toIdx += 1;
-  order.splice(toIdx, 0, fromId);
-  if (order.every((id, i) => id === renderedWorkspaces[i].id)) return null;
-  return order;
-}
-
-/**
  * 渲染工作目录标签页（打开集合变化时重建）。
  * 标签页占用原菜单栏区域；活动项高亮；每张标签页带关闭按钮（鼠标中键同样关闭）、
  * 可拖拽排序；末尾是「添加」按钮。
@@ -361,8 +479,8 @@ function renderWorkspaces(
   active: string | null,
   activity?: WorkspaceActivity,
 ): void {
-  renderedWorkspaces = workspaces;
-  draggingId = null;
+  // 重建前先收掉可能进行中的拖拽（DOM 马上整套换掉，拖拽态不能残留）
+  endTabDrag(false);
   if (activity !== undefined) workspaceActivity = normalizeWorkspaceActivity(activity);
   tabsEl.textContent = '';
   // 打开集合为空时不渲染标签页区域（规格 §5）：添加目录入口在侧栏空态与菜单里
@@ -477,48 +595,7 @@ function renderWorkspaces(
       api?.showTabContextMenu(ws.id);
     });
 
-    // ── 拖拽排序 ──
-    tab.draggable = true;
-    tab.addEventListener('dragstart', (event) => {
-      // 从关闭按钮起拖不触发排序（关闭按钮是 tab 的子元素，默认会带起 tab 的拖拽）
-      if ((event.target as HTMLElement | null)?.closest('.ws-tab-close')) {
-        event.preventDefault();
-        return;
-      }
-      draggingId = ws.id;
-      tab.classList.add('dragging');
-      event.dataTransfer?.setData('text/plain', ws.id);
-      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
-    });
-    tab.addEventListener('dragend', () => {
-      draggingId = null;
-      suppressTabClickUntil = Date.now() + 250;
-      tab.classList.remove('dragging');
-      clearDropIndicators();
-    });
-    tab.addEventListener('dragover', (event) => {
-      if (!draggingId || draggingId === ws.id) return;
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      // 越过中线即视为插到目标之后，否则插到之前
-      const rect = tab.getBoundingClientRect();
-      const after = event.clientX > rect.left + rect.width / 2;
-      clearDropIndicators();
-      tab.classList.add(after ? 'drop-after' : 'drop-before');
-    });
-    tab.addEventListener('dragleave', () => {
-      tab.classList.remove('drop-before', 'drop-after');
-    });
-    tab.addEventListener('drop', (event) => {
-      event.preventDefault();
-      const from = draggingId;
-      clearDropIndicators();
-      if (!from || from === ws.id) return;
-      const rect = tab.getBoundingClientRect();
-      const after = event.clientX > rect.left + rect.width / 2;
-      const next = computeReorderedIds(from, ws.id, after);
-      if (next) api?.reorderWorkspaces(next);
-    });
+    // ── 拖拽排序由 tabsEl 上的委托监听 + window 级指针监听驱动（见 onTabsPointerDown） ──
 
     tabsEl.appendChild(tab);
   }
@@ -610,6 +687,15 @@ async function init(): Promise<void> {
   titlebarEl.addEventListener('mousedown', () => {
     if (openMenuId) api.closeMenu();
   });
+
+  // 标签页拖拽排序：pointerdown 用事件委托（标签页随状态重建），move / up 挂 window——
+  // 拖出标签页区域也不丢事件（与侧栏宽度拖拽同一手法）
+  tabsEl.addEventListener('pointerdown', onTabsPointerDown);
+  window.addEventListener('pointermove', onDragPointerMove);
+  window.addEventListener('pointerup', onDragPointerUp);
+  window.addEventListener('pointercancel', onDragPointerUp);
+  // 窗口失焦（按着鼠标切走窗口）：放弃这次拖拽并还原顺序，避免拖拽态残留
+  window.addEventListener('blur', () => endTabDrag(true));
 
   // Esc 关闭下拉菜单。菜单视图未获得焦点时按键会落到这里（标题栏持有焦点）
   document.addEventListener('keydown', (event) => {
