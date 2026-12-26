@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Browser } from '@playwright/test';
 import { openStaticPage } from '../helpers/webviewHarness';
 import { PRODUCT_NAME } from '../../src/config/project';
 
@@ -19,6 +19,7 @@ import { PRODUCT_NAME } from '../../src/config/project';
 interface TitlebarTestWindow {
   __getStateResolve: ((state: unknown) => void) | null;
   __workspacesListeners: Array<(state: unknown) => void>;
+  __reorderCalls: string[][];
 }
 
 /** 假 titlebarAPI：getState 挂起等测试 resolve；推送回调收集起来供测试驱动 */
@@ -27,6 +28,7 @@ const FAKE_TITLEBAR_API = `
     const w = window;
     w.__getStateResolve = null;
     w.__workspacesListeners = [];
+    w.__reorderCalls = [];
     const noop = () => undefined;
     w.titlebarAPI = {
       getState: () => new Promise((resolve) => { w.__getStateResolve = resolve; }),
@@ -38,7 +40,8 @@ const FAKE_TITLEBAR_API = `
       onWorkspaceCompletion: noop,
       minimize: noop, toggleMaximize: noop, close: noop, toggleMode: noop,
       togglePin: noop, openMenu: noop, closeMenu: noop, activateWorkspace: noop,
-      closeWorkspace: noop, showWorkspaceMenu: noop, reorderWorkspaces: noop,
+      closeWorkspace: noop, showWorkspaceMenu: noop,
+      reorderWorkspaces: (ids) => w.__reorderCalls.push(ids),
     };
   })();
 `;
@@ -142,5 +145,176 @@ test.describe('标题栏标签页快照时序（陈旧 get-state 回包不覆盖
       for (const cb of w.__workspacesListeners) cb(state);
     }, snapshot('unavailable'));
     await expect(page.locator('#workspaceTabs [role="tab"]').first().locator('.ws-tab-dot')).toBeVisible();
+  });
+});
+
+/** 三张本地标签的快照（宽度足够并排，让位边界按实际渲染宽度计算） */
+function threeTabSnapshot() {
+  return {
+    workspaces: [
+      { id: 'ws-a', path: 'C:\\work\\alpha', name: 'alpha', remote: false, availability: 'available' },
+      { id: 'ws-b', path: 'C:\\work\\beta', name: 'beta', remote: false, availability: 'available' },
+      { id: 'ws-c', path: 'C:\\work\\gamma', name: 'gamma', remote: false, availability: 'available' },
+    ],
+    activeWorkspace: 'ws-a',
+    activity: {},
+    platform: 'win32',
+    productName: PRODUCT_NAME,
+    maximized: false,
+    sections: [],
+    labels: undefined,
+    mode: 'normal',
+    pinned: false,
+    canToggleMode: true,
+    workspaceName: null,
+    version: 1,
+  };
+}
+
+async function openTitlebarWithTabs(browser: Browser) {
+  const repoRoot = process.cwd().replace(/[\\/]e2e$/, '');
+  const opened = await openStaticPage(browser, `${repoRoot}/dist/titlebar`, FAKE_TITLEBAR_API);
+  const { page } = opened;
+  await page.waitForFunction(() => (window as unknown as TitlebarTestWindow).__getStateResolve !== null);
+  await page.evaluate((state) => {
+    (window as unknown as TitlebarTestWindow).__getStateResolve?.(state);
+  }, threeTabSnapshot());
+  await expect(page.locator('#workspaceTabs [role="tab"]')).toHaveCount(3);
+  return opened;
+}
+
+test.describe('标题栏标签页拖拽排序（类 Chrome 实时让位 + 过渡动画）', () => {
+  test('拖过半格实时挤开目标（带过渡动画），松手提交新顺序', async ({ browser }) => {
+    const opened = await openTitlebarWithTabs(browser);
+    try {
+      const { page } = opened;
+      const mid = await page.evaluate(() => {
+        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+        const [first, second] = tabs;
+        const rect = first.getBoundingClientRect();
+        const startX = rect.left + rect.width / 2;
+        // 中心右移 0.75 个标签宽：越过相邻槽位分界（0.5 个标签宽）
+        const moveX = startX + rect.width * 0.75;
+        const fire = (target: EventTarget, type: string, x: number): void => {
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, clientX: x, pointerId: 7, button: 0, buttons: 1,
+          }));
+        };
+        fire(first, 'pointerdown', startX);
+        fire(window, 'pointermove', moveX);
+        const secondStyle = getComputedStyle(second);
+        return {
+          moveX,
+          width: rect.width,
+          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+          dragging: first.classList.contains('dragging'),
+          secondTransform: second.style.transform,
+          transitionProperty: secondStyle.transitionProperty,
+          transitionDuration: secondStyle.transitionDuration,
+          // 松手前 DOM 顺序不变：让位只靠 transform，松手才重排
+          domIds: tabs.map((el) => el.dataset.id),
+        };
+      });
+
+      expect(mid.placeholderCount).toBe(1);
+      expect(mid.dragging).toBe(true);
+      expect(mid.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
+      const translateX = /translate3d\((-?[\d.]+)px/.exec(mid.secondTransform);
+      expect(translateX).not.toBeNull();
+      expect(Number(translateX?.[1])).toBeCloseTo(-mid.width, 1);
+      expect(mid.transitionProperty).toContain('transform');
+      expect(mid.transitionDuration).not.toBe('0s');
+
+      const after = await page.evaluate((x) => {
+        window.dispatchEvent(new PointerEvent('pointerup', {
+          bubbles: true, cancelable: true, clientX: x, pointerId: 7, button: 0,
+        }));
+        return {
+          domIds: Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab')).map((el) => el.dataset.id),
+          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
+          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+          draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
+          dragActive: document.getElementById('workspaceTabs')?.classList.contains('tab-drag-active') ?? false,
+          bodyDragging: document.body.classList.contains('tab-dragging'),
+        };
+      }, mid.moveX);
+
+      expect(after.reorderCalls).toEqual([['ws-b', 'ws-a', 'ws-c']]);
+      expect(after.domIds).toEqual(['ws-b', 'ws-a', 'ws-c']);
+      expect(after.placeholderCount).toBe(0);
+      expect(after.draggingCount).toBe(0);
+      expect(after.dragActive).toBe(false);
+      expect(after.bodyDragging).toBe(false);
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test('未过半不换位；中途 Esc 取消回位且不提交', async ({ browser }) => {
+    const opened = await openTitlebarWithTabs(browser);
+    try {
+      const { page } = opened;
+      const small = await page.evaluate(() => {
+        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+        const [first, second] = tabs;
+        const rect = first.getBoundingClientRect();
+        const startX = rect.left + rect.width / 2;
+        const moveX = startX + rect.width * 0.25;
+        const fire = (target: EventTarget, type: string, x: number): void => {
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, clientX: x, pointerId: 8, button: 0, buttons: 1,
+          }));
+        };
+        fire(first, 'pointerdown', startX);
+        fire(window, 'pointermove', moveX);
+        const secondTransform = second.style.transform;
+        fire(window, 'pointerup', moveX);
+        return {
+          secondTransform,
+          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
+          domIds: tabs.map((el) => el.dataset.id),
+        };
+      });
+      expect(small.secondTransform).toBe('');
+      expect(small.reorderCalls).toEqual([]);
+      expect(small.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
+
+      const cancelled = await page.evaluate(() => {
+        const tabs = Array.from(document.querySelectorAll<HTMLElement>('#workspaceTabs .ws-tab'));
+        const [first, second] = tabs;
+        const rect = first.getBoundingClientRect();
+        const startX = rect.left + rect.width / 2;
+        const moveX = startX + rect.width * 0.75;
+        const fire = (target: EventTarget, type: string, x: number): void => {
+          target.dispatchEvent(new PointerEvent(type, {
+            bubbles: true, cancelable: true, clientX: x, pointerId: 9, button: 0, buttons: 1,
+          }));
+        };
+        fire(first, 'pointerdown', startX);
+        fire(window, 'pointermove', moveX);
+        const displaced = second.style.transform !== '';
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        // 取消后的 pointerup 不应再提交或抛错
+        fire(window, 'pointerup', moveX);
+        return {
+          displaced,
+          secondTransform: second.style.transform,
+          reorderCalls: (window as unknown as TitlebarTestWindow).__reorderCalls,
+          domIds: tabs.map((el) => el.dataset.id),
+          placeholderCount: document.querySelectorAll('#workspaceTabs .ws-tab-placeholder').length,
+          draggingCount: document.querySelectorAll('#workspaceTabs .ws-tab.dragging').length,
+          bodyDragging: document.body.classList.contains('tab-dragging'),
+        };
+      });
+      expect(cancelled.displaced).toBe(true);
+      expect(cancelled.secondTransform).toBe('');
+      expect(cancelled.reorderCalls).toEqual([]);
+      expect(cancelled.domIds).toEqual(['ws-a', 'ws-b', 'ws-c']);
+      expect(cancelled.placeholderCount).toBe(0);
+      expect(cancelled.draggingCount).toBe(0);
+      expect(cancelled.bodyDragging).toBe(false);
+    } finally {
+      await opened.close();
+    }
   });
 });
