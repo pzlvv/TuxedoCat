@@ -394,7 +394,7 @@ pub fn workspace_meta_workspace_path(project_dir: &std::path::Path) -> Option<St
 /// 记录写盘的进程内串行锁（并行工具线程同时改多个 md 时串行合并写盘）
 static MD_RECORD_LOCK: Mutex<()> = Mutex::new(());
 
-/// 「工作区是否 git 仓」的进程级缓存（失败结果同样入表，写法照 prompt.rs 的 GIT_CACHE）
+/// 「工作区是否 git 仓」的进程级缓存（失败结果同样入表，写法照 prompt.rs 的 available_commands）
 static GIT_WORKSPACE_CACHE: Mutex<Option<HashMap<String, bool>>> = Mutex::new(None);
 
 /// 工作区根是否位于 git 仓内（含祖先目录）。探测失败的口径是「非 git」：

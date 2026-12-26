@@ -33,7 +33,8 @@ fn system_prompt_has_principles_tools_and_environment() {
     assert!(prompt.contains(&format!("- **Operating System**: {} (", os_platform())));
     assert!(prompt.contains(os_type()));
     assert!(prompt.contains("- **Shell**: "));
-    assert!(prompt.contains("- **Git Repository**: No"));
+    // 系统提示词不下发 git 信息（仓库 / 分支）
+    assert!(!prompt.contains("- **Git Repository**"));
     // 环境段不包含 Permission Mode
     assert!(!prompt.contains("- **Permission Mode**:"));
     // 三段之间用空行分隔
@@ -176,66 +177,6 @@ fn agent_mode_prefers_session_context_then_metadata_then_settings() {
     );
     // 非字符串一律回落到默认值
     assert_eq!(agent_mode_of(&json!({ "agentMode": 7 })), "auto");
-}
-
-#[test]
-fn git_description_reports_the_branch_and_is_cached() {
-    let sandbox = sandbox("prompt-git");
-    // 注意：结果按目录缓存，同一目录只能问一次，因此两个分支用不同目录
-    let plain = sandbox.workspace.join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    assert_eq!(
-        git_description(&plain.to_string_lossy()).expect("PATH 已钉死"),
-        "No",
-        "空目录不是仓库"
-    );
-
-    let cwd = sandbox.workspace.to_string_lossy().to_string();
-
-    // 没有 git 就只验证非仓库分支
-    if std::process::Command::new("git")
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .status()
-        .map(|status| !status.success())
-        .unwrap_or(true)
-    {
-        return;
-    }
-    let init = std::process::Command::new("git")
-        .args(["init", "-q"])
-        .current_dir(&cwd)
-        .status()
-        .expect("git init");
-    assert!(init.success());
-    let commit = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.email=t@example.com",
-            "-c",
-            "user.name=t",
-            "commit",
-            "--allow-empty",
-            "-q",
-            "-m",
-            "init",
-        ])
-        .current_dir(&cwd)
-        .status()
-        .expect("git commit");
-    assert!(commit.success());
-
-    let first = git_description(&cwd).expect("PATH 已钉死");
-    assert!(first.starts_with("Yes (branch: "), "got {first}");
-    // 第二次命中缓存（不再 spawn git）
-    assert_eq!(git_description(&cwd).expect("PATH 已钉死"), first);
-}
-
-#[test]
-fn git_description_falls_back_when_the_directory_is_gone() {
-    let _guard = crate::test_support::serial();
-    let missing = format!("D:/definitely-missing-{}", crate::util::unique_id("dir"));
-    assert_eq!(git_description(&missing).expect("PATH 已钉死"), "No");
 }
 
 #[test]
