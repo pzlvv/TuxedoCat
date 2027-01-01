@@ -215,6 +215,76 @@ test('US-38 md 文件链接打开 Markdown 预览窗口（默认渲染视图）'
   }, { timeout: 10_000 }).toBe(true);
 });
 
+test('US-38 Markdown 渲染视图：代码块 hover 显示复制按钮并写剪贴板', async () => {
+  await fs.promises.writeFile(
+    path.join(workspaceDir, 'README.md'),
+    '# 工作区\n\n`inlineCode()` 示例\n\n```ts\nconst answer = 42;\n```\n',
+    'utf-8',
+  );
+  await openFromSidebar('README.md');
+  const page = await app.waitForPage('monaco/markdown.html', 20_000);
+  await expect(page.locator('article.markdown-body h1')).toHaveText('工作区', { timeout: 20_000 });
+
+  // 渲染页在 file:// 安全上下文里应可拿到 Clipboard API（缺失时只能走失败反馈）
+  await expect.poll(async () => page.evaluate(() => typeof navigator.clipboard)).toBe('object');
+
+  // 复制写走渲染页 navigator.clipboard：注入记录桩，断言复制文本与反馈
+  await page.evaluate(() => {
+    const writes: string[] = [];
+    (globalThis as unknown as { __copyWrites: string[] }).__copyWrites = writes;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => { writes.push(text); } },
+    });
+  });
+
+  const block = page.locator('article.markdown-body .code-block');
+  const blockButton = block.locator('.md-copy-btn');
+  await expect(blockButton).toHaveCount(1);
+  // 单个反引号的行内代码不挂复制按钮（整篇只有代码块那一个）
+  await expect(page.locator('article.markdown-body .md-copy-btn')).toHaveCount(1);
+  await expect(page.locator('article.markdown-body p code + .md-copy-btn')).toHaveCount(0);
+  // 未 hover 时不可见也不吃正文点击
+  await expect(blockButton).toHaveCSS('opacity', '0');
+
+  // 代码块 hover：右上角出现复制按钮
+  await block.hover();
+  await expect(blockButton).toHaveCSS('opacity', '1');
+  const blockBox = await block.boundingBox();
+  const buttonBox = await blockButton.boundingBox();
+  expect(blockBox).not.toBeNull();
+  expect(buttonBox).not.toBeNull();
+  if (blockBox && buttonBox) {
+    expect(buttonBox.y - blockBox.y).toBeLessThanOrEqual(8);
+    expect(blockBox.x + blockBox.width - (buttonBox.x + buttonBox.width)).toBeLessThanOrEqual(8);
+  }
+  await blockButton.click();
+  await expect.poll(async () => page.evaluate(() =>
+    (globalThis as unknown as { __copyWrites: string[] }).__copyWrites,
+  )).toEqual(['const answer = 42;\n']);
+  await expect(blockButton).toHaveClass(/copied/);
+  await expect(blockButton).toContainText(/已复制|Copied/);
+
+  // 复制后移开鼠标：按钮随 hover 结束隐藏（已复制反馈状态不把它留在屏幕上）
+  await page.mouse.move(5, 5);
+  await expect(blockButton).toHaveCSS('opacity', '0');
+  await expect(blockButton).toHaveClass(/copied/);
+
+  // 反馈约 2 秒后复位
+  await expect(blockButton).not.toHaveClass(/copied/, { timeout: 5_000 });
+
+  // 刷新后新内容同样重新挂上复制按钮（markdown-refresh 走同一条装饰路径）
+  await fs.promises.writeFile(
+    path.join(workspaceDir, 'README.md'),
+    '# 刷新后\n\n```js\nconst refreshed = 1;\n```\n',
+    'utf-8',
+  );
+  await expect(page.locator('article.markdown-body h1')).toHaveText('刷新后', { timeout: 10_000 });
+  await expect(page.locator('article.markdown-body .code-block .md-copy-btn')).toHaveCount(1);
+  await expect(page.locator('article.markdown-body .code-block .md-copy-label'))
+    .toHaveText(/复制|Copy/);
+});
+
 test('US-38 md 链接带行号定位默认全文档', async () => {
   // 部分读取的 Read 卡片带 selectedLines：渲染视图对应不了源行号，初始落全文档
   await readViaLlm('README.md', { offset: 2, limit: 1 });
