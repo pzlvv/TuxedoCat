@@ -68,6 +68,7 @@ last_reviewed: 2026-12-12
 | `e2e/electron/crossWorkspaceAgent.spec.ts` | US-56（跨工作区派发 / 占位对话 / 跳转 / 中止） | Electron 整应用 |
 | `e2e/electron/crossWorkspaceTransfer.spec.ts` | US-60（本地↔本地递归传输 / 守卫零写入） | Electron 整应用 |
 | `e2e/electron/crossWorkspaceRemoteBash.spec.ts` | US-82（本地↔本地执行 / `@` reminder / 同工作区守卫 / 手动转后台与完成通知） | Electron 整应用 |
+| `e2e/electron/computerUse.spec.ts` | US-83（默认未启用与菜单启停 / `instructions` 进提示词 / elicitation 授权 / 图片结果进请求 / 注解权限确认 / 取消与历史重放） | Electron 整应用（桩 MCP 服务器） |
 | `e2e/electron/overlayMountProxyRemote.spec.ts` | US-60（Overlay 会话的视图端：视图内文件搬出去 / 搬进来的只落视图） | Electron 整应用（真实 SSH 远端，`electron-ssh` 车道） |
 | `e2e/webview/workspaceMention.spec.ts` | US-57（`@` 候选 / 插入 / 排除本工作区） | webview UI |
 | `e2e/webview/todoProgress.spec.ts` | US-59（进度按钮 / 悬停 100ms / 0.3 秒关闭宽限 / 当前任务居中 / 恢复 / 压缩不丢） | webview UI |
@@ -144,5 +145,13 @@ silent Reminder 消息
 LLM 轮次与五平台产物，由 core-rs 的 `shell_env_tests`（前置顺序 / 去重 / 空表不改 PATH）、
 `prompt_tests`（提示词规则与对照表）、`sshDaemonBootstrap.test.ts`（两份工具补齐）与
 `e2e/tui/installer.spec.ts`（安装布局）分侧锁定，不新增 e2e 用例）。
+
+US-83 的真实 Windows UI Automation / 截图 / 输入注入与真实窗口交互——需要交互式 Windows
+桌面与真实桌面应用，e2e 车道不提供，e2e 豁免；由 `core-rs/src/computer_use_tests.rs` 的假
+原生适配层单测（UIA 树与增量、窗口与坐标、输入路由、输入让路、授权与取消）与
+`core-rs/src/mcp_tests.rs` / `core-rs/src/permission_tests.rs` / `core-rs/src/prompt_tests.rs`
+锁定协议与基线；界面与 `mcp.json` 自动条目链路由 `e2e/electron/computerUse.spec.ts`
+（桩 MCP 服务器）、`src/test/computerUseCard.test.ts`、`src/test/mcpConfigIncrement.test.ts`、
+`e2e/tui/installer.spec.ts` 与 `SettingsAndLockTest` 覆盖，真实桌面交互由人工验证兜底。
 
 运行方式与前置构建见 `e2e/README.md`。

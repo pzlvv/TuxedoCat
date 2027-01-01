@@ -122,6 +122,12 @@ Core 槽位，`<前缀>/share/<产品名>/ripgrep/` 与 `<前缀>/share/<产品�
 - 仓库布局（开发期）：`<根>/resources/core/<arch-platform>/<core.binaryName>[.exe]`
   （平台矩阵见 [docs/core/standalone-core.md 第 3.1 节](../core/standalone-core.md#31-平台矩阵)）。
 
+Windows 上 `SettingsStore` 在 `load()` 读取 `mcp.json` 之前，按托管规则增量维护
+`~/<configDir>/mcp.json` 的 `computer-use` 条目（`command[0]` 取上面解析到的本机 Core 路径 +
+`mcp-computer-use`，默认未启用、保留既有条目与顺序、用户改写不覆盖、内容未变不落盘）；解析不到
+本机 Core 时跳过并打印说明，维护失败只记日志继续启动
+（[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
+
 ## 3. 选型与产物形态
 
 - **渲染 ratatui + crossterm 0.28**：整帧重绘（与 Ink 的自上而下重绘同预算约束，

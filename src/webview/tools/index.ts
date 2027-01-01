@@ -13,3 +13,4 @@ export { RemoteBash } from './RemoteBash';
 export { Skill } from './Skill';
 export { AskUserQuestion } from './AskUserQuestion';
 export { QueryUserMemory } from './QueryUserMemory';
+export { ComputerUseTool } from './ComputerUseTool';

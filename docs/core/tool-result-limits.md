@@ -27,6 +27,7 @@ last_reviewed: 2026-11-25
 | 信封形态 | 表头 `Output too large (NKB). Full output saved to: <path>` + `Preview (first 2K + last 2K):` + 预览正文；预览保留头尾各 `TOOL_RESULT_HEAD` / `TOOL_RESULT_TAIL` |
 | 落盘失败 | 不丢内容：退化为「前 2K + 后 2K」预览，并在 stderr 记一行 |
 | 落盘副本上限 | `MAX_PERSISTED_SIZE`（64MB），超出部分追加截断说明；副本随会话删除一并清理 |
+| MCP 图片内容块 | `tools/call` 结果里的 `image` 块（`mimeType` + base64）按 Read 图片同口径转为图片工具结果块：PNG / JPEG 结构校验 + `READ_MAX_IMAGE_BYTES` 上限，不参与 4K 文本裁剪，非法图片按工具错误收敛不写坏块；同一结果中的文本块与图片块按原顺序保留，文本块仍按本节统一上限处理 |
 
 信封的解析只有一份实现（`src/webview/persistedOutputParse.ts`），宿主与 TUI 原样转发结果文本，
 不二次截断。

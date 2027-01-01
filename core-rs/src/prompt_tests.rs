@@ -715,3 +715,60 @@ fn tool_details_warn_about_fd_silent_pitfalls() {
         );
     }
 }
+
+// ==================== specs/072 FR-010 / FR-011：MCP instructions 注入 ====================
+
+#[test]
+fn mcp_instructions_injected_only_when_enabled() {
+    let sandbox = sandbox("prompt-mcp-instructions");
+    let cwd = sandbox.workspace.to_string_lossy().to_string();
+
+    // 没有启用服务器：不出现该段
+    let base = build_system_prompt(&cwd, &tools::definitions(), None).expect("prompt");
+    assert!(!base.contains("MCP Server Instructions"));
+
+    let instructions = vec![
+        ("cu".to_string(), "RULE ONE".to_string()),
+        ("empty".to_string(), "   ".to_string()),
+        ("other".to_string(), "RULE TWO".to_string()),
+    ];
+
+    // 只有工具进入会话清单的服务器才拼入
+    let session_tools = vec![
+        json!({ "name": "mcp__cu__click", "description": "x" }),
+        json!({ "name": "Read", "description": "y" }),
+    ];
+    let filtered = crate::mcp::instructions_for_tools(&instructions, &session_tools);
+    assert_eq!(filtered, vec![("cu".to_string(), "RULE ONE".to_string())]);
+    let prompt =
+        build_system_prompt_with_mcp(&cwd, &session_tools, None, &filtered).expect("prompt");
+    assert!(prompt.contains("## MCP Server Instructions: cu\nRULE ONE"));
+    assert!(!prompt.contains("RULE TWO"), "未启用的服务器不应出现");
+    assert!(!prompt.contains("MCP Server Instructions: empty"));
+
+    // 多个启用服务器按启用顺序拼接，各自带服务器名
+    let multi_tools = vec![
+        json!({ "name": "mcp__cu__click", "description": "x" }),
+        json!({ "name": "mcp__other__run", "description": "y" }),
+    ];
+    let multi = crate::mcp::instructions_for_tools(&instructions, &multi_tools);
+    assert_eq!(multi.len(), 2);
+    let prompt = build_system_prompt_with_mcp(&cwd, &multi_tools, None, &multi).expect("prompt");
+    let cu_pos = prompt
+        .find("## MCP Server Instructions: cu")
+        .expect("cu section");
+    let other_pos = prompt
+        .find("## MCP Server Instructions: other")
+        .expect("other section");
+    assert!(cu_pos < other_pos, "按启用顺序拼接");
+    assert!(prompt.contains("RULE ONE"));
+    assert!(prompt.contains("RULE TWO"));
+
+    // 会话停用后（工具清单里没有该服务器工具）该段不再出现
+    let disabled_prompt =
+        build_system_prompt_with_mcp(&cwd, &tools::definitions(), None, &[]).expect("prompt");
+    assert!(!disabled_prompt.contains("MCP Server Instructions"));
+
+    // 空 instructions 不占篇幅
+    assert!(mcp_instructions_section(&[("empty".to_string(), "  ".to_string())]).is_empty());
+}

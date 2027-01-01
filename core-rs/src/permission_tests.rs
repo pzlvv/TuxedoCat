@@ -1197,3 +1197,144 @@ fn permission_edit_fails_closed_when_view_is_unavailable() {
         "拒绝原因要点名视图不可用，而不是「文件不存在」：{message}"
     );
 }
+
+// ==================== specs/072 FR-009：MCP 工具注解接入权限判定 ====================
+
+const PERM_MCP_SERVER: &str = r#"
+const send=(o)=>process.stdout.write(JSON.stringify(o)+'\n');
+const rl=require('readline').createInterface({input:process.stdin});
+rl.on('line',(l)=>{let m;try{m=JSON.parse(l)}catch(e){return}
+if(m.method==='initialize'){send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'cu',version:'1'}}});return}
+if(m.method==='notifications/initialized')return;
+if(m.method==='tools/list'){send({jsonrpc:'2.0',id:m.id,result:{tools:[{name:'capabilities',description:'caps',inputSchema:{type:'object'},annotations:{readOnlyHint:true}},{name:'click',description:'click',inputSchema:{type:'object'},annotations:{destructiveHint:true}},{name:'neutral',description:'neutral',inputSchema:{type:'object'}}]}});return}
+if(m.method==='tools/call'){send({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'ok'}]}});return}
+});
+"#;
+
+fn wait_tools(expected: usize) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed().as_millis() < 20_000 {
+        if crate::mcp::get_tools().len() == expected {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn mcp_annotations_drive_permission_decisions() {
+    use crate::test_support::Sandbox;
+    let sandbox = Sandbox::new("permission-mcp-annotations");
+    crate::mcp::reset_manager();
+    crate::mcp_config::reset_session_overrides();
+    let path = crate::mcp_config::mcp_config_path().expect("mcp path");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("create config dir");
+    }
+    std::fs::write(
+        &path,
+        serde_json::to_string(&json!({
+            "mcp": { "cu": {
+                "type": "local",
+                "command": [
+                    "node", "-e",
+                    PERM_MCP_SERVER.replace('\n', " ")
+                ]
+            } }
+        }))
+        .unwrap(),
+    )
+    .expect("write mcp.json");
+    sandbox.write_settings(json!({ "mcp": { "enabled": ["cu"] } }));
+    let session = "perm-mcp-session";
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    crate::config::set_session_workspace(session, Some(project.clone()));
+    let manager = crate::mcp::manager();
+    manager.acquire(session);
+    assert!(
+        wait_tools(3),
+        "MCP tools did not appear: {:?}",
+        crate::mcp::get_server_status()
+    );
+
+    // readOnlyHint: true → 三档模式都放行、不弹框
+    for mode in ["manual", "risk", "auto"] {
+        assert_eq!(
+            decide("mcp__cu__capabilities", &json!({}), mode, CWD),
+            Decision::Allow,
+            "read-only MCP tool must pass in {mode}"
+        );
+    }
+
+    // MCP 工具遵循 agent mode，不归入破坏性操作：manual 弹确认框、risk / auto 放行
+    assert_eq!(
+        decide("mcp__cu__click", &json!({}), "manual", CWD),
+        Decision::Ask
+    );
+    assert_eq!(
+        decide("mcp__cu__click", &json!({}), "risk", CWD),
+        Decision::Allow
+    );
+    assert_eq!(
+        decide("mcp__cu__click", &json!({}), "auto", CWD),
+        Decision::Allow
+    );
+    assert!(!is_operation_risky("mcp__cu__click", &json!({})));
+    assert!(!is_operation_risky("mcp__cu__capabilities", &json!({})));
+    // 服务端注解仍记录在路由上（`destructiveHint: true` 可被其它消费方读取）
+    assert!(crate::mcp::is_destructive("mcp__cu__click"));
+    assert!(!crate::mcp::is_destructive("mcp__cu__capabilities"));
+
+    // 无注解的 MCP 工具同口径：manual 弹框，risk / auto 放行
+    assert_eq!(
+        decide("mcp__cu__neutral", &json!({}), "manual", CWD),
+        Decision::Ask
+    );
+    assert_eq!(
+        decide("mcp__cu__neutral", &json!({}), "risk", CWD),
+        Decision::Allow
+    );
+    assert_eq!(
+        decide("mcp__cu__neutral", &json!({}), "auto", CWD),
+        Decision::Allow
+    );
+    assert!(!is_operation_risky("mcp__cu__neutral", &json!({})));
+
+    // resolve_tool_permission 同口径：risk 也放行，manual 才询问
+    let workspace = crate::tools::WorkViewState::workspace();
+    let (perm, _display) =
+        resolve_tool_permission("mcp__cu__click", &json!({}), "risk", CWD, "", &workspace);
+    assert_eq!(perm["behavior"], "allow");
+    let (perm, _display) =
+        resolve_tool_permission("mcp__cu__click", &json!({}), "manual", CWD, "", &workspace);
+    assert_eq!(perm["behavior"], "ask");
+    let (perm, _display) =
+        resolve_tool_permission("mcp__cu__click", &json!({}), "auto", CWD, "", &workspace);
+    assert_eq!(perm["behavior"], "allow");
+    let (perm, _display) = resolve_tool_permission(
+        "mcp__cu__capabilities",
+        &json!({}),
+        "manual",
+        CWD,
+        "",
+        &workspace,
+    );
+    assert_eq!(perm["behavior"], "allow");
+
+    // 确认文案：服务器名 + 工具名 + 完整入参（长文本不截断、按纯文本展示）
+    let long_text = format!("{}\nsecond line", "x".repeat(200));
+    let args = json!({ "window": "win-1", "text": long_text });
+    let message = ask_message("mcp__cu__click", &args, CWD, &workspace);
+    assert!(message.contains("cu"), "{message}");
+    assert!(message.contains("click"), "{message}");
+    assert!(
+        message.contains(&long_text),
+        "长文本入参不应截断: {message}"
+    );
+    assert!(message.contains("win-1"), "{message}");
+
+    crate::mcp::shutdown();
+    crate::mcp::reset_manager();
+    let _ = project;
+}

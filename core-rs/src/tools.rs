@@ -77,7 +77,7 @@ pub const READ_MAX_RESULT_CHARS: usize = 10 * 1024;
 /// `READ_MAX_RESULT_CHARS`。
 const READ_FOOTER_RESERVE_CHARS: usize = 160;
 /// 图片文件上限（15MB，对齐 `Read.ts` 的 `MAX_IMAGE_SIZE_BYTES`）
-const READ_MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+pub(crate) const READ_MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 /// 工具结果上限：前 2K + 后 2K
 pub const TOOL_RESULT_HEAD: usize = 2048;
 pub const TOOL_RESULT_TAIL: usize = 2048;

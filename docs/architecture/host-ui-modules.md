@@ -78,6 +78,12 @@ last_reviewed: 2026-11-16
 调用方：`WebViewUI.requestUserChoice`（`CoreRequest.userChoice` 的处理方）与
 `WebviewMessageHandler.handleRespondUserChoice`（响应回填）。
 
+MCP elicitation（`core-rs/src/mcp.rs` 的 `elicitation_user_choice_options` /
+`elicitation_response_from_choice`）复用同一条 `permission` 形态的用户选择链路：服务端的
+`elicitation/create` 在 `message` 与 `requestedSchema` 上转成 `message` + `choices`（枚举单选
+取 `enum` / `enumNames`，布尔确认取允许 / 拒绝），用户点选后按 `index` 映射回 `accept` /
+`decline` / `cancel` 与 `content`；排队、作废与「用户取消视为拒绝」沿用本模块既有规则。
+
 ## 2. ToolHandler
 
 构造依赖：`{ host, postToWebview, userChoiceManager }`。`userChoiceManager` 只用于共享

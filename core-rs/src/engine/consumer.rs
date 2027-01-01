@@ -443,7 +443,22 @@ pub(crate) fn execute_tool(
     // MCP 工具（`mcp__<server>__<tool>`）不在内置工具表里：必须先分流，
     // 否则会落到 `tools::execute` 的兜底分支被报成「工具不存在」。
     if crate::mcp::is_mcp_tool(tool_name) {
-        return crate::mcp::execute_tool(tool_name, effective_input);
+        // specs/072 FR-010 / FR-012：把既有的 userChoice 通道接到 elicitation，
+        // 并带上会话取消标记（中止时向服务器发 notifications/cancelled）。
+        let elicitation = context.user_choice.clone().map(|callback| {
+            Arc::new(move |message: &str, schema: &Value| -> Value {
+                let options = crate::mcp::elicitation_user_choice_options(message, schema);
+                match callback(&options) {
+                    Ok(result) => crate::mcp::elicitation_response_from_choice(schema, &result),
+                    Err(_) => json!({ "action": "cancel" }),
+                }
+            }) as crate::mcp::ElicitationHandler
+        });
+        let mcp_ctx = crate::mcp::ToolCallContext {
+            cancel: context.cancel.clone(),
+            elicitation,
+        };
+        return crate::mcp::execute_tool_with_context(tool_name, effective_input, &mcp_ctx);
     }
     tools::execute(tool_name, effective_input, &context)
 }

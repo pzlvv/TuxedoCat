@@ -31,6 +31,7 @@ import type { CoreChannelCloseMode } from './Client.js';
 import { Client, type OpenedCoreChannel } from './Client.js';
 import type { Connection } from './Connection.js';
 import { primeHostLocale, readUiLanguage } from './coreFacts.js';
+import { maintainComputerUseMcpForLocalCore } from './computerUseMcp.js';
 import { getSettingsStore, type SettingsStore } from './SettingsStore.js';
 import { resolveCoreBinary } from './standalone/coreBinary.js';
 import { CoreDaemon, SSH_DAEMON_LINK_TIMEOUT_MS, type CoreDaemonLinkOpener } from './standalone/CoreDaemon.js';
@@ -132,6 +133,15 @@ export function bootstrapCore(
   // ── 0. 配置：读宿主自己的 settings.json / mcp.json（同步，webview 首帧要同步取值）──
   // 配置归 UI（`docs/architecture/core-ui-separation.md` 第 4 节）：两种装配都读宿主自己的文件，
   // 之后由 `SettingsStore` 的订阅把变更推给各 Connection。
+  //
+  // 读取 mcp.json 之前先做 `computer-use` 条目增量维护（specs/072 FR-014）：仅 Windows，
+  // 解析本机 Core 产物后把条目写入/刷新到用户配置目录的 mcp.json（默认未启用，不碰
+  // settings.json 的 mcp.enabled）；失败只记日志、不中断启动，同一次启动的读取即生效。
+  try {
+    maintainComputerUseMcpForLocalCore(options.extensionPath, (message) => log(message));
+  } catch (error) {
+    log(`[bootstrap] mcp.json maintenance threw: ${String(error)}`);
+  }
   const settingsStore = getSettingsStore();
   try {
     settingsStore.loadSync();

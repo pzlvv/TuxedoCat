@@ -328,10 +328,20 @@ UI 推快照的时机只有三处，全部收敛到 `SettingsStore`：
 锁只保证**协作进程**之间的互斥；写入本身仍必须原子，否则不遵守约定的读者照样会看到
 半截文件。
 
+`mcp.json` 的增量维护（部署 / 宿主准备时写入 `computer-use` 条目）遵守同一组写安全要素：
+跨进程锁 + 读不出（解析失败）拒绝写 + 原子落盘（Windows 占用退避重试）+ 内容未变不落盘；
+写入失败保留原文件并在输出 / 日志报告，不中断安装或启动（三语言同一口径的实现见
+[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
+
 ### 4.7 MCP 配置
 
 - `mcp.json` 由 UI 解析、规范化，随快照一次下发（`mcpServers`）。
 - 解析失败或文件缺失时按空表处理并记日志；这是 UI 侧行为，Core 不参与。
+- Windows 上部署 / 准备本机 Core（TUI 安装器安装或升级后，以及 VS Code / Electron / TUI /
+  PyCharm 解析本机 Core 产物后、读取 `mcp.json` 之前）按托管规则增量维护 `computer-use`
+  条目：保留既有条目与顺序、托管形态刷新 `command[0]`、用户改写原样保留、默认未启用（不改
+  `settings.json` 的 `mcp.enabled`、不写会话 `meta.json`）；非 Windows 与 SSH 远端不改写。
+  快照字段不变。
 - Core 侧的 MCP 子进程生命周期不变（[docs/core/standalone-core.md 第 7 节](../core/standalone-core.md#7-事实归属)）。
 
 ### 4.8 文本语言

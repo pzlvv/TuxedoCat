@@ -50,13 +50,47 @@ pub struct McpToolDefinition {
     pub annotations: Option<Value>,
 }
 
+/// `tools/call` 结果里的结构化内容块（`specs/072-computer-use/spec.md` FR-010）
+#[derive(Clone, Debug, PartialEq)]
+pub enum McpContentBlock {
+    Text(String),
+    Image { mime_type: String, data: String },
+}
+
 /// `tools/call` 的结果
 #[derive(Clone, Debug, PartialEq)]
 pub struct McpCallResult {
     /// 展平后的文本输出
     pub text: String,
+    /// 结构化内容块（文本 + 图片，按原顺序）
+    pub blocks: Vec<McpContentBlock>,
     /// 服务器是否标记为错误
     pub is_error: bool,
+}
+
+/// 服务器 → 客户端的 `elicitation/create` 处理回调：入参 message + requestedSchema，
+/// 返回 `{ action, content }`（由引擎映射到既有用户选择界面）。
+pub type ElicitationHandler = Arc<dyn Fn(&str, &Value) -> Value + Send + Sync>;
+
+/// 一次 MCP 工具调用的运行时上下文（取消 + elicitation）
+#[derive(Clone, Default)]
+pub struct ToolCallContext {
+    pub cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    pub elicitation: Option<ElicitationHandler>,
+}
+
+impl ToolCallContext {
+    pub fn none() -> ToolCallContext {
+        ToolCallContext::default()
+    }
+}
+
+/// 取消时客户端返回的错误前缀（引擎据此产出 `ToolOutcome::Canceled`）
+pub const MCP_CANCELLED_PREFIX: &str = "[mcp-canceled]";
+
+/// 是否为「被用户取消」的错误文本
+pub fn is_canceled_error(error: &str) -> bool {
+    error.starts_with(MCP_CANCELLED_PREFIX)
 }
 
 /// 进程意外退出（崩溃 / 被 kill）时的回调；主动 `stop()` 不触发。
@@ -79,7 +113,56 @@ pub trait McpClient: Send + Sync {
     fn stop(&self);
     /// 调用某个工具
     fn call_tool(&self, tool_name: &str, args: &Value) -> Result<McpCallResult, String>;
+    /// `initialize` 响应里的 `instructions`（无则 None）
+    fn get_instructions(&self) -> Option<String> {
+        None
+    }
+    /// 带取消与 elicitation 上下文的工具调用（默认退回 `call_tool`）
+    fn call_tool_with_context(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        _ctx: &ToolCallContext,
+    ) -> Result<McpCallResult, String> {
+        self.call_tool(tool_name, args)
+    }
 }
+
+/// 校验 `tools/call` 响应结构是否符合 MCP 规范（缺 `content` / 类型非法 → 工具错误）
+pub fn validate_tool_call_result(result: &Value) -> Result<(), String> {
+    let Some(object) = result.as_object() else {
+        return Err(format!(
+            "MCP tools/call 响应不是 JSON 对象：{}",
+            js_json_stringify(result)
+        ));
+    };
+    let Some(content) = object.get("content") else {
+        return Err("MCP tools/call 响应缺少 content 数组".to_string());
+    };
+    let Some(blocks) = content.as_array() else {
+        return Err("MCP tools/call 响应的 content 不是数组".to_string());
+    };
+    for block in blocks {
+        let Some(block_object) = block.as_object() else {
+            return Err("MCP tools/call 响应的 content 含有非对象块".to_string());
+        };
+        if !block_object
+            .get("type")
+            .map(Value::is_string)
+            .unwrap_or(false)
+        {
+            return Err("MCP tools/call 响应的内容块缺少字符串 type".to_string());
+        }
+    }
+    if let Some(is_error) = object.get("isError") {
+        if !is_error.is_boolean() && !is_error.is_null() {
+            return Err("MCP tools/call 响应的 isError 不是布尔值".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// 省略的原 `is_js_object` 等价实现：MCP 结果块按对象解析
 
 /// JS `JSON.stringify` 口径的序列化（实现已收敛到 `util::js_json_stringify`，
 /// 这里保留同名入口，MCP 单测与调用点无需改动）。
@@ -99,6 +182,7 @@ pub fn normalize_mcp_call_result(result: &Value) -> McpCallResult {
         .unwrap_or(&[]);
 
     let mut parts: Vec<String> = Vec::new();
+    let mut structured: Vec<McpContentBlock> = Vec::new();
     for block in blocks {
         // JS `typeof block !== 'object'` 会把数组也放进来（数组的 typeof 是 'object'）
         if !is_js_object(block) {
@@ -107,12 +191,13 @@ pub fn normalize_mcp_call_result(result: &Value) -> McpCallResult {
         let item = block;
         match item.get("type").and_then(Value::as_str) {
             Some("text") if item.get("text").map(Value::is_string).unwrap_or(false) => {
-                parts.push(
-                    item.get("text")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                );
+                let text = item
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                structured.push(McpContentBlock::Text(text.clone()));
+                parts.push(text);
             }
             Some("image") => {
                 let mime = item
@@ -120,6 +205,17 @@ pub fn normalize_mcp_call_result(result: &Value) -> McpCallResult {
                     .and_then(Value::as_str)
                     .unwrap_or("unknown");
                 parts.push(format!("[image {mime}]"));
+                if let (Some(mime_type), Some(data)) = (
+                    item.get("mimeType").and_then(Value::as_str),
+                    item.get("data").and_then(Value::as_str),
+                ) {
+                    if !mime_type.is_empty() && !data.is_empty() {
+                        structured.push(McpContentBlock::Image {
+                            mime_type: mime_type.to_string(),
+                            data: data.to_string(),
+                        });
+                    }
+                }
             }
             Some("resource") => {
                 let resource = item.get("resource");
@@ -151,7 +247,11 @@ pub fn normalize_mcp_call_result(result: &Value) -> McpCallResult {
     } else {
         parts.join("\n")
     };
-    McpCallResult { text, is_error }
+    McpCallResult {
+        text,
+        blocks: structured,
+        is_error,
+    }
 }
 
 /// JS `typeof value === 'object'` 且非 `null`（数组也算对象）。
@@ -256,6 +356,10 @@ struct StdioState {
     child: Option<Child>,
     on_exit: Option<ExitCallback>,
     tools: Vec<McpToolDefinition>,
+    /// initialize 响应里的 instructions（无则 None）
+    instructions: Option<String>,
+    /// 本次工具调用期间注册的 elicitation 处理器
+    elicitation: Option<ElicitationHandler>,
 }
 
 struct StdioShared {
@@ -285,6 +389,8 @@ impl McpStdioClient {
                     child: None,
                     on_exit: None,
                     tools: Vec::new(),
+                    instructions: None,
+                    elicitation: None,
                 }),
             }),
             command: command.to_vec(),
@@ -362,19 +468,89 @@ impl McpStdioClient {
     }
 
     fn initialize(&self) -> Result<(), String> {
-        self.send_request(
+        let result = self.send_request(
             "initialize",
             &json!({
                 "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
+                // 本地 stdio 传输声明 elicitation 能力（HTTP 不声明，行为保持现状）
+                "capabilities": { "elicitation": {} },
                 "clientInfo": { "name": EXTENSION_NAME, "version": "1.0.0" },
             }),
             CONTROL_TIMEOUT_MS,
         )?;
+        let instructions = result
+            .get("instructions")
+            .and_then(Value::as_str)
+            .map(|text| text.to_string())
+            .filter(|text| !text.trim().is_empty());
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            state.instructions = instructions;
+            state.initialized = true;
+        }
         // 握手完成的确认通知（无 id，不需要响应）
         self.send_notification("notifications/initialized", None)?;
-        self.shared.state.lock().unwrap().initialized = true;
         Ok(())
+    }
+
+    /// 带取消轮询的请求：取消时向服务器发 `notifications/cancelled` 并立即返回
+    fn send_request_cancellable(
+        &self,
+        method: &str,
+        params: &Value,
+        timeout_ms: u64,
+        cancel: Option<&Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<Value, String> {
+        let id = {
+            let mut state = self.shared.state.lock().unwrap();
+            let id = state.next_id;
+            state.next_id += 1;
+            id
+        };
+        let (sender, receiver) = mpsc::channel::<Result<Value, String>>();
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            state.pending.insert(id, sender);
+        }
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        if let Err(err) = self.write(&message) {
+            self.shared.state.lock().unwrap().pending.remove(&id);
+            return Err(err);
+        }
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if let Some(flag) = cancel {
+                if flag.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.shared.state.lock().unwrap().pending.remove(&id);
+                    let _ = self.send_notification(
+                        "notifications/cancelled",
+                        Some(&json!({ "requestId": id, "reason": "user abort" })),
+                    );
+                    return Err(format!("{MCP_CANCELLED_PREFIX} the operation was canceled"));
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                self.shared.state.lock().unwrap().pending.remove(&id);
+                return Err(format!(
+                    "MCP server \"{}\" 请求 {method} 超时（{timeout_ms}ms）",
+                    self.name()
+                ));
+            }
+            let slice = (deadline - now).min(Duration::from_millis(20));
+            match receiver.recv_timeout(slice) {
+                Ok(result) => return result,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(format!("MCP server \"{}\" 进程已退出", self.name()));
+                }
+            }
+        }
     }
 }
 
@@ -444,6 +620,8 @@ impl McpClient for McpStdioClient {
             state.running = true;
             state.initialized = false;
             state.tools.clear();
+            state.instructions = None;
+            state.elicitation = None;
         }
 
         // stderr 逐行记日志
@@ -520,7 +698,20 @@ impl McpClient for McpStdioClient {
         let _ = child.wait();
     }
 
+    fn get_instructions(&self) -> Option<String> {
+        self.shared.state.lock().unwrap().instructions.clone()
+    }
+
     fn call_tool(&self, tool_name: &str, args: &Value) -> Result<McpCallResult, String> {
+        self.call_tool_with_context(tool_name, args, &ToolCallContext::none())
+    }
+
+    fn call_tool_with_context(
+        &self,
+        tool_name: &str,
+        args: &Value,
+        ctx: &ToolCallContext,
+    ) -> Result<McpCallResult, String> {
         if !self.is_running() {
             let reason = self.get_exit_reason();
             return Err(format!(
@@ -531,11 +722,19 @@ impl McpClient for McpStdioClient {
                     .unwrap_or_default()
             ));
         }
-        let result = self.send_request(
+        {
+            let mut state = self.shared.state.lock().unwrap();
+            state.elicitation = ctx.elicitation.clone();
+        }
+        let result = self.send_request_cancellable(
             "tools/call",
             &json!({ "name": tool_name, "arguments": args }),
             CALL_TIMEOUT_MS,
-        )?;
+            ctx.cancel.as_ref(),
+        );
+        self.shared.state.lock().unwrap().elicitation = None;
+        let result = result?;
+        validate_tool_call_result(&result)?;
         Ok(normalize_mcp_call_result(&result))
     }
 }
@@ -612,13 +811,33 @@ fn handle_line(shared: &StdioShared, line: &str) {
     let id = message.get("id");
 
     if let Some(method) = method {
-        // 服务器反向请求：回绝，避免其一直等待
+        // 服务器反向请求：elicitation/create 交给本次调用的处理器，其余回绝
         if let Some(id) = id.filter(|value| !value.is_null()) {
-            let reply = json!({
-                "jsonrpc": "2.0",
-                "id": id.clone(),
-                "error": { "code": -32601, "message": format!("Method not found: {method}") },
-            });
+            let reply = if method == "elicitation/create" {
+                let handler = shared.state.lock().unwrap().elicitation.clone();
+                let params = message.get("params").cloned().unwrap_or(Value::Null);
+                let elicitation_message =
+                    params.get("message").and_then(Value::as_str).unwrap_or("");
+                let schema = params
+                    .get("requestedSchema")
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let result = match handler {
+                    Some(handler) => handler(elicitation_message, &schema),
+                    None => json!({ "action": "decline" }),
+                };
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id.clone(),
+                    "result": result,
+                })
+            } else {
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id.clone(),
+                    "error": { "code": -32601, "message": format!("Method not found: {method}") },
+                })
+            };
             let stdin = {
                 let state = shared.state.lock().unwrap();
                 state.stdin.as_ref().map(Arc::clone)
@@ -1043,6 +1262,17 @@ impl McpManager {
         tool_name: &str,
         args: &Value,
     ) -> Result<McpCallResult, String> {
+        self.call_tool_with_context(server_name, tool_name, args, &ToolCallContext::none())
+    }
+
+    /// 带取消 / elicitation 上下文的一次工具调用
+    pub fn call_tool_with_context(
+        &self,
+        server_name: &str,
+        tool_name: &str,
+        args: &Value,
+        ctx: &ToolCallContext,
+    ) -> Result<McpCallResult, String> {
         let running = {
             let state = self.state.lock().unwrap();
             state
@@ -1099,7 +1329,34 @@ impl McpManager {
                     .unwrap_or_default()
             ));
         }
-        client.call_tool(tool_name, args)
+        client.call_tool_with_context(tool_name, args, ctx)
+    }
+
+    /// 给定服务器集合里各自 `initialize.instructions`（非空才返回，按启用顺序）
+    pub fn instructions_for_servers(
+        &self,
+        enabled_servers: &HashSet<String>,
+    ) -> Vec<(String, String)> {
+        let state = self.state.lock().unwrap();
+        let mut result: Vec<(String, String)> = Vec::new();
+        for runtime in &state.servers {
+            if !enabled_servers.contains(&runtime.name) {
+                continue;
+            }
+            let Some(client) = runtime.client.as_ref() else {
+                continue;
+            };
+            if !client.is_running() {
+                continue;
+            }
+            if let Some(instructions) = client.get_instructions() {
+                let trimmed = instructions.trim();
+                if !trimmed.is_empty() {
+                    result.push((runtime.name.clone(), trimmed.to_string()));
+                }
+            }
+        }
+        result
     }
 
     /// 各服务器的运行时状态，供 UI 展示
@@ -1818,9 +2075,10 @@ pub fn is_concurrency_safe(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 该 MCP 工具是否具破坏性（对齐 `isDestructive: () => destructiveHint`）。
+/// 该 MCP 工具是否声明了 `destructiveHint: true`（注解原样记录在工具路由上）。
 ///
-/// MCP 工具接入权限判定前保留该契约入口，暂无生产调用方。
+/// 权限层不再用它做 `risk` 拦截：MCP 工具遵循 agent mode（`manual` 询问、`risk` /
+/// `auto` 放行，`docs/features/computer-use.md` FR-009），该读取器保留为注解契约入口。
 #[allow(dead_code)]
 pub fn is_destructive(name: &str) -> bool {
     manager_if_created()
@@ -1829,13 +2087,183 @@ pub fn is_destructive(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 暴露工具名 → `(server, tool)`：优先管理器路由，其次按 `mcp__<server>__<tool>` 拆
+pub fn resolve_tool_label(name: &str) -> (String, String) {
+    if let Some(pair) = manager_if_created().and_then(|manager| manager.resolve_tool(name)) {
+        return pair;
+    }
+    let rest = name.strip_prefix("mcp__").unwrap_or(name);
+    match rest.split_once("__") {
+        Some((server, tool)) => (server.to_string(), tool.to_string()),
+        None => (String::new(), rest.to_string()),
+    }
+}
+
+/// 该会话启用服务器里各自的 `instructions`（按启用顺序；供系统提示词注入）
+pub fn instructions_for_session(session_id: &str) -> Vec<(String, String)> {
+    let enabled: HashSet<String> = mcp_config::read_enabled_mcps(Some(session_id))
+        .into_iter()
+        .collect();
+    manager_if_created()
+        .map(|manager| manager.instructions_for_servers(&enabled))
+        .unwrap_or_default()
+}
+
+/// 只保留「该服务器的工具确实进入当前会话工具清单」的 `instructions`
+pub fn instructions_for_tools(
+    instructions: &[(String, String)],
+    tools: &[Value],
+) -> Vec<(String, String)> {
+    instructions
+        .iter()
+        .filter(|(server, _)| {
+            let prefix = format!("mcp__{}__", sanitize_name_part(server));
+            tools.iter().any(|tool| {
+                tool.get("name")
+                    .and_then(Value::as_str)
+                    .map(|name| name.starts_with(&prefix))
+                    .unwrap_or(false)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+// ==================== MCP elicitation ↔ 既有用户选择 ====================
+
+enum ElicitationProperty {
+    Enum {
+        values: Vec<String>,
+        labels: Vec<String>,
+    },
+    Boolean,
+    Other,
+}
+
+fn primary_elicitation_property(schema: &Value) -> Option<(String, ElicitationProperty)> {
+    let properties = schema.get("properties")?.as_object()?;
+    let (name, property) = properties.iter().next()?;
+    let kind = property.get("type").and_then(Value::as_str).unwrap_or("");
+    if kind == "string" {
+        if let Some(values) = property.get("enum").and_then(Value::as_array) {
+            let values: Vec<String> = values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|value| value.to_string())
+                .collect();
+            if !values.is_empty() {
+                let labels: Vec<String> = property
+                    .get("enumNames")
+                    .and_then(Value::as_array)
+                    .map(|names| {
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(|label| label.to_string())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                return Some((name.clone(), ElicitationProperty::Enum { values, labels }));
+            }
+        }
+        return Some((name.clone(), ElicitationProperty::Other));
+    }
+    if kind == "boolean" {
+        return Some((name.clone(), ElicitationProperty::Boolean));
+    }
+    Some((name.clone(), ElicitationProperty::Other))
+}
+
+/// `elicitation/create`（message + requestedSchema）→ 既有用户选择选项（permission 形态）
+pub fn elicitation_user_choice_options(message: &str, requested_schema: &Value) -> Value {
+    let mut choices: Vec<Value> = Vec::new();
+    if let Some((_, property)) = primary_elicitation_property(requested_schema) {
+        match property {
+            ElicitationProperty::Enum { values, labels } => {
+                for (index, value) in values.iter().enumerate() {
+                    let label = labels.get(index).cloned().unwrap_or_else(|| value.clone());
+                    choices.push(json!({ "label": label, "description": value }));
+                }
+            }
+            ElicitationProperty::Boolean => {
+                choices.push(json!({ "label": "允许", "description": "允许本连接使用该系统权限" }));
+                choices.push(json!({ "label": "拒绝", "description": "拒绝本次请求" }));
+            }
+            ElicitationProperty::Other => {}
+        }
+    }
+    if choices.is_empty() {
+        choices.push(json!({ "label": "允许", "description": "接受" }));
+        choices.push(json!({ "label": "拒绝", "description": "拒绝" }));
+    }
+    json!({
+        "kind": "permission",
+        "toolName": "MCP elicitation",
+        "message": message,
+        "choices": choices,
+    })
+}
+
+/// 用户选择结果（`{index, reply?}`）→ `elicitation/create` 响应 `{action, content}`
+pub fn elicitation_response_from_choice(requested_schema: &Value, result: &Value) -> Value {
+    if result.get("error").is_some() {
+        return json!({ "action": "cancel" });
+    }
+    let Some(index) = result.get("index").and_then(Value::as_i64) else {
+        return json!({ "action": "decline" });
+    };
+    if index < 0 {
+        return json!({ "action": "cancel" });
+    }
+    let primary = primary_elicitation_property(requested_schema);
+    match primary {
+        Some((name, ElicitationProperty::Enum { values, .. })) => {
+            match values.get(index as usize) {
+                Some(value) => {
+                    let mut content = Map::new();
+                    content.insert(name, json!(value));
+                    json!({ "action": "accept", "content": Value::Object(content) })
+                }
+                None => json!({ "action": "decline" }),
+            }
+        }
+        Some((name, ElicitationProperty::Boolean)) => {
+            if index == 0 {
+                let mut content = Map::new();
+                content.insert(name, json!(true));
+                json!({ "action": "accept", "content": Value::Object(content) })
+            } else {
+                json!({ "action": "decline" })
+            }
+        }
+        _ => {
+            if index == 0 {
+                json!({ "action": "accept", "content": {} })
+            } else {
+                json!({ "action": "decline" })
+            }
+        }
+    }
+}
+
 /// 执行一个 MCP 工具调用，返回与内置工具同形的 [`crate::tools::ToolOutcome`]。
 ///
 /// 工具调用的行为契约：
 /// - 成功 / `isError` 都走「成功」通道（`mapToolResultToToolResultBlockParam` 只给
 ///   错误内容加 `[MCP error] ` 前缀，不设 `is_error`）；空文本兜底 `(no output)`；
-/// - 转发失败（服务器未运行 / 超时等）走错误通道。
+/// - 结果含 `image` 块时按「文本 + 图片块」结构化输出（`specs/072-computer-use/spec.md`
+///   FR-010），顺序与服务器返回一致；
+/// - 转发失败（服务器未运行 / 超时等）走错误通道；用户取消走 `Canceled`。
 pub fn execute_tool(name: &str, input: &Value) -> crate::tools::ToolOutcome {
+    execute_tool_with_context(name, input, &ToolCallContext::none())
+}
+
+/// 带运行时上下文（取消 + elicitation）的 MCP 工具执行入口
+pub fn execute_tool_with_context(
+    name: &str,
+    input: &Value,
+    ctx: &ToolCallContext,
+) -> crate::tools::ToolOutcome {
     use crate::tools::ToolOutcome;
 
     let args = if input.is_object() {
@@ -1849,24 +2277,48 @@ pub fn execute_tool(name: &str, input: &Value) -> crate::tools::ToolOutcome {
     let Some((server, tool)) = manager.resolve_tool(name) else {
         return ToolOutcome::Error(format!("MCP tool \"{name}\" 未注册"));
     };
-    match manager.call_tool(&server, &tool, &args) {
+    match manager.call_tool_with_context(&server, &tool, &args, ctx) {
         Ok(result) => {
+            let has_image = result
+                .blocks
+                .iter()
+                .any(|block| matches!(block, McpContentBlock::Image { .. }));
+            if result.is_error {
+                let text = if result.text.is_empty() {
+                    "(no output)".to_string()
+                } else {
+                    result.text
+                };
+                return ToolOutcome::Success(format!("[MCP error] {text}"));
+            }
+            if has_image {
+                let mut blocks: Vec<Value> = Vec::new();
+                for block in &result.blocks {
+                    match block {
+                        McpContentBlock::Text(text) => {
+                            blocks.push(json!({ "type": "text", "text": text }))
+                        }
+                        McpContentBlock::Image { mime_type, data } => blocks.push(json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": mime_type,
+                                "data": data,
+                            },
+                        })),
+                    }
+                }
+                return ToolOutcome::SuccessBlocks(Value::Array(blocks));
+            }
             let text = if result.text.is_empty() {
                 "(no output)".to_string()
             } else {
                 result.text
             };
-            let content = if result.is_error {
-                format!("[MCP error] {text}")
-            } else {
-                text
-            };
-            let content = if content.is_empty() {
-                "(no output)".to_string()
-            } else {
-                content
-            };
-            ToolOutcome::Success(content)
+            ToolOutcome::Success(text)
+        }
+        Err(err) if is_canceled_error(&err) => {
+            ToolOutcome::Canceled(crate::engine::INTERRUPTED_MESSAGE.to_string())
         }
         Err(err) => ToolOutcome::Error(err),
     }

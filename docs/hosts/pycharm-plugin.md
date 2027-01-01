@@ -39,6 +39,11 @@ last_reviewed: 2026-10-31
   按形状无关传递；就绪前发送的请求会被 core 拒收且无应答帧，requestCore 先等
   coreReady 再发。历史列表为工作区维度（core 对 workspacePath 做归一化 + 多候选
   目录回退，跨宿主共享同一份会话）。
+- Windows 上 `SettingsStore` 在 `loadSync()` 读取 `mcp.json` 之前由
+  `SettingsStore.maintainComputerUseMcpEntry`（`McpIncrement.kt`）按托管规则增量维护
+  `computer-use` 条目（指向解析到的本机 Core + `mcp-computer-use`，默认未启用、保留既有条目
+  与顺序、用户改写不覆盖、内容未变不落盘）；解析不到本机 Core 时跳过，维护失败只记日志
+  （[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
 
 ## 2. 面板承载与消息桥
 

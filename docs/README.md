@@ -118,6 +118,7 @@ US↔e2e 映射、specs/ 结构与闸门、缺陷规格、主题规格 frontmatt
 | `docs/features/bash-detach.md` | Bash 命令的 detach 豁免：后台化构造闸门、脱离管理的授权分级与两面文案 |
 | `docs/features/tui-installer.md` | TUI 版分发与 Core 部署安装程序 |
 | `docs/features/web-search.md` | 联网搜索与网页抓取（WebSearch / WebFetch 客户端工具） |
+| `docs/features/computer-use.md` | 电脑操控：Core 集成 Windows MCP 服务器（工具集、UIA 树与增量、窗口截图、输入投递与让路、授权、工具卡片、`mcp.json` 自动条目） |
 | `docs/features/ask-user-question.md` | AskUserQuestion 逐题提问：入参 / 答案 / 逐页选择框 / 错误路径 |
 | `docs/features/todo-list.md` | 会话 Todo 清单：Core 持有与重建、索取与推送、输入区任务进度按钮 |
 | `docs/features/skills.md` | 技能系统：四个发现根与 rank、frontmatter 字段、两个调用开关、模型名单与注入路径、同名仲裁 |
