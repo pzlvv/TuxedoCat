@@ -12,7 +12,7 @@ status: 已修
 ## 现状
 
 - 安装版启动后本机日志出现 `[computer-use] host environment is not provided yet` 与
-  `MCP server "computer-use" 进程已退出`（`~\\.tuxedo-cat\\logs\\tuxedo-cat.log`，`exit code 1`）。
+  `MCP server "computer-use" 进程已退出`（`~/<configDir>/logs/<logFileName>`，`exit code 1`）。
 - 根因两处：
   - `GrantStore::default_path()`（`core-rs/src/computer_use/consent.rs`）走
     `config::config_home()`，而该函数要求 `hostEnvironmentProvided` 已到达；
@@ -47,4 +47,4 @@ status: 已修
 | 回归用例（修复前） | `cd core-rs && cargo test --offline default_grant_store_resolves_without_host_environment` | 红 | 修复前 `run_grants_action` 在无宿主环境返回 `Err("host environment is not provided yet")`；安装版日志同时复现 exit code 1 |
 | 回归用例（修复后） | `cd core-rs && cargo test --offline default_grant_store_resolves_without_host_environment` | 绿 | 通过 |
 | 既有回归 | `cd core-rs && cargo test --offline computer_use_tests` | 绿 | 28 通过 / 0 失败 |
-| 真实子进程握手 | `resources/core/x64-win32/tuxedo-cat-core.exe mcp-computer-use`（干净 HOME，无宿主环境） | 绿 | `initialize` / `tools/list` / `tools/call capabilities` 正常应答，EOF 后 exit 0 |
+| 真实子进程握手 | `resources/core/x64-win32/<core.binaryName>.exe mcp-computer-use`（干净 HOME，无宿主环境） | 绿 | `initialize` / `tools/list` / `tools/call capabilities` 正常应答，EOF 后 exit 0 |
