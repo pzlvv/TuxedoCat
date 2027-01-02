@@ -48,6 +48,10 @@ interface LabelSet {
   minimize: string;
   maximize: string;
   close: string;
+  /** 渲染视图代码块 / 行内代码的复制按钮文案 */
+  copy: string;
+  copied: string;
+  copyFailed: string;
 }
 
 /** 主进程对 diff 请求的应答（specs/040 FR-001） */
@@ -81,6 +85,9 @@ const DEFAULT_LABELS: LabelSet = {
   minimize: 'Minimize',
   maximize: 'Maximize',
   close: 'Close',
+  copy: '复制',
+  copied: '已复制',
+  copyFailed: '复制失败',
 };
 
 const state = {
@@ -267,6 +274,89 @@ function ensureEditor(): void {
   }
 }
 
+// ==================== 渲染视图代码复制 ====================
+
+/** 与 webview 代码块复制按钮同形的 stroke 图形（不依赖图标库） */
+const GLYPH_COPY =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" /></svg>';
+const GLYPH_CHECK =
+  '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.9" /></svg>';
+
+type CopyFeedback = 'idle' | 'copied' | 'failed';
+
+/**
+ * 给渲染正文里的 fenced 代码块加 hover 复制按钮（与 webview 的代码块复制
+ * 同一口径）：容器只包一层定位壳，按钮与代码文本并列而不是插入代码内部——
+ * 复制出来的文本与 DOM 里看到的代码完全一致；单个反引号的行内代码不挂按钮。
+ */
+function enhanceCodeCopy(): void {
+  for (const pre of Array.from(article.querySelectorAll('pre'))) {
+    const code = pre.querySelector('code');
+    if (!code) continue;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'code-block';
+    pre.replaceWith(wrapper);
+    wrapper.appendChild(pre);
+    wrapper.appendChild(createCopyButton(code));
+  }
+}
+
+function createCopyButton(code: HTMLElement): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'md-copy-btn';
+  const icon = document.createElement('span');
+  icon.className = 'md-copy-icon';
+  const label = document.createElement('span');
+  label.className = 'md-copy-label';
+  button.append(icon, label);
+
+  let resetTimer: number | undefined;
+  const apply = (feedback: CopyFeedback): void => {
+    const text =
+      feedback === 'copied' ? state.labels.copied
+        : feedback === 'failed' ? state.labels.copyFailed
+          : state.labels.copy;
+    icon.innerHTML = feedback === 'copied' ? GLYPH_CHECK : GLYPH_COPY;
+    label.textContent = text;
+    button.title = text;
+    button.setAttribute('aria-label', text);
+    button.classList.toggle('copied', feedback === 'copied');
+    button.classList.toggle('failed', feedback === 'failed');
+  };
+  apply('idle');
+
+  const finish = (feedback: CopyFeedback): void => {
+    apply(feedback);
+    // 复制结果只保留 2 秒（与 webview 代码块复制反馈同口径）
+    resetTimer = window.setTimeout(() => {
+      apply('idle');
+      resetTimer = undefined;
+    }, 2000);
+  };
+
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (resetTimer !== undefined) {
+      window.clearTimeout(resetTimer);
+      resetTimer = undefined;
+    }
+    const text = code.textContent ?? '';
+    const clipboard = navigator.clipboard;
+    if (!clipboard) {
+      finish('failed');
+      return;
+    }
+    void clipboard.writeText(text).then(
+      () => finish('copied'),
+      () => finish('failed'),
+    );
+  });
+
+  return button;
+}
+
 // ==================== 刷新（specs/018：三档视图都跟随源文件刷新） ====================
 
 function onRefresh(data: { bodyHtml?: unknown; text?: unknown }): void {
@@ -277,6 +367,7 @@ function onRefresh(data: { bodyHtml?: unknown; text?: unknown }): void {
   const scrolling = document.scrollingElement;
   const scrollTop = scrolling?.scrollTop ?? window.scrollY;
   article.innerHTML = state.bodyHtml;
+  enhanceCodeCopy();
   if (state.mode === 'rendered') {
     if (scrolling) scrolling.scrollTop = scrollTop;
     else window.scrollTo(0, scrollTop);
@@ -371,6 +462,9 @@ function onInit(data: MarkdownInitData): void {
     minimize: asString(data.labels?.minimize, state.labels.minimize),
     maximize: asString(data.labels?.maximize, state.labels.maximize),
     close: asString(data.labels?.close, state.labels.close),
+    copy: asString(data.labels?.copy, state.labels.copy),
+    copied: asString(data.labels?.copied, state.labels.copied),
+    copyFailed: asString(data.labels?.copyFailed, state.labels.copyFailed),
   };
   state.sourceText = typeof data.text === 'string' ? data.text : '';
   state.bodyHtml = typeof data.bodyHtml === 'string' ? data.bodyHtml : '';
@@ -390,6 +484,7 @@ function onInit(data: MarkdownInitData): void {
   }
   buildTitlebar();
   article.innerHTML = state.bodyHtml;
+  enhanceCodeCopy();
   applyMode();
 }
 

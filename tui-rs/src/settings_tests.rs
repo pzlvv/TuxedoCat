@@ -431,3 +431,266 @@ fn compact_level_parses_and_lands_in_payload() {
         ]
     );
 }
+
+// ── specs/072 FR-014：mcp.json 的 computer-use 条目增量维护（三语言同一口径） ──
+
+fn mcp_temp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "tui-rs-mcp-increment-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn object_keys(value: &Value) -> Vec<&str> {
+    value
+        .as_object()
+        .unwrap_or_else(|| panic!("expected object: {value}"))
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+#[test]
+fn mcp_computer_use_entry_created_when_missing() {
+    let dir = mcp_temp_dir("create");
+    let mcp_path = dir.join("mcp.json");
+    let core = dir.join("bin").join("core.exe");
+    let core_text = core.to_string_lossy().to_string();
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, true).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::Created);
+    let text = fs::read_to_string(&mcp_path).unwrap();
+    assert!(text.ends_with('\n'));
+    let raw: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(object_keys(&raw), ["mcp"]);
+    let entry = &raw["mcp"][COMPUTER_USE_SERVER_NAME];
+    assert_eq!(
+        object_keys(entry),
+        ["type", "command"],
+        "新条目只有 type / command"
+    );
+    assert_eq!(entry["type"], json!("local"));
+    let command = entry["command"].as_array().unwrap();
+    assert_eq!(command.len(), 2);
+    assert_eq!(command[0].as_str(), Some(core_text.as_str()));
+    assert_eq!(command[1].as_str(), Some(COMPUTER_USE_SUBCOMMAND));
+    // 与既有解析器对接：mcp_servers() 读得到该条目，且默认未启用相关文件未被写
+    let mut store = SettingsStore::with_dir(dir.clone());
+    store.load();
+    let server = store
+        .mcp_servers()
+        .iter()
+        .find(|server| server.name == COMPUTER_USE_SERVER_NAME)
+        .expect("computer-use 条目应被既有解析器读到");
+    assert_eq!(server.kind, "local");
+    assert_eq!(
+        server.command,
+        vec![core_text.clone(), COMPUTER_USE_SUBCOMMAND.to_string()]
+    );
+    assert!(server.url.is_empty());
+    assert!(server.headers.is_empty());
+    assert!(server.environment.is_empty());
+    assert!(
+        !dir.join("settings.json").exists(),
+        "不该改写 settings.json"
+    );
+    assert!(!dir.join("meta.json").exists(), "不该写会话 meta.json");
+    assert!(!dir.join("mcp.json.lock").exists());
+    assert!(!dir.join("mcp.json.tmp").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_preserves_existing_keys_entries_and_order() {
+    let dir = mcp_temp_dir("preserve");
+    let mcp_path = dir.join("mcp.json");
+    fs::write(
+        &mcp_path,
+        "{\n  \"zeta\": \"keep\",\n  \"mcp\": {\n    \"alpha\": {\"type\": \"remote\", \"url\": \"https://x\"},\n    \"beta\": {\"type\": \"local\", \"command\": [\"npx\", \"-y\", \"server\"]}\n  }\n}\n",
+    )
+    .unwrap();
+    let core = dir.join("core.exe");
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, true).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::Updated);
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&mcp_path).unwrap()).unwrap();
+    assert_eq!(object_keys(&raw), ["zeta", "mcp"]);
+    let server_map = &raw["mcp"];
+    assert_eq!(
+        object_keys(server_map),
+        ["alpha", "beta", COMPUTER_USE_SERVER_NAME]
+    );
+    assert_eq!(
+        server_map["alpha"],
+        json!({"type": "remote", "url": "https://x"})
+    );
+    assert_eq!(
+        server_map["beta"],
+        json!({"type": "local", "command": ["npx", "-y", "server"]})
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_locates_server_map_like_parser() {
+    // 其次 mcpServers
+    let servers_root = json!({
+        "mcpServers": { "other": { "type": "local", "command": ["x"] } },
+        "top": 1
+    });
+    let merged = merge_computer_use_entry(Some(&servers_root), "C:/core.exe").unwrap();
+    assert_eq!(object_keys(&merged), ["mcpServers", "top"], "不新建 mcp 键");
+    assert_eq!(
+        object_keys(&merged["mcpServers"]),
+        ["other", COMPUTER_USE_SERVER_NAME]
+    );
+    // 否则根对象即映射
+    let root_map = json!({ "other": { "type": "remote", "url": "u" } });
+    let merged = merge_computer_use_entry(Some(&root_map), "C:/core.exe").unwrap();
+    assert_eq!(object_keys(&merged), ["other", COMPUTER_USE_SERVER_NAME]);
+    // mcp 不是对象时退化到 mcpServers（与 parse_mcp_server_definitions 同序）
+    let broken_mcp = json!({
+        "mcp": "bad",
+        "mcpServers": { "other": { "type": "local", "command": ["x"] } }
+    });
+    let merged = merge_computer_use_entry(Some(&broken_mcp), "C:/core.exe").unwrap();
+    assert_eq!(merged["mcp"], json!("bad"));
+    assert!(merged["mcpServers"][COMPUTER_USE_SERVER_NAME].is_object());
+}
+
+#[test]
+fn mcp_computer_use_entry_refreshes_managed_entry() {
+    let dir = mcp_temp_dir("refresh");
+    let mcp_path = dir.join("mcp.json");
+    fs::write(
+        &mcp_path,
+        "{\n  \"mcp\": {\n    \"computer-use\": {\n      \"type\": \"local\",\n      \"command\": [\"D:/old/core.exe\", \"mcp-computer-use\"]\n    },\n    \"tail\": {\"type\": \"local\", \"command\": [\"keep\"]}\n  }\n}\n",
+    )
+    .unwrap();
+    let core = dir.join("new-core.exe");
+    let core_text = core.to_string_lossy().to_string();
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, true).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::Updated);
+    let raw: Value = serde_json::from_str(&fs::read_to_string(&mcp_path).unwrap()).unwrap();
+    let server_map = &raw["mcp"];
+    assert_eq!(
+        object_keys(server_map),
+        [COMPUTER_USE_SERVER_NAME, "tail"],
+        "条目位置与顺序不变"
+    );
+    let entry = &server_map[COMPUTER_USE_SERVER_NAME];
+    let command = entry["command"].as_array().unwrap();
+    assert_eq!(command[0].as_str(), Some(core_text.as_str()));
+    assert_eq!(command[1].as_str(), Some(COMPUTER_USE_SUBCOMMAND));
+    assert_eq!(
+        server_map["tail"],
+        json!({"type": "local", "command": ["keep"]})
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_preserves_user_modified() {
+    let dir = mcp_temp_dir("user");
+    let mcp_path = dir.join("mcp.json");
+    let user_text = "{\n  \"mcp\": {\n    \"computer-use\": {\n      \"type\": \"local\",\n      \"command\": [\"D:/old/core.exe\", \"mcp-computer-use\"],\n      \"environment\": {\"CUSTOM\": \"1\"}\n    }\n  }\n}\n";
+    fs::write(&mcp_path, user_text).unwrap();
+    let core = dir.join("core.exe");
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, true).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::Unchanged);
+    assert_eq!(fs::read_to_string(&mcp_path).unwrap(), user_text);
+
+    for entry in [
+        json!({"type": "remote", "url": "https://x"}),
+        json!({"type": "local", "command": ["old", "other-action"]}),
+        json!({"type": "local", "command": ["old"]}),
+        json!({"type": "local", "command": ["old", "mcp-computer-use"], "headers": {"A": "B"}}),
+        json!({"type": "local", "command": ["old", "mcp-computer-use"], "env": {"A": "B"}}),
+        json!({"command": ["old", "mcp-computer-use"]}),
+        json!("not-an-object"),
+    ] {
+        let existing = json!({ "mcp": { COMPUTER_USE_SERVER_NAME: entry.clone() } });
+        let merged = merge_computer_use_entry(Some(&existing), "C:/core.exe").unwrap();
+        assert_eq!(merged, existing, "用户改写不得被覆盖：{entry}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_skips_write_when_semantically_unchanged() {
+    let dir = mcp_temp_dir("unchanged");
+    let mcp_path = dir.join("mcp.json");
+    let core = dir.join("core.exe");
+    let core_text = core.to_string_lossy().to_string();
+    // 压缩单行（与写盘 pretty 格式不同）：仅空白差异视为未变，不重排、不落盘
+    let compact = format!(
+        "{{\"mcp\":{{\"computer-use\":{{\"type\":\"local\",\"command\":[\"{}\",\"mcp-computer-use\"]}}}}}}",
+        serde_json::to_string(&core_text).unwrap().trim_matches('"')
+    );
+    fs::write(&mcp_path, &compact).unwrap();
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, true).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::Unchanged);
+    assert_eq!(fs::read_to_string(&mcp_path).unwrap(), compact);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_refuses_invalid_file_and_keeps_original() {
+    let dir = mcp_temp_dir("invalid");
+    let mcp_path = dir.join("mcp.json");
+    let core = dir.join("core.exe");
+    fs::write(&mcp_path, "{broken").unwrap();
+    let error = sync_computer_use_mcp(&mcp_path, &core, true).unwrap_err();
+    assert!(error.contains("拒绝覆盖"), "错误应说明拒绝覆盖：{error}");
+    assert_eq!(fs::read_to_string(&mcp_path).unwrap(), "{broken");
+    assert!(!dir.join("mcp.json.lock").exists());
+    assert!(!dir.join("mcp.json.tmp").exists());
+
+    fs::write(&mcp_path, "[1, 2, 3]").unwrap();
+    let error = sync_computer_use_mcp(&mcp_path, &core, true).unwrap_err();
+    assert!(
+        error.contains("顶层不是对象"),
+        "错误应说明顶层非对象：{error}"
+    );
+    assert_eq!(fs::read_to_string(&mcp_path).unwrap(), "[1, 2, 3]");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mcp_computer_use_entry_skips_on_non_windows() {
+    let dir = mcp_temp_dir("nonwin");
+    let mcp_path = dir.join("mcp.json");
+    let core = dir.join("core.exe");
+    let outcome = sync_computer_use_mcp(&mcp_path, &core, false).unwrap();
+    assert_eq!(outcome, McpEntrySyncOutcome::SkippedNonWindows);
+    assert!(!mcp_path.exists(), "非 Windows 不写 mcp.json");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn store_maintains_computer_use_before_load() {
+    let dir = mcp_temp_dir("store");
+    let core = dir.join("core.exe");
+    let mut store = SettingsStore::with_dir(dir.clone());
+    let outcome = store.maintain_computer_use_mcp(&core).unwrap();
+    if cfg!(windows) {
+        assert_eq!(outcome, McpEntrySyncOutcome::Created);
+    } else {
+        assert_eq!(outcome, McpEntrySyncOutcome::SkippedNonWindows);
+    }
+    store.load();
+    if cfg!(windows) {
+        let server = store
+            .mcp_servers()
+            .iter()
+            .find(|server| server.name == COMPUTER_USE_SERVER_NAME)
+            .expect("同一次 load 应读到刚写入的 computer-use 条目");
+        assert_eq!(server.command[0], core.to_string_lossy().to_string());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}

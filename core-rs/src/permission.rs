@@ -749,6 +749,21 @@ fn base_check(
                 }
             }
         }
+        // MCP 工具遵循 agent mode（`docs/features/computer-use.md` FR-009）：
+        // - `readOnlyHint: true`：只读观察，三档模式都放行、不弹确认框；
+        // - 其余：基础 ask，由 agentMode 加工——`manual` 弹确认框（文案含完整入参），
+        //   `risk` / `auto` 放行。MCP 工具不纳入 `is_operation_risky` 的破坏性操作集合，
+        //   `risk` 不因服务端 `destructiveHint` 再询问。
+        name if crate::mcp::is_mcp_tool(name) => {
+            if crate::mcp::is_concurrency_safe(name) {
+                CheckResult::allow_with_input(args)
+            } else {
+                CheckResult::ask(
+                    ask_message(tool_name, args, cwd, files),
+                    ask_choices(tool_name, args, cwd, files),
+                )
+            }
+        }
         // 其余写工具与非内置工具：默认询问
         _ => CheckResult::ask(
             ask_message(tool_name, args, cwd, files),
@@ -801,8 +816,12 @@ pub fn decide(tool_name: &str, args: &Value, agent_mode: &str, cwd: &str) -> Dec
 
 /// 风险模式要拦截的操作：只有 Bash 破坏性命令。
 ///
-/// 其余非只读命令（含 git 的写子命令）在 risk 模式下放行，只有 manual 才逐条询问。
+/// 其余非只读命令（含 git 的写子命令与全部 MCP 工具）在 risk 模式下放行，只有 manual
+/// 才逐条询问；MCP 工具不因服务端注解 `destructiveHint` 进入风险拦截集合。
 pub fn is_operation_risky(tool_name: &str, args: &Value) -> bool {
+    if crate::mcp::is_mcp_tool(tool_name) {
+        return false;
+    }
     if !matches!(tool_name, "Bash" | "RemoteBash") {
         return false;
     }
@@ -877,8 +896,30 @@ pub fn ask_message(
             let target = args.get("targetPath").and_then(Value::as_str).unwrap_or("");
             format!("请求跨工作区传输：{source} → {target}")
         }
+        // specs/072 FR-009：MCP 工具确认文案包含服务器名、工具名与完整入参
+        // （`type_text` / `paste` 文本按纯文本展示、不截断）。
+        name if crate::mcp::is_mcp_tool(name) => mcp_ask_message(name, args),
         _ => format!("请求执行：{tool_name}"),
     }
+}
+
+/// MCP 工具确认文案：服务器名 + 工具名 + 完整入参（字符串值按纯文本原样展示）
+fn mcp_ask_message(tool_name: &str, args: &Value) -> String {
+    let (server, tool) = crate::mcp::resolve_tool_label(tool_name);
+    let mut message = format!("请求调用 MCP 工具：{server} / {tool}");
+    if let Some(object) = args.as_object() {
+        if !object.is_empty() {
+            message.push_str("\n参数：");
+            for (key, value) in object {
+                let rendered = match value {
+                    Value::String(text) => text.clone(),
+                    other => crate::util::js_json_stringify(other),
+                };
+                message.push_str(&format!("\n{key}: {rendered}"));
+            }
+        }
+    }
+    message
 }
 
 /// 询问时的选项（对齐各工具 `checkPermissions` 返回的 choices）

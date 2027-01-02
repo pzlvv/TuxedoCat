@@ -249,6 +249,14 @@ Core 进程内另有一份内存覆盖）优先，其次全局默认（`settings
 | 缓存失效 | 会话启用列表变化时，差量同步单独失效该会话的提示词缓存，**不依赖**全局工具集合是否变化 |
 | 工具执行 | 执行侧仍用全局 `get_tools()` 解析，保证历史消息里已发出的工具调用仍能按名解析 |
 
+**电脑操控服务器（`computer-use`）**：作为普通 `mcp.json` 条目存在（Core 不追加内置 MCP
+定义，条目由部署 / 宿主准备时增量写入，默认未启用，见
+[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
+MCP 客户端能力扩展（`initialize` 保存 `instructions`、本地 stdio 声明 `elicitation` 能力并
+处理服务器发来的 `elicitation/create`、stdio 调用取消经 `notifications/cancelled`、
+`tools/call` 的 `image` 内容块转图片工具结果块、响应结构非法按错误通道收敛）在
+`core-rs/src/mcp.rs` 内统一实现；生命周期、引用计数与回收口径不变。
+
 ## 4. 对话相关数据：ConversationManager
 
 位置：`src/host/ConversationManager.ts`（abstract class）。

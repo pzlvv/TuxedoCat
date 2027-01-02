@@ -102,7 +102,19 @@ pub(crate) fn run_query_loop(
         let base_prompt = match static_prompt {
             Some(prompt) => prompt,
             // PATH 解析失败会在这里成为整轮查询的错误（`docs/core/standalone-core.md` 第 3.2 节）
-            None => prompt::build_system_prompt(project, &tools, transfer_counterpart.as_deref())?,
+            None => {
+                // specs/072 FR-010 / FR-011：启用服务器且其工具进入本会话清单时才拼 instructions
+                let mcp_instructions = crate::mcp::instructions_for_tools(
+                    &crate::mcp::instructions_for_session(session_id),
+                    &tools,
+                );
+                prompt::build_system_prompt_with_mcp(
+                    project,
+                    &tools,
+                    transfer_counterpart.as_deref(),
+                    &mcp_instructions,
+                )?
+            }
         };
         let system_prompt = match prompt_prefix {
             Some(prefix) => format!("{prefix}\n\n{base_prompt}"),

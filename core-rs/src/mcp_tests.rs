@@ -586,3 +586,360 @@ mod parity_tests {
         }
     }
 }
+
+// ==================== specs/072：图片结果 / instructions / elicitation / 取消 ====================
+
+/// 模拟内建电脑操控服务器的假 MCP：图片内容块、instructions、elicitation/create、慢调用
+const CU_FAKE_SERVER: &str = r#"
+const fs=require('fs');
+const logPath=process.argv[1];
+let pending;
+const send=(o)=>process.stdout.write(JSON.stringify(o)+'\n');
+const rl=require('readline').createInterface({input:process.stdin});
+rl.on('line',(l)=>{let m;try{m=JSON.parse(l)}catch(e){return}
+if(m.id===77){send({jsonrpc:'2.0',id:pending,result:{content:[{type:'text',text:'elicit-result:'+JSON.stringify(m.result||m.error)}]}});return}
+if(m.method==='initialize'){send({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2024-11-05',capabilities:{tools:{}},serverInfo:{name:'fake-cu',version:'1'},instructions:'SERVER RULES XYZ'}});return}
+if(m.method==='notifications/initialized')return;
+if(m.method==='tools/list'){send({jsonrpc:'2.0',id:m.id,result:{tools:[{name:'image',description:'Image',inputSchema:{type:'object'}},{name:'elicit',description:'Elicit',inputSchema:{type:'object'}},{name:'slow',description:'Slow',inputSchema:{type:'object'}},{name:'broken',description:'Broken',inputSchema:{type:'object'}},{name:'bad',description:'Bad',inputSchema:{type:'object'},annotations:{readOnlyHint:true}}]}});return}
+if(m.method==='notifications/cancelled'){fs.appendFileSync(logPath,'cancelled:'+m.params.requestId+'\n');return}
+if(m.method==='tools/call'){const n=m.params.name;
+if(n==='image'){send({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'meta'},{type:'image',mimeType:'image/png',data:'QUJD'},{type:'text',text:'tail'}]}});return}
+if(n==='broken'){send({jsonrpc:'2.0',id:m.id,result:{isError:false}});return}
+if(n==='bad'){send({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'boom'}],isError:true}});return}
+if(n==='elicit'){pending=m.id;send({jsonrpc:'2.0',id:77,method:'elicitation/create',params:{message:'Allow this?',requestedSchema:{type:'object',properties:{allow:{type:'boolean'}},required:['allow']}}});return}
+if(n==='slow'){setTimeout(()=>send({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'slow-done'}]}}),5000);return}
+send({jsonrpc:'2.0',id:m.id,result:{content:[{type:'text',text:'unknown'}],isError:true}});return}
+});
+"#;
+
+fn cu_command(log_path: &std::path::Path) -> Vec<String> {
+    vec![
+        "node".to_string(),
+        "-e".to_string(),
+        CU_FAKE_SERVER.replace('\n', " "),
+        log_path.to_string_lossy().to_string(),
+    ]
+}
+
+#[test]
+fn normalize_call_result_collects_structured_blocks() {
+    let result = normalize_mcp_call_result(&json!({
+        "content": [
+            { "type": "text", "text": "meta" },
+            { "type": "image", "mimeType": "image/png", "data": "QUJD" },
+            { "type": "image", "mimeType": "image/png" },
+            { "type": "text", "text": "tail" },
+        ],
+    }));
+    assert_eq!(
+        result.blocks,
+        vec![
+            McpContentBlock::Text("meta".to_string()),
+            McpContentBlock::Image {
+                mime_type: "image/png".to_string(),
+                data: "QUJD".to_string(),
+            },
+            McpContentBlock::Text("tail".to_string()),
+        ]
+    );
+    // 文本展平口径保持既有行为（image 占位符）
+    assert_eq!(
+        result.text,
+        "meta\n[image image/png]\n[image image/png]\ntail"
+    );
+    assert!(!result.is_error);
+}
+
+#[test]
+fn validate_tool_call_result_rejects_malformed_responses() {
+    assert!(validate_tool_call_result(&json!({ "content": [] })).is_ok());
+    assert!(validate_tool_call_result(&json!({})).is_err());
+    assert!(validate_tool_call_result(&Value::Null).is_err());
+    assert!(validate_tool_call_result(&json!({ "content": "text" })).is_err());
+    assert!(validate_tool_call_result(&json!({ "content": ["x"] })).is_err());
+    assert!(validate_tool_call_result(&json!({ "content": [{ "text": "x" }] })).is_err());
+    assert!(validate_tool_call_result(&json!({ "content": [], "isError": 1 })).is_err());
+}
+
+#[test]
+fn elicitation_maps_to_existing_user_choice() {
+    // 枚举单选（应用授权）
+    let enum_schema = json!({
+        "type": "object",
+        "properties": {
+            "decision": {
+                "type": "string",
+                "enum": ["allow_session", "allow_always", "deny"],
+                "enumNames": ["Allow for this connection", "Always allow", "Deny"],
+            }
+        },
+        "required": ["decision"],
+    });
+    let options = elicitation_user_choice_options("Allow app?", &enum_schema);
+    assert_eq!(options["kind"], "permission");
+    assert_eq!(options["message"], "Allow app?");
+    assert_eq!(options["choices"].as_array().unwrap().len(), 3);
+    assert_eq!(options["choices"][0]["label"], "Allow for this connection");
+    assert_eq!(
+        elicitation_response_from_choice(&enum_schema, &json!({ "index": 1 })),
+        json!({ "action": "accept", "content": { "decision": "allow_always" } })
+    );
+    assert_eq!(
+        elicitation_response_from_choice(&enum_schema, &json!({ "index": 2 })),
+        json!({ "action": "accept", "content": { "decision": "deny" } })
+    );
+
+    // 布尔确认（系统输入授权）
+    let bool_schema = json!({
+        "type": "object",
+        "properties": { "allow": { "type": "boolean", "title": "Allow input" } },
+        "required": ["allow"],
+    });
+    let options = elicitation_user_choice_options("Allow input?", &bool_schema);
+    assert_eq!(options["choices"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        elicitation_response_from_choice(&bool_schema, &json!({ "index": 0 })),
+        json!({ "action": "accept", "content": { "allow": true } })
+    );
+    assert_eq!(
+        elicitation_response_from_choice(&bool_schema, &json!({ "index": 1 })),
+        json!({ "action": "decline" })
+    );
+
+    // 用户取消 / 关闭对话框 → decline / cancel
+    assert_eq!(
+        elicitation_response_from_choice(&enum_schema, &json!({ "index": -1 })),
+        json!({ "action": "cancel" })
+    );
+    assert_eq!(
+        elicitation_response_from_choice(&bool_schema, &json!({ "error": "canceled" })),
+        json!({ "action": "cancel" })
+    );
+}
+
+#[test]
+fn mcp_stdio_instructions_images_elicitation_and_cancel() {
+    let log_path =
+        std::env::temp_dir().join(format!("cu-cancel-{}.log", crate::util::unique_id("t")));
+    let client = McpStdioClient::new("cu", &cu_command(&log_path), &[]);
+    client.start().expect("start handshake");
+    assert_eq!(
+        client.get_instructions().as_deref(),
+        Some("SERVER RULES XYZ")
+    );
+
+    // 图片内容块：文本 + 图片块按原顺序保留
+    let result = client.call_tool("image", &json!({})).expect("image call");
+    assert_eq!(
+        result.blocks,
+        vec![
+            McpContentBlock::Text("meta".to_string()),
+            McpContentBlock::Image {
+                mime_type: "image/png".to_string(),
+                data: "QUJD".to_string(),
+            },
+            McpContentBlock::Text("tail".to_string()),
+        ]
+    );
+
+    // 响应缺 content → 走错误通道，不当作成功
+    let error = client.call_tool("broken", &json!({})).unwrap_err();
+    assert!(error.contains("content"), "{error}");
+
+    // isError: true 保留既有文本与错误标记
+    let result = client.call_tool("bad", &json!({})).expect("bad call");
+    assert!(result.is_error);
+    assert_eq!(result.text, "boom");
+
+    // elicitation/create 往返：本地 stdio 在 initialize 声明能力并回传 accept + content
+    let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_handler = Arc::clone(&seen);
+    let handler: ElicitationHandler = Arc::new(move |message, schema| {
+        seen_handler
+            .lock()
+            .unwrap()
+            .push((message.to_string(), schema.clone()));
+        json!({ "action": "accept", "content": { "allow": true } })
+    });
+    let ctx = ToolCallContext {
+        cancel: None,
+        elicitation: Some(handler),
+    };
+    let result = client
+        .call_tool_with_context("elicit", &json!({}), &ctx)
+        .expect("elicit call");
+    assert!(result.text.contains("\"allow\":true"), "{}", result.text);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, "Allow this?");
+    assert_eq!(seen[0].1["properties"]["allow"]["type"], "boolean");
+
+    // 取消：轮询取消标记 → 客户端返回取消错误并向服务器发 notifications/cancelled
+    let flag = Arc::new(AtomicBool::new(false));
+    let cancel_flag = Arc::clone(&flag);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        cancel_flag.store(true, Ordering::SeqCst);
+    });
+    let ctx = ToolCallContext {
+        cancel: Some(flag),
+        elicitation: None,
+    };
+    let started = Instant::now();
+    let error = client
+        .call_tool_with_context("slow", &json!({}), &ctx)
+        .unwrap_err();
+    assert!(is_canceled_error(&error), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(
+        wait_until(2_000, || {
+            std::fs::read_to_string(&log_path)
+                .map(|text| text.contains("cancelled:"))
+                .unwrap_or(false)
+        }),
+        "server did not receive notifications/cancelled"
+    );
+    let _ = std::fs::remove_file(&log_path);
+    client.stop();
+}
+
+#[test]
+fn mcp_image_content_becomes_tool_result_blocks() {
+    let sandbox = Sandbox::new("mcp-cu-image");
+    reset_manager();
+    crate::mcp_config::reset_session_overrides();
+    let log_path =
+        std::env::temp_dir().join(format!("cu-manager-{}.log", crate::util::unique_id("t")));
+    write_mcp_json(json!({
+        "mcp": { "cu": { "type": "local", "command": cu_command(&log_path) } }
+    }));
+    sandbox.write_settings(json!({ "mcp": { "enabled": ["cu"] } }));
+
+    let session = "mcp-cu-session";
+    let project = sandbox.workspace.to_string_lossy().to_string();
+    config::set_session_workspace(session, Some(project.clone()));
+    let manager = manager();
+    manager.acquire(session);
+    assert!(
+        wait_until(20_000, || get_tools().len() == 5),
+        "tools did not appear: {:?}",
+        get_server_status()
+    );
+    let names: Vec<String> = get_tools()
+        .iter()
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect();
+    assert!(names.contains(&"mcp__cu__image".to_string()), "{names:?}");
+    assert!(names.contains(&"mcp__cu__bad".to_string()), "{names:?}");
+
+    // instructions：按启用集合读取；工具进入清单才拼进提示词
+    let mut enabled = HashSet::new();
+    enabled.insert("cu".to_string());
+    let instructions = manager.instructions_for_servers(&enabled);
+    assert_eq!(
+        instructions,
+        vec![("cu".to_string(), "SERVER RULES XYZ".to_string())]
+    );
+    let tools = get_tools_for_servers(&enabled);
+    assert_eq!(instructions_for_tools(&instructions, &tools).len(), 1);
+    assert!(instructions_for_tools(&instructions, &[]).is_empty());
+
+    // 注解：readOnlyHint 可并发；无注解不可并发
+    assert!(is_concurrency_safe("mcp__cu__bad"));
+    assert!(!is_concurrency_safe("mcp__cu__image"));
+
+    // 图片结果 → ToolOutcome::SuccessBlocks（文本 + 图片按原顺序）
+    match execute_tool("mcp__cu__image", &json!({})) {
+        crate::tools::ToolOutcome::SuccessBlocks(blocks) => {
+            assert_eq!(
+                blocks,
+                json!([
+                    { "type": "text", "text": "meta" },
+                    {
+                        "type": "image",
+                        "source": { "type": "base64", "media_type": "image/png", "data": "QUJD" }
+                    },
+                    { "type": "text", "text": "tail" },
+                ])
+            );
+        }
+        other => panic!("expected SuccessBlocks, got {}", other.text()),
+    }
+
+    // isError: true 保留 `[MCP error] ` 前缀
+    match execute_tool("mcp__cu__bad", &json!({})) {
+        crate::tools::ToolOutcome::Success(text) => assert_eq!(text, "[MCP error] boom"),
+        other => panic!("expected Success, got {}", other.text()),
+    }
+
+    // 通过执行入口跑 elicitation：handler 收到 message + schema
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_handler = Arc::clone(&seen);
+    let handler: ElicitationHandler = Arc::new(move |message, _schema| {
+        seen_handler.lock().unwrap().push(message.to_string());
+        json!({ "action": "accept", "content": { "allow": true } })
+    });
+    let ctx = ToolCallContext {
+        cancel: None,
+        elicitation: Some(handler),
+    };
+    match execute_tool_with_context("mcp__cu__elicit", &json!({}), &ctx) {
+        crate::tools::ToolOutcome::Success(text) => {
+            assert!(text.contains("elicit-result:"), "{text}");
+            assert!(text.contains("\"allow\":true"), "{text}");
+        }
+        other => panic!("expected Success, got {}", other.text()),
+    }
+    assert_eq!(seen.lock().unwrap().as_slice(), ["Allow this?"]);
+
+    // 取消：execute_tool_with_context 传 cancel 标记 → ToolOutcome::Canceled
+    let flag = Arc::new(AtomicBool::new(false));
+    let cancel_flag = Arc::clone(&flag);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        cancel_flag.store(true, Ordering::SeqCst);
+    });
+    let ctx = ToolCallContext {
+        cancel: Some(flag),
+        elicitation: None,
+    };
+    match execute_tool_with_context("mcp__cu__slow", &json!({}), &ctx) {
+        crate::tools::ToolOutcome::Canceled(text) => {
+            assert_eq!(text, crate::engine::INTERRUPTED_MESSAGE)
+        }
+        other => panic!("expected Canceled, got {}", other.text()),
+    }
+    let _ = std::fs::remove_file(&log_path);
+
+    shutdown();
+    reset_manager();
+    let _ = project;
+}
+
+#[test]
+fn tools_list_maps_to_mcp_exposed_names() {
+    // `tools/list` 的原始工具名 → 暴露给模型的 `mcp__<server>__<tool>`（含名称清洗）
+    let definition = McpToolDefinition {
+        name: "get_accessibility_tree".to_string(),
+        description: Some("  Tree  ".to_string()),
+        input_schema: Some(json!({ "type": "object" })),
+        annotations: Some(json!({ "readOnlyHint": true })),
+    };
+    let server = "computer-use";
+    let exposed = build_mcp_tool_name(server, &definition.name);
+    assert_eq!(exposed, "mcp__computer-use__get_accessibility_tree");
+    let wrapped = create_mcp_tool_definition(server, &exposed, &definition);
+    assert_eq!(wrapped["name"], exposed);
+    assert_eq!(wrapped["description"], "Tree");
+    assert_eq!(wrapped["input_schema"], json!({ "type": "object" }));
+    // 未知字符按 UTF-16 单元替换为下划线
+    assert_eq!(
+        build_mcp_tool_name("my server!", "a/b"),
+        "mcp__my_server___a_b"
+    );
+    // 非 ASCII 名称逐单元替换（非 BMP 字符产生两个下划线）
+    assert_eq!(
+        build_mcp_tool_name("服务器", "工具"),
+        format!("mcp{}", "_".repeat(9))
+    );
+}

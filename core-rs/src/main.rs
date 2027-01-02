@@ -25,6 +25,7 @@ mod bus;
 mod cli;
 mod commands;
 mod compact;
+mod computer_use;
 mod config;
 mod core_text;
 mod daemon;
@@ -69,6 +70,8 @@ mod web_search;
 mod work_view;
 mod work_view_publish;
 
+#[cfg(test)]
+mod computer_use_tests;
 #[cfg(test)]
 mod file_watch_tests;
 #[cfg(test)]
@@ -123,6 +126,7 @@ fn main() {
         cli::Command::Start(options) => std::process::exit(remote::run_start(options)),
         cli::Command::StartDaemon(options) => std::process::exit(remote::run_start_daemon(options)),
         cli::Command::Kill => std::process::exit(remote::run_kill()),
+        cli::Command::ComputerUse(args) => std::process::exit(computer_use::run_with(args)),
         cli::Command::Stdio => run_core(),
     }
 }

@@ -54,6 +54,12 @@ pub fn set_host_environment(env: HostEnvironment) {
     *HOST_ENV.lock().unwrap() = Some(env);
 }
 
+/// 仅测试构建：模拟独立子进程（`mcp-computer-use`）——宿主环境尚未到达。
+#[cfg(test)]
+pub fn clear_host_environment() {
+    *HOST_ENV.lock().unwrap() = None;
+}
+
 pub fn host_environment() -> Option<HostEnvironment> {
     HOST_ENV.lock().unwrap().clone()
 }

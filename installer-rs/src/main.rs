@@ -20,6 +20,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod mcp_config;
+
 mod payload {
     include!(concat!(env!("OUT_DIR"), "/payload.rs"));
 }
@@ -244,12 +246,45 @@ fn install(prefix: &Path) -> io::Result<()> {
         unchanged += 1;
     }
 
+    maintain_mcp_config(prefix);
+
     println!(
         "完成：{installed} 项更新、{unchanged} 项未变化（{} KB 写入）。",
         total_bytes / 1024
     );
     println!("运行 TUI：{}", run_hint(prefix));
     Ok(())
+}
+
+/// 安装 / 升级 Core 后的 `mcp.json` 增量维护（specs/072-computer-use/spec.md FR-014）。
+///
+/// 仅 Windows 写入：把 `computer-use` 条目增量写入 `<prefix>/mcp.json`——缺省前缀
+/// `~/<configDir>` 与用户配置目录一致；显式 `--prefix <dir>` 时写该前缀下的
+/// `mcp.json`，不触碰默认配置目录。失败只报告、不中断安装（原文件保留，下次重试）。
+fn maintain_mcp_config(prefix: &Path) {
+    let mcp_path = prefix.join("mcp.json");
+    let core_binary = prefix.join(payload::CORE_REL);
+    match mcp_config::sync_computer_use_mcp_entry(&mcp_path, &core_binary, cfg!(windows)) {
+        Ok(mcp_config::SyncOutcome::Created) => {
+            println!(
+                "  已写入 MCP 配置：{}（computer-use，默认未启用）",
+                mcp_path.display()
+            );
+        }
+        Ok(mcp_config::SyncOutcome::Updated) => {
+            println!("  已更新 MCP 配置：{}（computer-use）", mcp_path.display());
+        }
+        Ok(mcp_config::SyncOutcome::Unchanged) => {
+            println!("  未变化：{}", mcp_path.display());
+        }
+        Ok(mcp_config::SyncOutcome::SkippedNonWindows) => {}
+        Err(error) => {
+            eprintln!(
+                "  警告：未能维护 {}（原文件保留）：{error}",
+                mcp_path.display()
+            );
+        }
+    }
 }
 
 fn main() -> ExitCode {

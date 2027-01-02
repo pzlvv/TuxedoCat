@@ -11,6 +11,7 @@
 //!
 //! 没有动作时按 `start` 处理（用户直接运行即启动远程服务）。
 
+use crate::computer_use::ComputerUseArgs;
 use crate::remote::RemoteOptions;
 
 /// 解析结果。
@@ -24,6 +25,8 @@ pub enum Command {
     StartDaemon(RemoteOptions),
     /// `kill`：结束在跑的 daemon
     Kill,
+    /// `mcp-computer-use`（隐藏动作）：Windows 电脑操控 MCP stdio 服务
+    ComputerUse(ComputerUseArgs),
     /// 打印帮助
     Help,
     /// 打印版本
@@ -32,12 +35,13 @@ pub enum Command {
     Error(String),
 }
 
-/// 全部动作（子命令）；`start-daemon` 是内部动作，不出现在帮助里。
-const ACTIONS: [&str; 4] = ["stdio", "start", "start-daemon", "kill"];
+/// 全部动作（子命令）；`start-daemon` 与 `mcp-computer-use` 是内部动作，不出现在帮助里
+/// （`docs/core/core-daemon.md` 第 3 节）。
+const ACTIONS: [&str; 5] = ["stdio", "start", "start-daemon", "kill", "mcp-computer-use"];
 
-/// 吃掉下一个参数的选项（`--idle-exit <秒>` 形式）。
+/// 吃掉下一个参数的选项（`--idle-exit <秒>` / `--consent <mode>` / `--config <path>` 形式）。
 fn takes_value(arg: &str) -> bool {
-    matches!(arg, "--idle-exit")
+    matches!(arg, "--idle-exit" | "--consent" | "--config")
 }
 
 /// 程序名：取可执行文件名（打包后是部署的 Core 二进制名 `core.binaryName`，
@@ -102,8 +106,22 @@ start 选项：
 
 /// 已知的选项名（含 `--name=value` 形式）。
 fn is_known_flag(arg: &str) -> bool {
-    matches!(arg, "--idle-exit" | "--help" | "-h" | "--version" | "-V")
-        || arg.starts_with("--idle-exit=")
+    matches!(
+        arg,
+        "--idle-exit"
+            | "--help"
+            | "-h"
+            | "--version"
+            | "-V"
+            | "--consent"
+            | "--block-system-input"
+            | "--config"
+            | "--list-grants"
+            | "--revoke"
+    ) || arg.starts_with("--idle-exit=")
+        || arg.starts_with("--consent=")
+        || arg.starts_with("--config=")
+        || arg.starts_with("--revoke=")
 }
 
 /// 解析命令行。`args` 不含程序名。
@@ -130,7 +148,16 @@ pub fn parse(args: &[String]) -> Command {
             if !is_known_flag(arg) {
                 return Command::Error(format!("未知选项：{arg}"));
             }
-            index += if takes_value(arg) { 2 } else { 1 };
+            // `--revoke` 的可选应用参数是裸词，不能当动作校验
+            if arg == "--revoke" {
+                let next = args.get(index + 1);
+                index += match next {
+                    Some(value) if !value.starts_with('-') => 2,
+                    _ => 1,
+                };
+            } else {
+                index += if takes_value(arg) { 2 } else { 1 };
+            }
             continue;
         }
         return Command::Error(format!("未知动作：{arg}"));
@@ -151,6 +178,18 @@ pub fn parse(args: &[String]) -> Command {
         Some("start") => Command::Start(RemoteOptions::from_args(args)),
         Some("start-daemon") => Command::StartDaemon(RemoteOptions::from_args(args)),
         Some("kill") => Command::Kill,
+        Some("mcp-computer-use") => {
+            // 选项解析只拿选项部分（动作词本身由命令分派消费）
+            let option_args: Vec<String> = args
+                .iter()
+                .filter(|arg| arg.as_str() != "mcp-computer-use")
+                .cloned()
+                .collect();
+            match ComputerUseArgs::parse(&option_args) {
+                Ok(parsed) => Command::ComputerUse(parsed),
+                Err(message) => Command::Error(message),
+            }
+        }
         // 没有动作：默认 start（远程服务启动器）
         _ => Command::Start(RemoteOptions::from_args(args)),
     }

@@ -18,6 +18,7 @@
   --pre-bg: #f6f8fa;
   --accent: #0969da;
   --accent-soft: rgba(9, 105, 218, 0.12);
+  --danger: #cf222e;
   --quote-border: #d1d9e0;
 }
 
@@ -32,6 +33,7 @@
     --pre-bg: #26262b;
     --accent: #6cb6ff;
     --accent-soft: rgba(108, 182, 255, 0.16);
+    --danger: #f47067;
     --quote-border: #52525b;
   }
 }
@@ -135,6 +137,35 @@ body { padding-top: var(--bar-height); }
   background: var(--pre-bg); border-radius: 8px; overflow: auto;
 }
 .markdown-body pre code { background: none; padding: 0; font-size: 13px; line-height: 1.5; }
+
+/* 渲染视图的代码复制：fenced 代码块包一层定位壳，按钮浮在右上角，
+   只在 hover 或键盘聚焦时显现（与 webview US-12 的「复制 / 已复制」同口径）；
+   已复制 / 失败态不额外常驻，鼠标移开即随 hover 结束隐藏 */
+.markdown-body .code-block { position: relative; margin: 12px 0; }
+.markdown-body .code-block pre { margin: 0; }
+.markdown-body .md-copy-btn {
+  position: absolute; top: 6px; right: 6px; z-index: 1;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 24px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg); color: var(--muted);
+  font-family: inherit; font-size: 11.5px; line-height: 1;
+  cursor: pointer; user-select: none;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.markdown-body .md-copy-btn svg {
+  width: 13px; height: 13px;
+  fill: none; stroke: currentColor; stroke-width: 1.4;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.markdown-body .code-block:hover .md-copy-btn,
+.markdown-body .md-copy-btn:focus-visible {
+  opacity: 1; pointer-events: auto;
+}
+.markdown-body .md-copy-btn:hover { color: var(--fg); border-color: var(--muted); }
+.markdown-body .md-copy-btn.copied { color: var(--accent); border-color: var(--accent); }
+.markdown-body .md-copy-btn.failed { color: var(--danger); border-color: var(--danger); }
 .markdown-body blockquote {
   margin: 12px 0; padding: 4px 16px;
   border-left: 4px solid var(--quote-border);

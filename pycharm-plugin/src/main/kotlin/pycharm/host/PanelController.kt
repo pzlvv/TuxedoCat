@@ -24,8 +24,10 @@ import javax.swing.JLabel
  * （对齐 src/host/bootstrapCore.ts 的宿主接线骨架）。
  *
  * 装配顺序（铁律：处理器注册先于连接建立，见 docs/hosts/host-bootstrap.md 第 1 节）：
- * SettingsStore.loadSync → HostUi（处理器表）→ CoreProcess spawn → bus.start →
- * hostEnvironmentProvided（就绪前排队，ready 后按连接态重放语义最先发）→ coreReady 门禁。
+ * 解析本机 Core 产物 → mcp.json 的 `computer-use` 条目增量维护（仅 Windows，
+ * specs/072-computer-use/spec.md FR-014）→ SettingsStore.loadSync → HostUi（处理器表）→
+ * CoreProcess spawn → bus.start → hostEnvironmentProvided（就绪前排队，ready 后按连接态
+ * 重放语义最先发）→ coreReady 门禁。
  */
 @Service(Service.Level.PROJECT)
 class PanelController(private val project: Project) {
@@ -60,6 +62,18 @@ class PanelController(private val project: Project) {
     }
 
     private fun createPanelInternal(): javax.swing.JComponent {
+        // 本机 Core 产物先解析：Windows 上按 specs/072-computer-use/spec.md FR-014 在读取
+        // mcp.json 之前增量维护 `computer-use` 条目（默认未启用）。产物缺失时跳过维护并
+        // 记录（读取继续；随后 createBus 仍按原口径抛启动期错误）。
+        val resolvedCoreBinary = try {
+            resolveCoreBinary()
+        } catch (e: Exception) {
+            log("[mcp] 跳过 mcp.json 自动维护：未解析到本机 Core 产物（${e.message}）")
+            null
+        }
+        if (resolvedCoreBinary != null) {
+            settingsStore.maintainComputerUseMcpEntry(resolvedCoreBinary)
+        }
         settingsStore.loadSync()
         val localeState = WebViewPanel.LocaleState(
             theme = if (com.intellij.openapi.editor.colors.EditorColorsManager.getInstance().isDarkEditor) "dark" else "light",
@@ -68,7 +82,7 @@ class PanelController(private val project: Project) {
             uiFontSize = settingsStore.readUiFontSize(),
             uiThinkingAnimation = settingsStore.readUiThinkingAnimation(),
         )
-        val bus = createBus()
+        val bus = createBus(resolvedCoreBinary)
         // 编辑器当前文件与选区联动（对齐 VS Code 宿主的 setCurrentFile 推送）；
         // getActiveSessionId 经类属性 hostUi（此处局部 hostUi 尚未创建）
         val watcher = EditorSelectionWatcher(
@@ -127,8 +141,9 @@ class PanelController(private val project: Project) {
     private var selectionWatcher: EditorSelectionWatcher? = null
 
     /** 总线与 Core 进程装配：spawn 后立即 hostEnvironmentProvided（就绪前排队） */
-    private fun createBus(): CoreBus {
-        val coreBinary = resolveCoreBinary()
+    private fun createBus(resolvedCoreBinary: Path?): CoreBus {
+        // 已在 createPanelInternal 解析过的 Core 复用；为 null 时重新解析以抛出启动期错误
+        val coreBinary = resolvedCoreBinary ?: resolveCoreBinary()
         val process = CoreProcess(coreBinary, workspacePath, log = log)
         process.onDiagnostic = log // core stderr（解码错误诊断等）进 idea.log
         coreProcess = process

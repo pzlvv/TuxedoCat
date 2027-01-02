@@ -584,7 +584,23 @@ pub fn tool_usage_section(tools: &[Value], transfer_counterpart: Option<&str>) -
     format!("## Tool Usage\n{tool_list}\n\n## Tool Details\n{details}")
 }
 
-/// 组装 system prompt：核心身份 → 工具说明 → 环境 → AGENTS.md。
+/// MCP 服务器的 `instructions` 段（`specs/072-computer-use/spec.md` FR-010 / FR-011）：
+/// 每个启用的服务器一段，带服务器名；空 `instructions` 不占篇幅。
+pub fn mcp_instructions_section(instructions: &[(String, String)]) -> String {
+    let sections: Vec<String> = instructions
+        .iter()
+        .filter_map(|(server, text)| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            Some(format!("## MCP Server Instructions: {server}\n{trimmed}"))
+        })
+        .collect();
+    sections.join("\n\n")
+}
+
+/// 组装 system prompt：核心身份 → 工具说明 → MCP 服务器规则 → 环境 → AGENTS.md。
 ///
 /// 注意：只声明三个区块（工具说明 / 环境 / AGENTS.md），**没有**「当前文件 / 选中行」
 /// 区块——文件上下文由 `build_raw_api_messages` 以 `[Current File: ...]` 前缀注入用户
@@ -596,9 +612,24 @@ pub fn build_system_prompt(
     tools: &[Value],
     transfer_counterpart: Option<&str>,
 ) -> Result<String, String> {
+    build_system_prompt_with_mcp(cwd, tools, transfer_counterpart, &[])
+}
+
+/// 带 MCP 服务器 `instructions` 的 system prompt 组装（`query_loop` 逐轮按启用集合调用）
+pub fn build_system_prompt_with_mcp(
+    cwd: &str,
+    tools: &[Value],
+    transfer_counterpart: Option<&str>,
+    mcp_instructions: &[(String, String)],
+) -> Result<String, String> {
     let mut parts: Vec<String> = vec![CORE_PRINCIPLES.to_string()];
 
     parts.push(tool_usage_section(tools, transfer_counterpart));
+
+    let instructions_section = mcp_instructions_section(mcp_instructions);
+    if !instructions_section.is_empty() {
+        parts.push(instructions_section);
+    }
 
     parts.push(environment_section(cwd)?);
 

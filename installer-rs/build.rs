@@ -248,6 +248,10 @@ fn main() {
         "/// TUI 二进制的安装后路径（相对前缀）\npub const TUI_REL: &str = \"{}/{}\";\n\n",
         product_dir, tui_name
     ));
+    payload.push_str(&format!(
+        "/// Core 可执行文件的安装后路径（相对前缀；`mcp.json` 托管条目的 command[0]）\npub const CORE_REL: &str = \"{}/{}/{}\";\n\n",
+        product_dir, fingerprint, core_name
+    ));
     payload.push_str("/// 内嵌载荷：(安装后相对路径, 字节, 可执行位)\n");
     payload.push_str("pub const FILES: &[(&str, &[u8], bool)] = &[\n");
     for (rel, source, executable) in &entries {

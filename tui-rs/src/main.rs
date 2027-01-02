@@ -127,6 +127,8 @@ fn main() {
         Ok(resolved) => resolved,
         Err(message) => {
             eprintln!("{message}");
+            // 找不到本机 Core 时不写 mcp.json（specs/072-computer-use/spec.md FR-014）
+            eprintln!("跳过 mcp.json 的 computer-use 条目维护：未找到本机 Core 产物");
             std::process::exit(1);
         }
     };
@@ -158,6 +160,24 @@ fn main() {
     // 配置与语言：启动期同步读盘（webview 首帧要同步取值的同构需求），语言经
     // prime_locale 收敛（settings.uiLanguage → 宿主 locale → 系统语言）
     let mut settings_store = settings::SettingsStore::new();
+    // mcp.json 增量维护（specs/072-computer-use/spec.md FR-014）：在读取 mcp.json 之前，
+    // Windows 上把 `computer-use` 条目的 command[0] 指向刚解析到的本机 Core（默认未启用，
+    // 不改 settings.json 的 mcp.enabled）；失败只记录日志、不中断启动，原文件保留。
+    match settings_store.maintain_computer_use_mcp(&core_binary) {
+        Ok(settings::McpEntrySyncOutcome::SkippedNonWindows) => {}
+        Ok(settings::McpEntrySyncOutcome::Unchanged) => {}
+        Ok(settings::McpEntrySyncOutcome::Created) => {
+            log.log("[tui] mcp.json 已写入 computer-use 条目（默认未启用）");
+        }
+        Ok(settings::McpEntrySyncOutcome::Updated) => {
+            log.log("[tui] mcp.json 已刷新 computer-use 条目");
+        }
+        Err(error) => {
+            log.log(&format!(
+                "[tui] 维护 mcp.json 失败（原文件保留，下次触发重试）：{error}"
+            ));
+        }
+    }
     settings_store.load();
     i18n::prime_locale(&i18n::system_locale(), settings_store.ui_language());
 

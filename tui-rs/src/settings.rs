@@ -663,6 +663,213 @@ pub fn parse_mcp_server_definitions(raw: Option<&Value>) -> Vec<McpServerDefinit
     servers
 }
 
+// ==================== mcp.json 托管条目增量维护（specs/072 FR-014） ====================
+
+/// 产品托管的 MCP 服务器名（`mcp.json` 服务器映射的 key）
+pub const COMPUTER_USE_SERVER_NAME: &str = "computer-use";
+
+/// Core 隐藏动作：以 stdio 提供电脑操控 MCP 服务
+pub const COMPUTER_USE_SUBCOMMAND: &str = "mcp-computer-use";
+
+/// `computer-use` 条目增量维护结果
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpEntrySyncOutcome {
+    /// 文件不存在，已创建
+    Created,
+    /// 已追加条目或刷新托管条目的 `command[0]`
+    Updated,
+    /// 解析后内容语义未变（不写盘）
+    Unchanged,
+    /// 非 Windows：不写
+    SkippedNonWindows,
+}
+
+fn has_non_empty_string(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn has_non_empty_container(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Object(entries)) => !entries.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// 同名条目是否为产品托管形态（specs/072-computer-use/spec.md FR-014）。
+///
+/// 判据：`type == "local"`、无 `url` / `headers`、无自定义 `environment`（兼容 `env`
+/// 别名）、`command` 是长度 2 的字符串数组且 `command[1] == "mcp-computer-use"`。
+/// 不符合（用户改写）时调用方必须原样保留该条目。
+pub fn is_managed_computer_use_entry(entry: &Value) -> bool {
+    let Some(obj) = entry.as_object() else {
+        return false;
+    };
+    if obj.get("type").and_then(Value::as_str) != Some("local") {
+        return false;
+    }
+    if has_non_empty_string(obj.get("url"))
+        || has_non_empty_string(obj.get("endpoint"))
+        || has_non_empty_string(obj.get("serverUrl"))
+    {
+        return false;
+    }
+    if has_non_empty_container(obj.get("headers")) {
+        return false;
+    }
+    if has_non_empty_container(obj.get("environment")) || has_non_empty_container(obj.get("env")) {
+        return false;
+    }
+    let Some(Value::Array(command)) = obj.get("command") else {
+        return false;
+    };
+    if command.len() != 2 {
+        return false;
+    }
+    match (command.first(), command.get(1)) {
+        (Some(Value::String(_)), Some(Value::String(second))) => second == COMPUTER_USE_SUBCOMMAND,
+        _ => false,
+    }
+}
+
+fn new_computer_use_entry(core_binary: &str) -> Value {
+    json!({
+        "type": "local",
+        "command": [core_binary, COMPUTER_USE_SUBCOMMAND],
+    })
+}
+
+/// 合并规则（纯函数，不改入参）：把 `computer-use` 条目并入既有 `mcp.json` 根对象。
+///
+/// - `existing == None`（文件不存在）：新建 `{"mcp":{"computer-use":...}}`（`mcp` 包裹形态）；
+/// - 其余：按既有解析口径定位服务器映射（优先 `mcp` 对象，其次 `mcpServers` 对象，
+///   否则根对象即映射），保留全部既有键、服务器条目与顺序；缺席追加、托管形态只刷新
+///   `command[0]`、用户改写原样保留。
+pub fn merge_computer_use_entry(
+    existing: Option<&Value>,
+    core_binary: &str,
+) -> Result<Value, String> {
+    let Some(root) = existing else {
+        return Ok(json!({
+            "mcp": { COMPUTER_USE_SERVER_NAME: new_computer_use_entry(core_binary) }
+        }));
+    };
+    let Some(root_obj) = root.as_object() else {
+        return Err("mcp.json 顶层不是对象".to_string());
+    };
+    // 服务器映射定位与 `parse_mcp_server_definitions` 同序；同时记住命中的包裹键，
+    // 才能把新映射放回原位置（保持根键序）
+    let wrapper = if matches!(root_obj.get("mcp"), Some(Value::Object(_))) {
+        Some("mcp")
+    } else if matches!(root_obj.get("mcpServers"), Some(Value::Object(_))) {
+        Some("mcpServers")
+    } else {
+        None
+    };
+    let mut next = root.clone();
+    let server_map: &mut Map<String, Value> = match wrapper {
+        Some(key) => next
+            .get_mut(key)
+            .and_then(Value::as_object_mut)
+            .ok_or_else(|| "mcp.json 服务器映射不可用".to_string())?,
+        None => next
+            .as_object_mut()
+            .ok_or_else(|| "mcp.json 顶层不是对象".to_string())?,
+    };
+    let state = match server_map.get(COMPUTER_USE_SERVER_NAME) {
+        Some(entry) if is_managed_computer_use_entry(entry) => 1,
+        Some(_) => 2, // 用户改写：原样保留
+        None => 0,
+    };
+    match state {
+        0 => {
+            server_map.insert(
+                COMPUTER_USE_SERVER_NAME.to_string(),
+                new_computer_use_entry(core_binary),
+            );
+        }
+        1 => {
+            if let Some(Value::Object(entry_obj)) = server_map.get_mut(COMPUTER_USE_SERVER_NAME) {
+                if let Some(Value::Array(command)) = entry_obj.get_mut("command") {
+                    if let Some(slot) = command.get_mut(0) {
+                        *slot = Value::String(core_binary.to_string());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(next)
+}
+
+fn absolute_core_path(core_binary: &Path) -> PathBuf {
+    if core_binary.is_absolute() {
+        core_binary.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|dir| dir.join(core_binary))
+            .unwrap_or_else(|_| core_binary.to_path_buf())
+    }
+}
+
+/// 对 `mcp.json` 执行一次「锁内读-改-写」的增量维护（specs/072-computer-use/spec.md
+/// FR-014；写盘规则见 docs/architecture/core-ui-separation.md 第 4.6 节）。
+///
+/// - `is_windows == false`：直接返回 `SkippedNonWindows`，不碰任何文件；
+/// - 读不出 / 解析失败 / 顶层非对象：返回 `Err`，原文件原样保留；
+/// - 解析后 JSON 值与合并结果语义相同（含仅空白差异）：返回 `Unchanged`，不写盘；
+/// - 其余：原子落盘（临时文件 + rename，Windows 占用退避重试）并返回 `Created` / `Updated`。
+fn sync_computer_use_mcp(
+    mcp_path: &Path,
+    core_binary: &Path,
+    is_windows: bool,
+) -> Result<McpEntrySyncOutcome, String> {
+    if !is_windows {
+        return Ok(McpEntrySyncOutcome::SkippedNonWindows);
+    }
+    let core_text = absolute_core_path(core_binary)
+        .to_string_lossy()
+        .to_string();
+    if let Some(parent) = mcp_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!("create config dir {} failed: {error}", parent.display())
+            })?;
+        }
+    }
+    let lock_path = mcp_path.with_extension("json.lock");
+    let _lock = FileLock::acquire(&lock_path)?;
+    let existing = match read_json_file(mcp_path) {
+        ReadResult::Missing => None,
+        ReadResult::Ok(value) => Some(value),
+        ReadResult::Invalid(error) => {
+            return Err(format!(
+                "拒绝覆盖 mcp.json：{error}（文件存在但读不出来，原文件保留）"
+            ));
+        }
+    };
+    let merged = merge_computer_use_entry(existing.as_ref(), &core_text)?;
+    if existing.as_ref() == Some(&merged) {
+        // 解析后 JSON 值语义相同（仅空白差异也视为未变）：不写盘
+        return Ok(McpEntrySyncOutcome::Unchanged);
+    }
+    let text = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&merged).map_err(|error| error.to_string())?
+    );
+    write_atomic(mcp_path, &text)?;
+    Ok(if existing.is_none() {
+        McpEntrySyncOutcome::Created
+    } else {
+        McpEntrySyncOutcome::Updated
+    })
+}
+
 // ==================== 配置存储（SettingsStore 移植） ====================
 
 /// 家目录：`USERPROFILE` → `HOME`（与 `core-rs/src/config.rs` 的 `home_dir()` 同序，
@@ -818,6 +1025,18 @@ impl SettingsStore {
         &self.mcp_servers
     }
 
+    /// 读取 `mcp.json` 之前的 `computer-use` 条目增量维护
+    /// （specs/072-computer-use/spec.md FR-014）：仅 Windows 生效，把 `command[0]` 指向
+    /// 调用方解析到的本机 Core 可执行文件；非 Windows 返回 `SkippedNonWindows` 且不碰
+    /// 文件。默认未启用（不改 `settings.json` 的 `mcp.enabled`、不写会话 `meta.json`）。
+    /// 失败返回 `Err` 且原文件保留——由调用方记录日志、不中断启动。
+    pub fn maintain_computer_use_mcp(
+        &self,
+        core_binary: &Path,
+    ) -> Result<McpEntrySyncOutcome, String> {
+        sync_computer_use_mcp(&self.mcp_config_path(), core_binary, cfg!(windows))
+    }
+
     /// 原始 settings 对象（模型菜单数据源）。
     pub fn raw_settings(&self) -> &Value {
         &self.raw_settings
@@ -949,7 +1168,34 @@ fn pid_alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// rename 瞬时失败的重试参数（Windows 占用：指数退避，封顶 `RENAME_RETRY_MAX_MS`；
+/// 与 `src/shared/utils/fileLock.ts` / PyCharm 宿主同口径）
+const RENAME_MAX_ATTEMPTS: u32 = 10;
+const RENAME_RETRY_BASE_MS: u64 = 5;
+const RENAME_RETRY_MAX_MS: u64 = 100;
+
+fn is_transient_rename_error(error: &std::io::Error) -> bool {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        matches!(
+            error.raw_os_error(),
+            Some(5) | Some(32) | Some(33) | Some(145)
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
 /// 原子写入：写临时文件后改名（读者不会看到半截文件）。
+///
+/// Windows 上 `rename` 覆盖已有文件可能被杀毒软件 / 索引器 / 并发读者瞬时占用
+/// （`EPERM` / `EACCES` / sharing violation）：做有限次指数退避重试；重试用尽清掉
+/// 临时文件后报错（原文件保留）。
 fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     {
@@ -959,13 +1205,28 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
             .map_err(|error| format!("write {} failed: {error}", tmp.display()))?;
         file.sync_all().ok();
     }
-    fs::rename(&tmp, path).map_err(|error| {
-        format!(
-            "rename {} → {} failed: {error}",
-            tmp.display(),
-            path.display()
-        )
-    })
+    let mut attempt: u32 = 1;
+    loop {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if is_transient_rename_error(&error) && attempt < RENAME_MAX_ATTEMPTS {
+                    let delay = RENAME_RETRY_BASE_MS
+                        .saturating_mul(1u64 << (attempt - 1))
+                        .min(RENAME_RETRY_MAX_MS);
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                    attempt += 1;
+                    continue;
+                }
+                let _ = fs::remove_file(&tmp);
+                return Err(format!(
+                    "rename {} → {} failed: {error}",
+                    tmp.display(),
+                    path.display()
+                ));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

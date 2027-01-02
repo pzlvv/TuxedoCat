@@ -27,6 +27,8 @@ class SettingsStore(private val configDir: Path, private val log: (String) -> Un
     }
 
     val settingsPath: Path = configDir.resolve("settings.json")
+    /** `mcp.json` 路径（与 `readMcpServers(configDir)` 同一份文件；增量维护读写它） */
+    val mcpConfigPath: Path = configDir.resolve("mcp.json")
     private val lockPath: Path = configDir.resolve("settings.json.lock")
     private val tmpPath: Path = configDir.resolve("settings.json.tmp")
 
@@ -116,6 +118,36 @@ class SettingsStore(private val configDir: Path, private val log: (String) -> Un
     fun getSnapshot(): JsonObject = snapshot ?: error("SettingsStore 未 loadSync（启动期错误，不做静默兜底）")
     fun getRawSettings(): JsonObject = rawSettings ?: error("SettingsStore 未 loadSync")
     fun getMcpServers(): List<JsonObject> = mcpServers
+
+    /**
+     * 读取 `mcp.json` 之前的 `computer-use` 条目增量维护
+     * （specs/072-computer-use/spec.md FR-014）：仅 Windows 生效，`command[0]` 指向
+     * 调用方解析到的本机 Core 可执行文件绝对路径；默认未启用（不改 `settings.json`
+     * 的 `mcp.enabled`、不写会话 `meta.json`）。
+     *
+     * 失败（读不出 / 解析失败 / 锁超时 / 写入失败）只记录日志并返回 null：原文件保留，
+     * 不中断启动，下次触发重试。
+     */
+    fun maintainComputerUseMcpEntry(coreBinary: Path): McpEntrySyncOutcome? =
+        maintainComputerUseMcpEntry(coreBinary, isWindowsPlatform())
+
+    /** 可注入平台判定的重载（测试用；`isWindows = false` 时不碰任何文件） */
+    fun maintainComputerUseMcpEntry(coreBinary: Path, isWindows: Boolean): McpEntrySyncOutcome? {
+        if (!isWindows) return McpEntrySyncOutcome.SKIPPED_NON_WINDOWS
+        return try {
+            val outcome = syncComputerUseMcpEntry(mcpConfigPath, coreBinary, isWindows = true)
+            when (outcome) {
+                McpEntrySyncOutcome.CREATED ->
+                    log("[mcp] 已写入 mcp.json 的 computer-use 条目（默认未启用）")
+                McpEntrySyncOutcome.UPDATED -> log("[mcp] 已刷新 mcp.json 的 computer-use 条目")
+                McpEntrySyncOutcome.UNCHANGED, McpEntrySyncOutcome.SKIPPED_NON_WINDOWS -> {}
+            }
+            outcome
+        } catch (e: Exception) {
+            log("[mcp] 维护 mcp.json 失败（原文件保留，下次触发重试）：${e.message}")
+            null
+        }
+    }
 
     fun subscribe(listener: (JsonObject) -> Unit) {
         synchronized(listeners) { listeners.add(listener) }

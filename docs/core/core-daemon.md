@@ -78,7 +78,11 @@ Standalone Core 的进程形态与帧协议见 `docs/core/standalone-core.md`；
   - `start`（缺省）：远程服务的启动器——确保后台 daemon 在跑（没有就拉起），打印就绪
     信息后退出（[docs/core/core-remote.md 第 2 节](core-remote.md#2-远程服务start--kill)）；
   - `kill`：结束在跑的 daemon（[docs/core/core-remote.md 第 2 节](core-remote.md#2-远程服务start--kill)）；
-  - `start-daemon`：daemon 实体本身，由 `start` 拉起；内部动作，不出现在 `--help` 里。
+  - `start-daemon`：daemon 实体本身，由 `start` 拉起；内部动作，不出现在 `--help` 里；
+  - `mcp-computer-use`：电脑操控 MCP 服务器（stdio MCP 协议，选项 `--consent` /
+    `--block-system-input` / `--config` / `--list-grants` / `--revoke`）；内部动作，不出现在
+    `--help` 里，仅 Windows 交互式桌面可用，非 Windows 或无交互桌面时拒绝
+    （[docs/features/computer-use.md 第 2 节 FR-001](../features/computer-use.md#fr-001windows-平台范围与-core-集成mcp-computer-use)）。
 - daemon 起 Core 时不再定位第二个可执行文件：以自身路径加 `stdio` 启动。
 - daemon 创建的子进程（Core 进程）不显示控制台窗口，与 Core 侧同一条规则。
 - daemon 拉起的 Core 同样启用父进程看门狗：daemon 被强杀时 Core 在 1 秒内自行退出，

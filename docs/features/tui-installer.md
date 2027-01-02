@@ -73,6 +73,13 @@ Windows 无此步（符号链接要特权），直接以产品目录路径运行
 内容未变的文件跳过（保留可执行位）；写盘走同目录临时文件 +
 改名，中断不留半个文件；unix 上可执行文件统一 0755。
 
+Windows 上安装 / 升级 Core 后在安装前缀对应位置增量维护 `mcp.json`（缺省
+`~/<configDir>/mcp.json`；显式 `--prefix <dir>` 写 `<dir>/mcp.json`，不触碰默认配置目录）：
+保留既有条目与顺序、追加或刷新产品托管形态的 `computer-use` 条目（`command` 指向安装后的
+Core 可执行文件 + `mcp-computer-use`）、用户改写原样保留、默认未启用（不改 `settings.json`
+的 `mcp.enabled` 与会话 `meta.json`）、内容未变不落盘；写盘走跨进程锁 + 读不出拒绝写 +
+原子落盘，失败保留原文件并提示、不中断安装（[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
+
 ### FR-005：CLI 契约
 
 ```
@@ -144,6 +151,8 @@ npm run package:tui
 - **指纹不合法**：`fingerprint` 文件不是 64 位小写 hex → 构建失败（AC-3）。
 - **同名目录冲突**：`<prefix>/bin/` 下的同名目录不是本安装器建的 → 报错让用户处理。
 - **Windows 无软链接**：符号链接要特权，Windows 直接以产品目录路径运行。
+- **`mcp.json` 维护**：文件不存在可创建；读不出 / 解析失败 / 锁超时 / 写入失败保留原文件并在
+  输出提示，不中断安装；非 Windows 不写。
 - **工具链缺口**：默认集合跳过并说明补救；显式 `--target` 严格失败；一个都没产出整脚本失败（AC-8）。
 - **退出码**：0 成功 / 1 安装失败（IO 错误）/ 2 用法错误（FR-005）。
 

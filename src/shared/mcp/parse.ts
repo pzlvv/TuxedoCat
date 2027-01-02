@@ -68,8 +68,11 @@ function normalizeType(value: unknown, url: string, command: string[]): string {
 
 /**
  * 取出服务器映射：优先 mcp / mcpServers 包裹层，否则把根对象本身当作映射。
+ *
+ * 导出给增量维护（`src/shared/mcp/increment.ts`）共用：写入时定位服务器映射必须与
+ * 解析时同一口径，否则会把条目写到解析器读不到的位置（docs/architecture/core-ui-separation.md 第 4.7 节）。
  */
-function extractServerMap(root: Record<string, unknown>): Record<string, unknown> {
+export function extractServerMap(root: Record<string, unknown>): Record<string, unknown> {
   if (isPlainObject(root.mcp)) return root.mcp;
   if (isPlainObject(root.mcpServers)) return root.mcpServers;
   return root;

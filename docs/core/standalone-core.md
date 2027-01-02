@@ -56,7 +56,7 @@ Core 进程承载的 core 侧业务：
   对话压缩（自动 / 手动触发、摘要生成、归档与 `messagesReplaced` 重放）、
   Responses API（`apiType='Responses'`）、
   MCP（stdio / Streamable HTTP / 旧版 SSE 三种传输、连接池与会话引用、
-  `mcp__*` 工具注入与按会话启用列表过滤）、
+  `mcp__*` 工具注入与按会话启用列表过滤；电脑操控服务器 `mcp-computer-use` 见 [docs/features/computer-use.md](../features/computer-use.md)）、
   Spin 引擎（`spin.json` 读写、拓扑排序、子代理执行、验收判定、`/spin` 命令）、
   智能命名 / 压缩归档展开 / DeepSeek 余额推送（都要读 core 的磁盘数据，因此整体在 Core 侧）；
 - 远程工作区文件监听（`core-rs/src/file_watch.rs`）：按宿主注册的 `watchId` 监听目标文件父目录，50ms 去抖后经 `CoreEvent.workspaceFileChanged` 上报 `changed` / `deleted` / `error`；事件只带路径与元数据（specs/018 FR-002）；
@@ -130,8 +130,8 @@ Core 进程承载的 core 侧业务：
 | Linux | arm64 | `aarch64-unknown-linux-musl` | `resources/core/arm64-linux/` | 产出（静态 musl；Windows 上交叉编译，见第 3.3 节） |
 | macOS | arm64 | `aarch64-apple-darwin` | `resources/core/arm64-darwin/` | 产出（Apple Silicon；非 macOS 宿主交叉编译，见第 3.3 节） |
 
-产物目录命名与 `resources/ripgrep/` 一致。宿主按运行平台的平台名 / 架构名解析产物目录，
-不写死单一平台。
+产物目录命名与 `resources/ripgrep/` 一致。宿主按运行平台的平台名 / 架构名解析产物目录，不写死单一平台。
+电脑操控不新增产物：Windows x64 / ARM64 的 Core 二进制都支持隐藏动作 `mcp-computer-use`，macOS / Linux 调用该动作报不支持。
 
 Electron 打包后产物落在 `app.asar` 内的 `dist/resources/`，但可执行文件必须从磁盘启动：
 `electron-builder.config.js` 的 `asarUnpack: ['dist/resources/**']` 把整份产物解包到 `app.asar.unpacked/`，宿主定位候选路径时把 `app.asar` 改写为 `app.asar.unpacked` 并优先取用
@@ -489,7 +489,7 @@ Standalone Core 下，core 侧事实的归属与 [docs/architecture/core-ui-sepa
 | Spin 设计 `<conversations>/<project>/spin.json` | Core | 读与写都经 `UiRequest.spinDesignRequested` / `spinDesignSaveRequested`；宿主不直接读盘 |
 | 会话工作目录表 | Core | 单目录宿主（VS Code）在会话首次解析目录前经 `UiEvent.sessionWorkspaceAssigned` 登记；多工作目录宿主（Electron）按来源视图登记；加载对话后由 `meta.json` 的 `project` 校正 |
 | 工具执行 | Core | 在 Core 所在机器操作文件系统 |
-| MCP 子进程 | Core | 生命周期由 Core 管理 |
+| MCP 子进程 | Core | 生命周期由 Core 管理（含模型可见的工具集与 `instructions` 读取）；电脑操控子命令自有授权文件 `~/<configDir>/computer-use/permissions.json`（可 `--config <path>` 覆盖）与句柄 / 快照 / 持有输入随进程退出失效 |
 | 内置工具（rg / fd） | Core | 随 Core 分发：与可执行文件同级（`<exe 目录>/<tool.dir>/`），本地与远端上传是同一目录 |
 | 宿主环境（extensionPath / logToConsole / configDirName） | UI 提供，Core 消费 | 经 `UiEvent.hostEnvironmentProvided` |
 | 会话工作目录 | UI 提供，Core 消费 | 经 `UiEvent.sessionWorkspaceAssigned` |

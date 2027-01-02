@@ -6,6 +6,7 @@
  */
 import type React from 'react';
 import * as ToolComponents from '../tools';
+import { isComputerUseTool } from '../computerUseCard';
 
 /**
  * Pre-computed stable tool component map — created once outside the component
@@ -32,6 +33,19 @@ export const TOOL_COMPONENT_MAP: Record<string, React.ComponentType<any>> = {
   'AskUserQuestion': ToolComponents.AskUserQuestion,
   'QueryUserMemory': ToolComponents.QueryUserMemory,
 };
+
+/**
+ * 工具名 → 卡片组件。
+ *
+ * 内置 `computer-use` MCP 服务器的工具名是 `mcp__computer-use__<tool>` 的**动态集合**
+ * （`core-rs/src/mcp.rs` 的 `build_mcp_tool_name`，specs/072 FR-013），只能按前缀判定，
+ * 不能进上面的静态表。其余 MCP 工具（用户自定义服务器 / 改过名的服务器）与未登记
+ * 工具返回 undefined，走 `MessageItems.tsx` 的通用兜底卡片（只显示工具名）。
+ */
+export function resolveToolComponent(toolName: string): React.ComponentType<any> | undefined {
+  if (isComputerUseTool(toolName)) return ToolComponents.ComputerUseTool;
+  return TOOL_COMPONENT_MAP[toolName];
+}
 
 /**
  * Shallow equality for toolArgs/meta 等浅层对象字段。

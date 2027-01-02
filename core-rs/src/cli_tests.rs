@@ -117,3 +117,55 @@ fn no_action_defaults_to_start() {
         Command::Start(_)
     ));
 }
+
+#[test]
+fn mcp_computer_use_is_a_hidden_action() {
+    // 隐藏动作：解析为 ComputerUse，且不出现在帮助文本里
+    match parse(&args(&["mcp-computer-use"])) {
+        Command::ComputerUse(options) => {
+            assert!(matches!(
+                options.consent,
+                crate::computer_use::consent::ConsentMode::Elicit
+            ));
+            assert!(!options.block_system_input);
+        }
+        other => panic!("expected ComputerUse, got {other:?}"),
+    }
+    let text = usage();
+    assert!(
+        !text.contains("mcp-computer-use"),
+        "usage 不该出现隐藏动作：{text}"
+    );
+
+    // 选项解析
+    match parse(&args(&[
+        "mcp-computer-use",
+        "--consent",
+        "allow",
+        "--block-system-input",
+        "--config",
+        "C:\\tmp\\permissions.json",
+        "--revoke",
+        "C:\\Demo\\demo.exe",
+    ])) {
+        Command::ComputerUse(options) => {
+            assert!(matches!(
+                options.consent,
+                crate::computer_use::consent::ConsentMode::Allow
+            ));
+            assert!(options.block_system_input);
+            assert_eq!(
+                options.config.as_deref(),
+                Some(std::path::Path::new("C:\\tmp\\permissions.json"))
+            );
+            assert_eq!(options.revoke, Some(Some("C:\\Demo\\demo.exe".to_string())));
+        }
+        other => panic!("expected ComputerUse, got {other:?}"),
+    }
+
+    // 非法选项走参数错误
+    match parse(&args(&["mcp-computer-use", "--consent", "never"])) {
+        Command::Error(_) => {}
+        other => panic!("expected error, got {other:?}"),
+    }
+}

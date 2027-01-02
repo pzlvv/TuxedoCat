@@ -29,7 +29,7 @@ import {
   highlightPlainText,
   rehypeSearchHighlight,
 } from '../searchHighlight';
-import { areEqual, escapeNumericTildeInMarkdown, TOOL_COMPONENT_MAP } from './itemParts';
+import { areEqual, escapeNumericTildeInMarkdown, resolveToolComponent } from './itemParts';
 import {
   THINKING_CONTENT_MAX_HEIGHT,
   USER_MESSAGE_COLLAPSED_HEIGHT,
@@ -63,7 +63,10 @@ const ToolCallMessage = memo(function ToolCallMessage({
   // 卡片」）：命令没执行，卡片里只有那段给模型看的失败文案。
   if (isRestrictedBlockedBash(toolName, status, message.content)) return null;
 
-  const ToolComponent = TOOL_COMPONENT_MAP[toolName];
+  // 卡片路由：内置 computer-use 服务器按 `mcp__computer-use__` 前缀命中专属卡片
+  // （工具名是动态集合），其余工具查静态表，未命中走下方的通用兜底卡片
+  // （docs/hosts/webview-ui.md 第 11 节 / specs/072 FR-013）。
+  const ToolComponent = resolveToolComponent(toolName);
 
   if (ToolComponent) {
     return (

@@ -9,9 +9,15 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonObject
+import pycharm.host.settings.COMPUTER_USE_SERVER_NAME
+import pycharm.host.settings.COMPUTER_USE_SUBCOMMAND
 import pycharm.host.settings.FileLock
+import pycharm.host.settings.McpEntrySyncOutcome
 import pycharm.host.settings.SettingsSnapshot
 import pycharm.host.settings.SettingsStore
+import pycharm.host.settings.isManagedComputerUseEntry
+import pycharm.host.settings.mergeComputerUseEntry
+import pycharm.host.settings.syncComputerUseMcpEntry
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -240,6 +246,216 @@ class SettingsAndLockTest {
             val langs = (raw["highlightLanguages"] as JsonArray).map { (it as JsonPrimitive).content }
             assertEquals(60, langs.size, "去重 + 上限 60")
             assertTrue(!langs.contains("ts"), "超上限后最早的被裁掉")
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    // ===== specs/072 FR-014：mcp.json 的 computer-use 条目增量维护（三语言同一口径） =====
+
+    @Test
+    fun mcpComputerUseEntryCreatedWhenMissing() {
+        val dir = tempDir()
+        try {
+            val core = dir.resolve("core.exe")
+            val store = SettingsStore(dir) { }
+            assertEquals(McpEntrySyncOutcome.CREATED, store.maintainComputerUseMcpEntry(core, isWindows = true))
+            val text = Files.readString(dir.resolve("mcp.json"))
+            assertTrue(text.endsWith("\n"))
+            val raw = Json.parseToJsonElement(text) as JsonObject
+            assertEquals(listOf("mcp"), raw.keys.toList())
+            val entry = raw["mcp"]!!.jsonObject[COMPUTER_USE_SERVER_NAME]!!.jsonObject
+            assertEquals(listOf("type", "command"), entry.keys.toList(), "新条目只有 type / command")
+            assertEquals("local", entry["type"]!!.jsonPrimitive.content)
+            val command = entry["command"] as JsonArray
+            assertEquals(2, command.size)
+            assertEquals(core.toAbsolutePath().toString(), (command[0] as JsonPrimitive).content)
+            assertEquals(COMPUTER_USE_SUBCOMMAND, (command[1] as JsonPrimitive).content)
+            // 读取链路：同一次 loadSync 读到刚写入的条目（mcp.json 读取在维护之后）
+            store.loadSync()
+            val server = store.getMcpServers()
+                .first { it["name"]!!.jsonPrimitive.content == COMPUTER_USE_SERVER_NAME }
+            assertEquals("local", server["type"]!!.jsonPrimitive.content)
+            // 默认未启用：不创建 settings.json / meta.json；锁与临时文件已清理
+            assertTrue(!Files.exists(dir.resolve("settings.json")))
+            assertTrue(!Files.exists(dir.resolve("meta.json")))
+            assertTrue(!Files.exists(dir.resolve("mcp.json.lock")))
+            assertTrue(!Files.exists(dir.resolve("mcp.json.tmp")))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntryPreservesExistingKeysEntriesAndOrder() {
+        val dir = tempDir()
+        try {
+            Files.writeString(
+                dir.resolve("mcp.json"),
+                """{
+                    "zeta": "keep",
+                    "mcp": {
+                        "alpha": {"type": "remote", "url": "https://x"},
+                        "beta": {"type": "local", "command": ["npx", "-y", "server"]}
+                    }
+                }""".trimIndent() + "\n",
+            )
+            val core = dir.resolve("core.exe")
+            val store = SettingsStore(dir) { }
+            assertEquals(McpEntrySyncOutcome.UPDATED, store.maintainComputerUseMcpEntry(core, isWindows = true))
+            val raw = Json.parseToJsonElement(Files.readString(dir.resolve("mcp.json"))) as JsonObject
+            assertEquals(listOf("zeta", "mcp"), raw.keys.toList())
+            val serverMap = raw["mcp"]!!.jsonObject
+            assertEquals(listOf("alpha", "beta", COMPUTER_USE_SERVER_NAME), serverMap.keys.toList())
+            assertEquals("https://x", serverMap["alpha"]!!.jsonObject["url"]!!.jsonPrimitive.content)
+            val betaCommand = serverMap["beta"]!!.jsonObject["command"] as JsonArray
+            assertEquals("server", betaCommand[2].jsonPrimitive.content)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntryLocatesServerMapLikeParser() {
+        val serversRoot = Json.parseToJsonElement(
+            """{"mcpServers":{"other":{"type":"local","command":["x"]}},"top":1}""",
+        ) as JsonObject
+        val merged = mergeComputerUseEntry(serversRoot, "C:/core.exe")
+        assertEquals(listOf("mcpServers", "top"), merged.keys.toList(), "不新建 mcp 键")
+        assertEquals(
+            listOf("other", COMPUTER_USE_SERVER_NAME),
+            merged["mcpServers"]!!.jsonObject.keys.toList(),
+        )
+        val rootMap = Json.parseToJsonElement("""{"other":{"type":"remote","url":"u"}}""") as JsonObject
+        val mergedRoot = mergeComputerUseEntry(rootMap, "C:/core.exe")
+        assertEquals(listOf("other", COMPUTER_USE_SERVER_NAME), mergedRoot.keys.toList())
+        val brokenMcp = Json.parseToJsonElement(
+            """{"mcp":"bad","mcpServers":{"other":{"type":"local","command":["x"]}}}""",
+        ) as JsonObject
+        val mergedBroken = mergeComputerUseEntry(brokenMcp, "C:/core.exe")
+        assertEquals("bad", mergedBroken["mcp"]!!.jsonPrimitive.content)
+        assertTrue(mergedBroken["mcpServers"]!!.jsonObject[COMPUTER_USE_SERVER_NAME] is JsonObject)
+    }
+
+    @Test
+    fun mcpComputerUseEntryRefreshesManagedEntry() {
+        val dir = tempDir()
+        try {
+            Files.writeString(
+                dir.resolve("mcp.json"),
+                """{"mcp":{"computer-use":{"type":"local","command":["D:/old/core.exe","mcp-computer-use"]},"tail":{"type":"local","command":["keep"]}}}""",
+            )
+            val core = dir.resolve("new-core.exe")
+            val store = SettingsStore(dir) { }
+            assertEquals(McpEntrySyncOutcome.UPDATED, store.maintainComputerUseMcpEntry(core, isWindows = true))
+            val raw = Json.parseToJsonElement(Files.readString(dir.resolve("mcp.json"))) as JsonObject
+            val serverMap = raw["mcp"]!!.jsonObject
+            assertEquals(listOf(COMPUTER_USE_SERVER_NAME, "tail"), serverMap.keys.toList())
+            val entry = serverMap[COMPUTER_USE_SERVER_NAME]!!.jsonObject
+            val command = entry["command"] as JsonArray
+            assertEquals(core.toAbsolutePath().toString(), (command[0] as JsonPrimitive).content)
+            assertEquals(COMPUTER_USE_SUBCOMMAND, (command[1] as JsonPrimitive).content)
+            val tailCommand = serverMap["tail"]!!.jsonObject["command"] as JsonArray
+            assertEquals("keep", tailCommand[0].jsonPrimitive.content)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntryPreservesUserModified() {
+        val dir = tempDir()
+        try {
+            val userText =
+                """{"mcp":{"computer-use":{"type":"local","command":["D:/old/core.exe","mcp-computer-use"],"environment":{"CUSTOM":"1"}}}}"""
+            Files.writeString(dir.resolve("mcp.json"), userText)
+            val core = dir.resolve("core.exe")
+            val store = SettingsStore(dir) { }
+            assertEquals(McpEntrySyncOutcome.UNCHANGED, store.maintainComputerUseMcpEntry(core, isWindows = true))
+            assertEquals(userText, Files.readString(dir.resolve("mcp.json")), "用户改写原样保留、不写盘")
+            for (entryJson in listOf(
+                """{"type":"remote","url":"https://x"}""",
+                """{"type":"local","command":["old","other-action"]}""",
+                """{"type":"local","command":["old"]}""",
+                """{"type":"local","command":["old","mcp-computer-use"],"headers":{"A":"B"}}""",
+                """{"type":"local","command":["old","mcp-computer-use"],"env":{"A":"B"}}""",
+                """{"command":["old","mcp-computer-use"]}""",
+                "\"not-an-object\"",
+            )) {
+                val existing = Json.parseToJsonElement(
+                    """{"mcp":{"computer-use":$entryJson}}""",
+                ) as JsonObject
+                assertTrue(
+                    !isManagedComputerUseEntry(existing["mcp"]!!.jsonObject[COMPUTER_USE_SERVER_NAME]),
+                    "应按用户改写处理：$entryJson",
+                )
+                assertEquals(
+                    existing,
+                    mergeComputerUseEntry(existing, "C:/core.exe"),
+                    "用户改写不得被覆盖：$entryJson",
+                )
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntrySkipsWriteWhenSemanticallyUnchanged() {
+        val dir = tempDir()
+        try {
+            val core = dir.resolve("core.exe")
+            val jsonCorePath = core.toAbsolutePath().toString().replace("\\", "\\\\")
+            // 压缩单行（与写盘 pretty 格式不同）：仅空白差异视为未变，不重排、不落盘
+            val compact =
+                """{"mcp":{"computer-use":{"type":"local","command":["$jsonCorePath","mcp-computer-use"]}}}"""
+            Files.writeString(dir.resolve("mcp.json"), compact)
+            val store = SettingsStore(dir) { }
+            assertEquals(McpEntrySyncOutcome.UNCHANGED, store.maintainComputerUseMcpEntry(core, isWindows = true))
+            assertEquals(compact, Files.readString(dir.resolve("mcp.json")))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntryRefusesInvalidFileAndKeepsOriginal() {
+        val dir = tempDir()
+        try {
+            Files.writeString(dir.resolve("mcp.json"), "{broken")
+            val core = dir.resolve("core.exe")
+            val logs = mutableListOf<String>()
+            val store = SettingsStore(dir) { line -> logs.add(line) }
+            assertNull(store.maintainComputerUseMcpEntry(core, isWindows = true))
+            assertEquals("{broken", Files.readString(dir.resolve("mcp.json")), "解析失败保留原文件")
+            assertTrue(logs.any { it.contains("维护 mcp.json 失败") })
+            assertTrue(!Files.exists(dir.resolve("mcp.json.lock")))
+            assertTrue(!Files.exists(dir.resolve("mcp.json.tmp")))
+            Files.writeString(dir.resolve("mcp.json"), "[1,2,3]")
+            assertNull(store.maintainComputerUseMcpEntry(core, isWindows = true))
+            assertEquals("[1,2,3]", Files.readString(dir.resolve("mcp.json")))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mcpComputerUseEntrySkipsOnNonWindows() {
+        val dir = tempDir()
+        try {
+            val core = dir.resolve("core.exe")
+            val store = SettingsStore(dir) { }
+            assertEquals(
+                McpEntrySyncOutcome.SKIPPED_NON_WINDOWS,
+                store.maintainComputerUseMcpEntry(core, isWindows = false),
+            )
+            assertTrue(!Files.exists(dir.resolve("mcp.json")), "非 Windows 不写 mcp.json")
+            Files.writeString(dir.resolve("mcp.json"), """{"mcp":{}}""")
+            assertEquals(
+                McpEntrySyncOutcome.SKIPPED_NON_WINDOWS,
+                syncComputerUseMcpEntry(dir.resolve("mcp.json"), core, isWindows = false),
+            )
+            assertEquals("""{"mcp":{}}""", Files.readString(dir.resolve("mcp.json")))
         } finally {
             dir.toFile().deleteRecursively()
         }

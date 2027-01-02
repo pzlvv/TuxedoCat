@@ -59,6 +59,13 @@ export interface CoreBootstrapOptions {
 bootstrapCore(host, spinDesign, conversations, options): { bus, client, ui }
 ```
 
+Windows 上共享骨架在读取 `settings.json` / `mcp.json` 之前解析本机 Core 产物并增量维护
+`~/<configDir>/mcp.json` 的 `computer-use` 条目（`src/host/computerUseMcp.ts` 复用
+`src/shared/mcp/increment.ts` 的共享合并规则；默认未启用、保留既有条目与顺序、用户改写不覆盖、
+写盘安全四要素同 `SettingsStore`）；解析或写入失败只记日志，不中断启动
+（[docs/features/computer-use.md 第 2 节 FR-014](../features/computer-use.md#fr-014core-部署与宿主准备时的-mcpjson-自动增量默认未启用)）。
+TUI 与 PyCharm 插件在各自配置存储读取 `mcp.json` 之前按同一口径维护。
+
 工作区集合来自 `UIHost` 的 `WorkspaceProvider`（`getWorkspaceRef` / `getOpenWorkspaceRefs` /
 `onWorkspaceChanged`）：骨架为每个打开的工作区打开一个 Connection，
 全部登记后把**活动 Connection 对齐到宿主当前工作区**（Connection 按打开集合顺序建立，

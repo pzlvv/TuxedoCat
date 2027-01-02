@@ -1285,6 +1285,9 @@ export class ElectronUIHost implements UIHost {
         minimize: tt('最小化', 'Minimize'),
         maximize: tt('最大化', 'Maximize'),
         close: tt('关闭', 'Close'),
+        copy: tt('复制', 'Copy'),
+        copied: tt('已复制', 'Copied'),
+        copyFailed: tt('复制失败', 'Copy failed'),
       },
     });
     // 变更视图的按需应答（specs/040 FR-001）：与 Monaco 窗口同一份 responder
